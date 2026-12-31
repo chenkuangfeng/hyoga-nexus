@@ -286,10 +286,11 @@ def enqueue(
             if not member:
                 return None
             payload["repair"]["added_at"] = member["added_at"].isoformat()
+    initial, percent = modes.interrupted(db, code, payload)
     job = db.execute(
-        """INSERT INTO job(kind,schedule_code,request_key,payload,trigger_type)
-        VALUES('collection',%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
-        (code, key, Jsonb(payload), trigger),
+        """INSERT INTO job(kind,schedule_code,request_key,payload,trigger_type,dataset_progress,progress)
+        VALUES('collection',%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
+        (code, key, Jsonb(payload), trigger, Jsonb(initial) if initial else None, percent),
     ).fetchone()
     if job and code in ("universe", "quotes"):
         universe.register_shared(db, selection, watch_symbols)
@@ -1326,6 +1327,7 @@ def _prepare_status(cfg, task, parts, source, start, end, *, phase=None):
     """冻结沪深待补日期位图，按同一交易日合并两个市场。腾讯只处理快照。"""
     covered, pending, batches, masks, errors = [], [], {}, {}, {}
     row = task["dataset_tracker"].rows["交易状态", phase]
+    prior = row.get("restored", 0) if phase else 0
     all_days = 0
     offset = 0
     while offset < len(parts) and parts[offset][0] == "交易状态":
@@ -1336,7 +1338,7 @@ def _prepare_status(cfg, task, parts, source, start, end, *, phase=None):
         block = parts[offset:stop]
         members = [p[3] for p in block]
         preferred = candidates(source, "交易状态", market)[0]
-        row.update(checking=offset, restored=len(covered), skipped=len(covered))
+        row.update(checking=offset, restored=prior + len(covered), skipped=prior + len(covered))
         if preferred == "baostock":
             with cfg.db() as db:
                 allowed = sources.allowed(db, preferred, "交易状态")
@@ -1360,7 +1362,7 @@ def _prepare_status(cfg, task, parts, source, start, end, *, phase=None):
         for pos in range(0, len(block), 500):
             group = block[pos:pos + 500]
             symbols = [p[3] for p in group]
-            row.update(checking=offset + pos, restored=len(covered), skipped=len(covered))
+            row.update(checking=offset + pos, restored=prior + len(covered), skipped=prior + len(covered))
             with cfg.db() as db:
                 guard(db, task, int(len(covered) * 100 / len(parts)))
                 if preferred == "tencent":
@@ -1390,7 +1392,7 @@ def _prepare_status(cfg, task, parts, source, start, end, *, phase=None):
                 (covered if part[3] in done else pending).append(part)
         offset = stop
     row.pop("checking")
-    row.update(restored=len(covered), skipped=0)
+    row.update(restored=prior + len(covered), skipped=prior)
     if all_days:
         row["days_total"] = all_days.bit_count()
     parts[:offset] = covered + pending
@@ -1650,6 +1652,9 @@ def run(cfg, task):
     exclusions = None
     policies = task["payload"].get("stock_policies", {})
     tracker = task["dataset_tracker"] = DatasetProgress(parts, history_index, recurring, scheduled_days)
+    tracker.restore(task.get("resume_progress"))
+    carried = tracker.carried
+    remaining_carried = len(carried)
     status_missing = {}
     restoring = wide and initialize and not force and plan["source"] != "csv" and ("交易状态", None) in tracker.rows
     restored, status_batches, status_masks, status_errors = 0, {}, {}, {}
@@ -1667,6 +1672,13 @@ def run(cfg, task):
     if wide and not initialize and not repair and not batch_repairs and not snapshot:
         # 稀疏项不属于批量白名单，历史轮保留原有缺口区间。
         batches = closing.groups(parts, plan["source"], history_index)
+        if carried:
+            # 断点可能位于一个批次中间。重新定位首个待办，避免剩余证券退化为逐股出站。
+            for i, group in list(batches.items()):
+                pending = [(i + j, sym) for j, sym in enumerate(group) if i + j not in carried]
+                del batches[i]
+                if len(pending) > 1:
+                    batches[pending[0][0]] = [sym for _, sym in pending]
     resume_status = wide and not force and (
         initialize or recurring or task["payload"].get("resume_status") or task.get("generation", 1) > 1
     )
@@ -1678,7 +1690,7 @@ def run(cfg, task):
     history_covered = set()
     daily_plan = None
     daily_indices = [i for i,p in enumerate(parts) if p[0]=="日线" and p[3]
-                     and (initialize or i>=history_index) and i>=checkpoint]
+                     and (initialize or i>=history_index) and i>=checkpoint and i not in carried]
     fast_start = daily_indices[0] if (
         wide and len(daily_indices)>=daily_history.MINIMUM and not force and not retry
         and plan["source"]=="auto" and mode!="incremental" and "日线" not in task["payload"].get("revisions",{})
@@ -1733,7 +1745,7 @@ def run(cfg, task):
                 client.retries, client.delay = policy["retries"], policy["retry_delay"]
                 start = start_date(end, plan["years"])
                 gap_start = start_date(gap_end, plan["years"])
-            progress = int(index * 100 / len(parts)) if restoring else 10 + int(index * 85 / len(parts))
+            progress = int(index * 100 / len(parts)) if restoring else 10 + int((index + remaining_carried) * 85 / len(parts))
             item = {
                 "symbol": symbol or f"{'/'.join(event_markets.get(ds, [market]))} · {ds}",
                 "mode": "collection",
@@ -1778,6 +1790,13 @@ def run(cfg, task):
                 batch_names = item["members"] = member_batches[index]
                 cache["targets"] = {universe.MEMBERS[ds]: batch_names}
                 item["symbol"] = f"{ds} · {batch_names[0]} 等 {len(batch_names)} 项"
+            if index in carried:
+                tracker.finish()
+                remaining_carried -= 1
+                if tracker.checkpoint == index:
+                    tracker.checkpoint += 1
+                item["skipped"] = "resumed"
+                continue
             tracker.begin(index, item)
             if index < max(restored, checkpoint):
                 item["skipped"] = "covered"
@@ -1795,8 +1814,8 @@ def run(cfg, task):
                     and candidates(plan["source"], ds, market)[:1] == ["baostock"]):
                 # 两轮分别核对实收，按日期共用沪深响应。仅在副本上重排，保持续采序号稳定。
                 if historical not in phase_status:
-                    group = [p for p in parts[index:len(parts) if historical else history_index]
-                             if p[0] == ds and candidates(plan["source"], ds, p[1])[:1] == ["baostock"]]
+                    group = [p for i, p in enumerate(parts[index:len(parts) if historical else history_index], index)
+                             if i not in carried and p[0] == ds and candidates(plan["source"], ds, p[1])[:1] == ["baostock"]]
                     try:
                         _, _, masks, errors = _prepare_status(
                             cfg, task, group, "baostock", gap_start, gap_end, phase=item["phase"],
@@ -1957,7 +1976,7 @@ def run(cfg, task):
             if bulk and symbol not in outcomes:
                 # 原有东财批次仅补缺，其他交易所也使用同一份 Tushare 截面。
                 stop = closing.block_end(parts, index, history_index)
-                members = [p[3] for p in parts[index:stop]]
+                members = [parts[i][3] for i in range(index, stop) if i not in carried]
                 source = task["vendor"] = tushare.PROVIDER
                 try:
                     outcomes = _preferred_close(

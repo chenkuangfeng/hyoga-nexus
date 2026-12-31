@@ -57,3 +57,20 @@ def test_snapshot_lease(cfg, local_plan):
             ]
             is None
         )
+
+
+def test_recover_noncontiguous_units():
+    """失败位置和同名指标的另一阶段均不得被已完成区间覆盖。"""
+    parts = [("日线", "SH", [], "SH.600001")] * 6
+    tracker = DatasetProgress(parts, 3, True, {"日线"})
+    for index in range(3):
+        tracker.begin(index, {"symbol": "SH.600001", "attempts": [], "error": "no_data" if index == 1 else None})
+    tracker.finish()
+    restored = DatasetProgress(parts, 3, True, {"日线"})
+    restored.restore(tracker.snapshot(None))
+    assert restored.carried == {0, 2}
+    restored.begin(1, {"symbol": "SH.600001", "attempts": []})
+    restored.finish()
+    row = restored.snapshot(None)[0]
+    assert row["completed_spans"] == [[0, 3]]
+    assert row["restored"] == 2 and row["success"] == 1

@@ -469,3 +469,38 @@ body {
     width: 40px;
   }
 }
+
+/* 执行异常占用明细整行，长证券列表、日期范围及来源名称在容器内换行。 */
+.gl-log-details,
+.gl-log-issues,
+.gl-log-issues details,
+.gl-log-issues summary,
+.gl-job-detail-row,
+.gl-log-error,
+.gl-log-attempts {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  line-height: 1.65;
+}
+
+.gl-log-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.gl-log-issues summary {
+  padding: 3px 0;
+}
+
+.gl-log-error {
+  color: var(--ant-color-error, #b42318);
+}
+
+.gl-log-attempts {
+  color: var(--ant-color-text-secondary, #616c7b);
+}

@@ -131,8 +131,9 @@ def claim(db: Connection) -> dict | None:
         return None
     db.execute("""UPDATE job SET state='failed',error='lease_exhausted',lease_until=NULL,finished_at=now()
         WHERE state='running' AND generation>=3 AND lease_until<=now()""")
-    task = db.execute("""UPDATE job SET state='running',generation=generation+1,dataset_progress=NULL,
-        lease_until=now()+interval '30 seconds',progress=10
+    task = db.execute("""UPDATE job SET state='running',generation=generation+1,
+        dataset_progress=CASE WHEN payload ? 'auto_resume' THEN dataset_progress END,
+        lease_until=now()+interval '30 seconds',progress=greatest(progress,10)
         WHERE id=(SELECT id FROM job q WHERE (state='queued' OR
         (state='running' AND lease_until<=now() AND generation<3))
         AND NOT EXISTS (
@@ -151,6 +152,7 @@ def claim(db: Connection) -> dict | None:
             AND EXISTS(SELECT FROM job h WHERE h.state='running' AND h.schedule_code='universe')
             THEN 0 ELSE 1 END, id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING id,generation,payload,kind,schedule_code,trigger_type,created,
+        dataset_progress AS resume_progress, CASE WHEN payload ? 'auto_resume' THEN progress END AS resume_floor,
         CASE WHEN payload ? 'plan_code' THEN completed_units END AS saved_unit""").fetchone()
 
     if (

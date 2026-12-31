@@ -12,6 +12,9 @@ class DatasetProgress:
         self.checkpoint = 0
         self.rows = {}
         self.keys = []
+        self.offsets = []
+        self.carried = set()
+        self.pending = {}
         self.item = None
         self.next_update = 0.0
         for i, (dataset, _, _, symbol) in enumerate(parts):
@@ -36,7 +39,38 @@ class DatasetProgress:
                     "unit": "只" if symbol else "批",
                 },
             )
+            self.offsets.append(row["total"])
             row["total"] += 1
+            self.pending.setdefault(key, [])
+
+    def restore(self, rows):
+        """按指标内部序号复用完成区间，执行形状变化时退回实收查缺。"""
+        if not rows:
+            return
+        seeds = {(r["dataset"], r.get("phase")): r for r in rows}
+        if seeds.keys() != self.rows.keys() or any(
+            r["total"] != seeds[k]["total"] for k, r in self.rows.items()
+        ):
+            return
+        positions = {}
+        for key, row in self.rows.items():
+            spans = seeds[key].get("completed_spans", [])
+            positions[key] = {i for lo, hi in spans for i in range(lo, hi)}
+            if positions[key]:
+                row.update(restored=len(positions[key]), skipped=len(positions[key]),
+                           completed_spans=spans)
+        self.carried = {i for i, k in enumerate(self.keys) if self.offsets[i] in positions[k]}
+
+    def _completed(self, row):
+        """把本轮顺序提交的区间与续跑前已完成区间合并，失败位置留空。"""
+        key = row["dataset"], row["phase"]
+        spans = []
+        for lo, hi in sorted(row.get("completed_spans", []) + self.pending[key]):
+            if spans and lo <= spans[-1][1]:
+                spans[-1][1] = max(hi, spans[-1][1])
+            else:
+                spans.append([lo, hi])
+        return spans
 
     def begin(self, index: int, item: dict) -> None:
         """切换时结算上一项，覆盖主循环中提前 continue 的路径。"""
@@ -63,6 +97,13 @@ class DatasetProgress:
         # 只跨过连续完成的单元，失败或中断后依靠实收再查缺。
         if status != "failed" and self.index == self.checkpoint:
             self.checkpoint += 1
+        if status != "failed":
+            spans = self.pending[self.keys[self.index]]
+            offset = self.offsets[self.index]
+            if spans and spans[-1][1] == offset:
+                spans[-1][1] += 1
+            else:
+                spans.append([offset, offset + 1])
         row[status] += 1
         if status == "skipped" and item["skipped"] in ("suspended", "delisted", "not_listed"):
             reasons = row.setdefault("skip_reasons", {})
@@ -99,6 +140,7 @@ class DatasetProgress:
         result = []
         for row in self.rows.values():
             data = {**row, "issues": list(row["issues"].values())}
+            data["completed_spans"] = self._completed(row)
             if self.item is not None and self.row is row:
                 data.update(current=self.item["symbol"], provider=vendor)
                 data["seconds"] += now - self.started

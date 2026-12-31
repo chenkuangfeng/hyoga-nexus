@@ -292,3 +292,78 @@ def test_every_plan_default_scope(cfg):
                 assert payload["selection"]["datasets"] == datasets
                 assert payload["selection"]["years"] == 2
                 db.execute("UPDATE job SET state='cancelled',finished_at=now() WHERE id=ANY(%s)", (ids,))
+
+
+def test_default_resume(cfg, monkeypatch):
+    """同日停止后恢复未完成估值，下一次正常任务和配置变化均重新核对。"""
+    a, b = "SH.600001", "SH.600002"
+    calls = []
+
+    def fetch(q, *args):
+        symbol, = q.symbols
+        calls.append(symbol)
+        if len(calls) == 2:
+            with cfg.db() as db:
+                assert schedules.stop_active(db, "reports")
+        yield {"security_id": symbol, "trade_date": str(q.end), "basis": "TTM/MRQ", "pe": 10}
+
+    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    with cfg.db() as db:
+        schedules.update_task(db, "reports", collection=Selection(
+            source="eastmoney", datasets=["估值"], symbols=[a, b], years=1
+        ))
+        assert plans.dispatch(db, "close", "first", NOW, manual=True)
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        job, = plans.dispatch(db, "close", "second", NOW)
+        queued = db.execute("SELECT * FROM job WHERE id=%s", (job,)).fetchone()
+        assert queued["progress"] > 0 and queued["dataset_progress"][0]["restored"] == 1
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        row = db.execute("SELECT * FROM job WHERE id=%s", (job,)).fetchone()
+        assert row["state"] == "succeeded" and row["result"][0]["skipped"] == "resumed"
+        assert row["dataset_progress"][0]["success"] == 1
+        assert row["dataset_progress"][0]["skipped"] == 1
+        assert calls == [a, b, b]
+        db.execute("UPDATE job SET state='cancelled' WHERE id=%s", (job,))
+        later, = plans.dispatch(db, "close", "later", NOW + timedelta(days=1), manual=True)
+        assert not db.execute("SELECT payload FROM job WHERE id=%s", (later,)).fetchone()["payload"].get("auto_resume")
+
+
+def test_daily_resume_frozen_priority(cfg):
+    """兼容旧日线前缀，已落盘股票会改变新名单优先级，续跑必须保留旧顺序。"""
+    from psycopg.types.json import Jsonb
+
+    with cfg.db() as db:
+        prepare(db, "auto", ["日线"])
+        job, = plans.dispatch(db, "close", "initial", NOW, manual=True)
+        rows = [{"dataset": "日线", "phase": phase, "unit": "只", "total": 3}
+                for phase in ("current", "history")]
+        db.execute("""UPDATE job SET state='cancelled',finished_at=now(),completed_units=2,
+                   dataset_progress=%s, payload=payload||'{"daily_first":["SH.600003","SH.600002"]}'
+                   WHERE id=%s""", (Jsonb(rows), job))
+        next_job, = plans.dispatch(db, "close", "resume", NOW, manual=True)
+        task = jobs.claim(db)
+        assert task["id"] == next_job
+        assert task["payload"]["daily_first"] == ["SH.600003", "SH.600002"]
+        assert [row["restored"] for row in task["resume_progress"]] == [2, 0]
+
+
+def test_resume_catalog(cfg):
+    """遍历全目录，历史指标保留成功区间，实时及派生指标重新检查。"""
+    from psycopg.types.json import Jsonb
+
+    payload = {"operation": "history", "plan_code": "close", "resolved": ["SH.600001"]}
+    rows = [{"dataset": ds, "total": 3, "unit": "只", "completed_spans": [[0, 1], [2, 3]]}
+            for ds in OWNER]
+    with cfg.db() as db:
+        db.execute("""INSERT INTO job(kind,schedule_code,request_key,payload,state,dataset_progress)
+                      VALUES('collection','universe','catalog',%s,'cancelled',%s)""",
+                   (Jsonb(payload), Jsonb(rows)))
+        seeds, _ = modes.interrupted(db, "universe", payload.copy())
+        assert len(seeds) == len(OWNER)
+        for row in seeds:
+            ds = row["dataset"]
+            retain = modes.replayable(ds) and ds not in {"分钟", "港股分钟", "逐笔成交", "技术指标", "筹码分布"}
+            assert row["completed_spans"] == ([[0, 1], [2, 3]] if retain else []), ds
+        assert modes.interrupted(db, "universe", dict(payload, resolved=["SH.600002"])) == (None, 0)

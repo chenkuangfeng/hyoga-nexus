@@ -1,5 +1,6 @@
 """统一手动采集范围与断点。恢复只复用同一批次仍有授权的执行单元。"""
 
+import json
 from datetime import timedelta
 from typing import Annotated, Literal
 
@@ -126,3 +127,59 @@ def missing(db, dataset, market, symbols, start, end):
         ]
         for r in rows
     }
+
+
+def reusable(dataset):
+    """只复用有稳定历史范围的项目，盘中、派生和无历史接口仍检查最新输入。"""
+    return replayable(dataset) and dataset not in {
+        "分钟", "港股分钟", "逐笔成交", "技术指标", "筹码分布",
+    }
+
+
+def interrupted(db, code, payload):
+    """仅继承同一执行器最近一次中断的已完成项，授权、日期和冻结顺序必须一致。"""
+    if (payload.get("operation") != "history" or payload.get("selection", {}).get("source") == "csv"
+            or any(k in payload for k in ("directory_job", "repair", "repairs", "retry", "snapshot"))):
+        return None, 0
+    old = db.execute(
+        """SELECT id,payload,state,error,completed_units,dataset_progress FROM job
+           WHERE schedule_code=%s AND payload->>'plan_code' IS NOT DISTINCT FROM %s::text
+           ORDER BY id DESC LIMIT 1""",
+        (code, payload.get("plan_code")),
+    ).fetchone()
+    if not old or (old["state"] != "cancelled" and old["error"] != "lease_exhausted"):
+        return None, 0
+    # 新建文件会改变无基线股票的排序，必须连同旧进度一起复用原排序。
+    ignored = {"daily_first", "resume_status", "auto_resume"}
+    prior = old["payload"]
+    if {k: v for k, v in prior.items() if k not in ignored} != {
+        k: v for k, v in json.loads(json.dumps(payload)).items() if k not in ignored
+    }:
+        return None, 0
+    rows = []
+    done = total = 0
+    for row in old["dataset_progress"] or []:
+        ds = row["dataset"]
+        spans = []
+        if reusable(ds):
+            spans = row.get("completed_spans")
+            # 连续前缀比限频快照更新更及时。旧版本仅提供前缀。
+            prefix = min(row["total"], max(0, old["completed_units"] - total))
+            spans = [[max(lo, prefix), hi] for lo, hi in spans or [] if hi > prefix]
+            if prefix:
+                spans.insert(0, [0, prefix])
+        count = sum(hi - lo for lo, hi in spans)
+        rows.append({
+            "dataset": ds, "phase": row.get("phase"), "unit": row["unit"], "total": row["total"],
+            "skipped": count, "restored": count, "completed_spans": spans,
+            "failed": 0, "success": 0, "seconds": 0, "issues": [],
+        })
+        done += count
+        total += row["total"]
+    if not done:
+        return None, 0
+    payload["auto_resume"] = old["id"]
+    payload.pop("daily_first", None)
+    if "daily_first" in prior:
+        payload["daily_first"] = prior["daily_first"]
+    return rows, 10 + int(85 * done / total)

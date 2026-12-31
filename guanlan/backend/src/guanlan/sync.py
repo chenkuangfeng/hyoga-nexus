@@ -18,7 +18,7 @@ def heartbeat(db: Connection, task: dict, progress: int) -> bool:
             """UPDATE job SET progress=%s,completed_units=greatest(completed_units,%s),
             dataset_progress=COALESCE(%s,dataset_progress),lease_until=clock_timestamp()+interval '30 seconds'
       WHERE id=%s AND state='running' AND generation=%s AND lease_until>clock_timestamp()""",
-            (progress, tracker.checkpoint if tracker else 0, Jsonb(snapshot) if snapshot is not None else None, task["id"], task["generation"]),
+            (max(progress, task.get("resume_floor") or 0), tracker.checkpoint if tracker else 0, Jsonb(snapshot) if snapshot is not None else None, task["id"], task["generation"]),
         ).rowcount
     )
 

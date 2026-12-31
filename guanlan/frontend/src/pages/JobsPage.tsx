@@ -5,8 +5,8 @@ import type { Clock, Research } from "../components/ScheduleConfigDrawer";
 import { UnifiedPlans, studyName } from "../components/UnifiedPlans";
 import { ScheduleDiagnostics } from "../components/ScheduleDiagnostics";
 
-import { groupExecutions } from "../components/executionLogs";
-import { JobPoller } from "../components/JobProgress";
+import { executionName } from "../components/executionLogs";
+import { JobPoller, JobProgress } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
 import { useCatalog } from "../collection";
 import { useState } from "react";
@@ -18,7 +18,6 @@ import {
   type ProColumns,
 } from "@ant-design/pro-components";
 import {
-  ExecutionProgress,
   JobLogStatus,
   ScheduleLogsDrawer,
   formatDuration,
@@ -106,11 +105,11 @@ export function JobsPage({
   }));
   const filteredJobs =
     logFilter === "all"
-      ? [...groupExecutions(jobs), ...research]
+      ? [...jobs, ...research]
           .sort((a, b) => Date.parse(b.created) - Date.parse(a.created))
           .slice(0, 30)
       : clocks?.some((c) => c.code === logFilter)
-        ? groupExecutions(byPlan.data ?? [])
+        ? (byPlan.data ?? [])
         : research.filter((j) => j.plan_codes?.includes(logFilter));
 
   const logColumns: ProColumns<Job>[] = [
@@ -132,7 +131,7 @@ export function JobsPage({
           const plans = job.plan_codes?.map(code => names.get(code)).filter(Boolean).join("、");
           return `${plans || "单股采集"} · ${job.stock_symbol}`;
         }
-        return (
+        const plan = (
           job.plan_codes
             ?.map((code) => names.get(code))
             .filter(Boolean)
@@ -143,6 +142,7 @@ export function JobsPage({
               ? "历史预览"
               : "独立任务")
         );
+        return [plan, executionName(job)].filter(Boolean).join(" · ");
       },
     },
     {
@@ -192,7 +192,7 @@ export function JobsPage({
       title: "进度",
       dataIndex: "progress",
       width: 145,
-      render: (_, job) => job.research?.detail ?? <ExecutionProgress job={job} />,
+      render: (_, job) => job.research?.detail ?? <JobProgress job={job} />,
     },
     {
       title: "操作",
@@ -200,7 +200,7 @@ export function JobsPage({
       width: 90,
       align: "right",
       render: (_, job) =>
-        !job.subtasks && ["queued", "running"].includes(job.state) ? (
+        ["queued", "running"].includes(job.state) ? (
           <Button
             size="small"
             danger
@@ -289,7 +289,7 @@ export function JobsPage({
           }}
           expandable={{
             rowExpandable: hasJobDetails,
-            expandedRowRender: job => renderJobExpandedRow(job, onCancelJob, pendingPath),
+            expandedRowRender: renderJobExpandedRow,
           }}
           locale={{ emptyText: "暂无执行日志" }}
         />

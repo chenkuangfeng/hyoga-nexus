@@ -1,4 +1,4 @@
-import { groupExecutions } from "./executionLogs";
+import { datasetRows, executionName } from "./executionLogs";
 import type { Clock } from "./ScheduleConfigDrawer";
 import { useState } from "react";
 import {
@@ -34,6 +34,7 @@ export const JOB_STATE_META: Record<
 };
 
 const SKIP_LABELS: Record<string, string> = {
+  resumed: "上次已完成",
   suspended: "当日停牌",
   delisted: "已退市",
   not_listed: "尚未上市",
@@ -92,7 +93,7 @@ function datasetName(item: JobResultItem) {
 export function JobLogStatus({ job }: { job: Job }) {
   const meta = JOB_STATE_META[job.state] ?? { text: job.state, color: "default" };
   const failed = new Set<string>();
-  for (const child of job.subtasks ?? [job]) for (const item of child.result ?? []) {
+  for (const item of job.result ?? []) {
     if (!item.error) continue;
     const name = datasetName(item);
     if (name) failed.add(name);
@@ -111,53 +112,20 @@ export function JobLogStatus({ job }: { job: Job }) {
 
 /** 排队期间也可保持展开，轮询收到首份快照后自动显示。 */
 export function hasJobDetails(job: Job) {
-  return Boolean(job.subtasks || job.result?.length || job.error || job.dataset_progress?.length ||
+  return Boolean(job.result?.length || job.error || job.dataset_progress?.length ||
     job.state === "running" || job.state === "queued");
 }
 
-/** 汇总按任务计数，不用其中一个子任务的进度冒充整体进度。 */
-export function ExecutionProgress({ job }: { job: Job }) {
-  if (!job.subtasks) return <JobProgress job={job} />;
-  const counts = new Map<string, number>();
-  for (const child of job.subtasks) {
-    counts.set(child.state, (counts.get(child.state) ?? 0) + 1);
-  }
-  return <span>{job.subtasks.length} 个子任务<br />
-    {[...counts].map(([key, n]) => n + " " + (JOB_STATE_META[key]?.text ?? key)).join(" · ")}
-  </span>;
-}
-
-const taskNames: Record<string, string> = {
-  universe: "全市场行情", prices: "自选行情", boards: "板块数据",
-  flows: "资金流向", reference: "基础资料",
-};
-
-/** 展开后才能对具体任务发起停止，避免误操作同批其他任务。 */
-export function renderJobExpandedRow(job: Job, cancel: (id: number) => void, pending?: string) {
-  if (!job.subtasks) return <ExecutionDetails job={job} />;
-  return <Space direction="vertical" style={{ width: "100%" }}>
-    {job.subtasks.map(child => <div key={child.id}>
-      <Space wrap>
-        <strong>#{child.id} {taskNames[child.schedule_code ?? ""] ?? child.schedule_code}</strong>
-        <JobLogStatus job={child} />
-        <span style={{ display: "inline-block", width: 130 }}><JobProgress job={child} /></span>
-        {["running", "queued"].includes(child.state) &&
-          <Button size="small" danger disabled={Boolean(pending)}
-            onClick={() => cancel(child.id)}>停止 #{child.id}</Button>}
-      </Space>
-      <details>
-        <summary style={{ cursor: "pointer" }}>指标进度与采集明细</summary>
-        <ExecutionDetails job={child} />
-      </details>
-    </div>)}
-  </Space>;
+/** 两个入口共享任务详情和实时进度。 */
+export function renderJobExpandedRow(job: Job) {
+  return <ExecutionDetails job={job} />;
 }
 
 /** 复用任务级轮询，已结束和历史作业以列表快照为准。 */
 function ExecutionDetails({ job }: { job: Job }) {
   const { data } = useProgress(job.id, false);
   const live = ["queued", "running"].includes(job.state) ? data : null;
-  const rows = live?.dataset_progress ?? job.dataset_progress;
+  const rows = datasetRows(live?.dataset_progress ?? job.dataset_progress);
   const running = (live?.state ?? job.state) === "running";
   const active = running && rows?.find(row => row.current);
   const completed = active && active.success + active.skipped + active.failed;
@@ -168,26 +136,26 @@ function ExecutionDetails({ job }: { job: Job }) {
     return job.result?.length || job.error ? <ResultItems job={job} /> : <span>等待采集进度…</span>;
   }
   return (
-    <Space direction="vertical" style={{ width: "100%" }}>
+    <div className="gl-log-details">
       {checking && <Typography.Text strong>
-        正在核对{checking.dataset}历史覆盖 · {checking.checking} / {checking.total} 只
+        正在核对{checking.dataset}覆盖情况 · 已检查 {checking.checking} 只
       </Typography.Text>}
       {active && <Typography.Text strong>
         正在处理 {active.dataset} · {active.status_day
           ? <>{active.status_day} · 本日待补 {active.batch_size} 只 · 已覆盖 {active.days_done} / {active.days_total} 个交易日</>
           : active.current}
         {active.provider && " · " + providerName(active.provider)}
-        {!active.status_day && rate > 0 && completed && <> · {rate.toFixed(2)} {active.unit}/秒 · 本阶段预计剩余 {Math.ceil((active.total - completed) / rate)} 秒</>}
+        {!active.status_day && rate > 0 && completed && <> · {rate.toFixed(2)} {active.unit}/秒 · 预计剩余 {Math.ceil((active.total - completed) / rate)} 秒</>}
       </Typography.Text>}
       <Table<DatasetProgress>
         size="small"
-        rowKey={row => row.dataset + ":" + row.phase}
+        rowKey="dataset"
         pagination={false}
         scroll={{ x: 630 }}
         dataSource={rows}
         columns={[
           { title: "数据集", dataIndex: "dataset", render: (_, row) => <>
-            {row.dataset}{row.phase === "current" ? "（当日）" : row.phase === "history" ? "（历史维护）" : ""}
+            {row.dataset}
             {!!row.unknown_listing && <div title="缺少上市日期的证券仍按实收检查，不据此跳过">
               上市日期缺失 {row.unknown_listing}</div>}
           </> },
@@ -213,16 +181,17 @@ function ExecutionDetails({ job }: { job: Job }) {
             Math.floor(row.seconds / 60) + "m " + Math.floor(row.seconds % 60) + "s" },
         ]}
         expandable={{
-          rowExpandable: row => Boolean(row.issues.length),
+          showExpandColumn: false,
+          expandedRowKeys: rows.filter(row => row.issues.length).map(row => row.dataset),
           expandedRowRender: row => <DatasetIssues row={row} />,
         }}
       />
-      {job.error && <Typography.Text type="danger">{job.error}</Typography.Text>}
+      {job.error && <div className="gl-log-error">{ITEM_ERROR_LABELS[job.error] ?? job.error}</div>}
       {!!job.result?.length && <details>
         <summary style={{ cursor: "pointer" }}>采集结果（{job.result.length} 项）</summary>
         <ResultItems job={job} />
       </details>}
-    </Space>
+    </div>
   );
 }
 
@@ -230,7 +199,7 @@ function ExecutionDetails({ job }: { job: Job }) {
 function DatasetIssues({ row }: { row: DatasetProgress }) {
   const failed = new Set(row.issues.flatMap(issue =>
     (issue.details ?? []).filter(detail => detail.failed).map(detail => detail.symbol)));
-  return <>
+  return <div className="gl-log-issues">
     {failed.size > 0 && <div>
       <Typography.Text type="danger">最终失败 {failed.size} 只</Typography.Text>
       <div style={{ maxHeight: 120, overflow: "auto" }}>{[...failed].join("、")}</div>
@@ -242,7 +211,7 @@ function DatasetIssues({ row }: { row: DatasetProgress }) {
       </summary>
       <IssueDetails issue={issue} />
     </details>)}
-  </>;
+  </div>;
 }
 
 /** 运行中随摘要更新，单次只渲染一页。旧任务没有逐次明细时保留原统计。 */
@@ -324,27 +293,18 @@ function ResultItems({ job }: { job: Job }) {
                 <span> · 新增或修订 {item.written} 条</span>
               )}
               {!!item.retries && <span> · 重试 {item.retries} 次</span>}
-              {attemptsText && (
-                <Typography.Text type="secondary">
-                  {" "}
-                  · {attemptsText}
-                </Typography.Text>
-              )}
-              {!!item.failed?.length && <Typography.Text type="danger">
-                {" · 未获取 " + item.failed.join("、")}
-              </Typography.Text>}
-              {errText && (
-                <Tag color="warning" style={{ marginLeft: 8 }}>
-                  {errText}
-                </Tag>
-              )}
+              {errText && <div className="gl-log-error">{errText}</div>}
+              {!!item.failed?.length && <div className="gl-log-error">
+                未获取 {item.failed.join("、")}
+              </div>}
+              {attemptsText && <div className="gl-log-attempts">{attemptsText}</div>}
             </div>
           );
         })}
       </Space>
     );
   }
-  return <Typography.Text type="danger">{job.error}</Typography.Text>;
+  return <div className="gl-log-error">{job.error && (ITEM_ERROR_LABELS[job.error] ?? job.error)}</div>;
 }
 
 interface ScheduleLogsDrawerProps {
@@ -381,7 +341,7 @@ export function ScheduleLogsDrawer({
 
   return (
     <Drawer
-      width="min(760px, 100vw)"
+      width="min(1080px, 100vw)"
       open={Boolean(task)}
       title={task ? `历史执行日志 · ${task.name}` : "历史执行日志"}
       onClose={onClose}
@@ -414,13 +374,13 @@ export function ScheduleLogsDrawer({
               size="small"
               rowKey="id"
               loading={isLoading}
-              scroll={{ x: 820 }}
-              dataSource={groupExecutions(data ?? [])}
+              scroll={{ x: 910 }}
+              dataSource={data ?? []}
               pagination={{ pageSize: 10, showSizeChanger: false }}
               locale={{ emptyText: "该计划任务尚无历史执行记录" }}
               expandable={{
                 rowExpandable: hasJobDetails,
-                expandedRowRender: job => renderJobExpandedRow(job, onCancelJob, pendingPath),
+                expandedRowRender: renderJobExpandedRow,
               }}
               columns={[
                 {
@@ -430,6 +390,11 @@ export function ScheduleLogsDrawer({
                   render: (id: number) => (
                     <span className="gl-tabular">{id}</span>
                   ),
+                },
+                {
+                  title: "任务",
+                  width: 130,
+                  render: (_, job) => executionName(job),
                 },
                 {
                   title: "触发方式",
@@ -472,7 +437,7 @@ export function ScheduleLogsDrawer({
                   dataIndex: "progress",
                   width: 115,
                   render: (_, job) => (
-                    <ExecutionProgress job={job} />
+                    <JobProgress job={job} />
                   ),
                 },
                 {
@@ -480,7 +445,7 @@ export function ScheduleLogsDrawer({
                   key: "actions",
                   width: 74,
                   render: (_, job) =>
-                    !job.subtasks && ["queued", "running"].includes(job.state) ? (
+                    ["queued", "running"].includes(job.state) ? (
                       <Button
                         size="small"
                         danger
