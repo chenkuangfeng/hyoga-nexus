@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 test("个人登录与市场总览首页", async ({ page }) => {
   const password = process.env.GUANLAN_E2E_PASSWORD;
@@ -70,7 +70,11 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("工作台自选分组、个股总览与去范围计划任务回归", async ({ page }) => {
+test("工作台自选分组、个股总览与去范围计划任务回归", ({ page }) => workspaceScenario(page));
+test("任务中心和历史日志平铺指标", ({ page }) => workspaceScenario(page, true));
+
+/** 复用同一套来源和任务模拟数据，日志回归独立于工作台菜单状态。 */
+async function workspaceScenario(page: Page, logsOnly = false) {
   const previewUrl = process.env.GUANLAN_PREVIEW_URL;
   test.skip(!previewUrl, "通过 GUANLAN_PREVIEW_URL 指向本地前端预览服务执行");
   const errors: string[] = [];
@@ -765,6 +769,42 @@ test("工作台自选分组、个股总览与去范围计划任务回归", async
   await page.getByLabel("工作台密码").fill("test-password-123");
   await page.keyboard.press("Enter");
 
+  if (logsOnly) {
+    await expect(page.getByText("市场参与动向", { exact: true })).toBeVisible();
+    await page.goto(previewUrl! + "/#/tasks");
+    await expect(page.getByText("最近执行日志")).toBeVisible();
+    await expect(page.getByText("收盘行情",{exact:true}).first()).toBeVisible();
+    for (const metric of ["日线", "复权因子", "分钟"]) {
+      await expect(page.getByRole("cell", {name: metric, exact: true})).toHaveCount(1);
+    }
+    await expect(page.locator(".ant-table-row-expand-icon")).toHaveCount(0);
+    await page.goto(previewUrl! + "/#/jobs");
+    const pricesRow = page.locator('tr[data-row-key="close"]');
+    await pricesRow.getByRole("button",{name:"历史日志"}).click();
+    await expect(page.getByText("历史执行日志 · 收盘行情")).toBeVisible();
+    const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
+    await expect(priceLogs.getByRole("cell", {name:"日线", exact:true})).toHaveCount(1);
+    await expect(priceLogs.getByText(/网络异常 × 1/)).toBeVisible();
+    await expect(priceLogs.locator(".ant-table-row-expand-icon")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    const rtRow = page.locator('tr[data-row-key="live"]');
+    await rtRow.getByRole("button", { name: "立即执行" }).click();
+    await expect(rtRow).toContainText("运行中");
+    await rtRow.getByRole("button", { name: "历史日志" }).click();
+    const history = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
+    await expect(history.getByRole("cell", {name:"实时行情", exact:true})).toBeVisible();
+    await expect(history.getByRole("row").filter({hasText:"交易状态"})).toContainText("42");
+    await expect(history.getByText(/请求重试 × 2/)).toBeVisible();
+    await expect(history.locator('[role="progressbar"], .ant-table-row-expand-icon')).toHaveCount(0);
+    await expect(history.getByText(/全市场行情|板块数据|指标进度|采集明细/)).toHaveCount(0);
+    const historyStart = progressReads;
+    await expect.poll(() => progressReads, { timeout: 8000 }).toBeGreaterThan(historyStart + 1);
+    expect(historyReads).toBe(1);
+    await page.keyboard.press("Escape");
+    expect(errors).toEqual([]);
+    return;
+  }
+
   // 1. 从市场总览打开我的自选
   await expect(page.getByText("市场参与动向", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "我的自选", exact: true }).first().click();
@@ -1047,10 +1087,6 @@ test("工作台自选分组、个股总览与去范围计划任务回归", async
 
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   await page.getByRole("link", { name: "任务中心" }).click();
-  await expect(page.getByText("最近执行日志")).toBeVisible();
-  await expect(page.getByText("收盘行情",{exact:true}).first()).toBeVisible();
-  const summary = "失败指标：日线、复权因子";
-  await expect(page.getByText(summary, { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "计划任务" }).click();
   await expect(page.getByText("最近执行日志")).toHaveCount(0);
   await expect(page.getByText("计划调度管理",{exact:true})).toBeVisible();
@@ -1075,14 +1111,6 @@ test("工作台自选分组、个股总览与去范围计划任务回归", async
   await page.locator(".ant-select-item-option").filter({hasText:"同花顺 iFinD"}).click();
   await expect(page.getByText("授权平台仅提供沪深 A 股不复权日线")).toBeVisible();
   await page.keyboard.press("Escape");
-  await pricesRow.getByRole("button",{name:"历史日志"}).click();
-  await expect(page.getByText("历史执行日志 · 收盘行情")).toBeVisible();
-  const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
-  await expect(priceLogs.getByText(summary, { exact: true })).toBeVisible();
-  await priceLogs.locator(".ant-table-row-expand-icon").click();
-  await expect(priceLogs.getByText(/已覆盖或无需补采/)).toBeVisible();
-  await expect(priceLogs.locator(".gl-job-detail-row").filter({ hasText: "HK.00700 · 日线" })).toContainText("网络异常");
-  await page.keyboard.press("Escape");
   await pricesRow.getByRole("button",{name:/配\s*置/}).click();
   await page.locator(".ant-select[aria-label='industry对象'] input").fill("银行");
   await page.keyboard.press("Enter");
@@ -1105,24 +1133,6 @@ test("工作台自选分组、个股总览与去范围计划任务回归", async
   expect(workspaceReads).toBe(beforePoll);
   await expect(page.locator(".ant-table-wrapper .ant-spin-spinning")).toHaveCount(0);
   await expect(page.getByPlaceholder("查找数据集")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await rtRow.getByRole("button", { name: "历史日志" }).click();
-  const history = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
-  await expect(history.locator('[role="progressbar"]')).toHaveAttribute("aria-valuenow", "68");
-  await history.locator(".ant-table-row-expand-icon-collapsed").first().click();
-  await expect(history.getByText(/正在处理 实时行情/)).toBeVisible();
-  await expect(history.getByText("1 / 3 批")).toBeVisible();
-  const statusRow = history.getByRole("row").filter({ hasText: "已覆盖 42" }).last();
-  await expect(statusRow.getByText("42 / 100 只")).toBeVisible();
-  await expect(statusRow.getByText("58", { exact: true })).toBeVisible();
-  await history.locator(".ant-table-row-expand-icon-collapsed").first().click();
-  await expect(history.getByText(/请求重试 × 2/)).toBeVisible();
-  await expect(history.getByText("· 最终失败 1 只")).toBeVisible();
-  await expect(history.getByText(/SH.600001 · 2026-01-05 至 2026-01-08/)).toBeVisible();
-  await expect(history.getByText("已恢复", { exact: true })).toBeVisible();
-  const historyStart = progressReads;
-  await expect.poll(() => progressReads, { timeout: 8000 }).toBeGreaterThan(historyStart + 1);
-  expect(historyReads).toBe(1);
   await page.keyboard.press("Escape");
   await rtRow.getByRole("button", { name: /配\s*置/ }).click();
   finishJob = true;
@@ -1147,4 +1157,4 @@ test("工作台自选分组、个股总览与去范围计划任务回归", async
   await page.getByText("退出登录").click();
   await expect(page.getByLabel("工作台密码")).toBeVisible();
   expect(errors).toEqual([]);
-});
+}

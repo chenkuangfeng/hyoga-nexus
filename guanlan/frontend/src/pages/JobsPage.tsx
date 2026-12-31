@@ -1,28 +1,19 @@
-import {TaskSummary} from "../features/shared/TaskSummary";
+import { TaskSummary } from "../features/shared/TaskSummary";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../api";
 import type { Clock, Research } from "../components/ScheduleConfigDrawer";
 import { UnifiedPlans, studyName } from "../components/UnifiedPlans";
 import { ScheduleDiagnostics } from "../components/ScheduleDiagnostics";
 
-import { executionName } from "../components/executionLogs";
-import { JobPoller, JobProgress } from "../components/JobProgress";
+import { JobPoller } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
 import { useCatalog } from "../collection";
 import { useState } from "react";
-import { Button, Drawer, Select, Tag } from "antd";
-import { StopOutlined } from "@ant-design/icons";
+import { Button, Drawer, Select, Space } from "antd";
+import { PageContainer } from "@ant-design/pro-components";
 import {
-  PageContainer,
-  ProTable,
-  type ProColumns,
-} from "@ant-design/pro-components";
-import {
-  JobLogStatus,
+  IndicatorLogs,
   ScheduleLogsDrawer,
-  formatDuration,
-  hasJobDetails,
-  renderJobExpandedRow,
 } from "../components/ScheduleLogsDrawer";
 import type { Job, JobBrief, ScheduleTask } from "../types";
 
@@ -112,109 +103,6 @@ export function JobsPage({
         ? (byPlan.data ?? [])
         : research.filter((j) => j.plan_codes?.includes(logFilter));
 
-  const logColumns: ProColumns<Job>[] = [
-    {
-      title: "编号 / 市场",
-      dataIndex: "id",
-      width: 82,
-      render: (_, job) => (
-        <span className="gl-tabular">{job.research?.market ?? job.id}</span>
-      ),
-    },
-    {
-      title: "所属计划",
-      key: "schedule_code",
-      width: 160,
-      render: (_, job) => {
-        if (job.watchlist_refresh) return "自选行情刷新";
-        if (job.stock_symbol) {
-          const plans = job.plan_codes?.map(code => names.get(code)).filter(Boolean).join("、");
-          return `${plans || "单股采集"} · ${job.stock_symbol}`;
-        }
-        const plan = (
-          job.plan_codes
-            ?.map((code) => names.get(code))
-            .filter(Boolean)
-            .join("、") ||
-          (job.kind === "daily"
-            ? "历史日线"
-            : job.kind === "preview"
-              ? "历史预览"
-              : "独立任务")
-        );
-        return [plan, executionName(job)].filter(Boolean).join(" · ");
-      },
-    },
-    {
-      title: "触发方式",
-      dataIndex: "trigger_type",
-      width: 102,
-      render: (_, job) => (
-        <Tag color={job.trigger_type === "scheduled" ? "cyan" : "default"}>
-          {job.trigger_type === "scheduled" ? "定时调度" : "立即执行"}
-        </Tag>
-      ),
-    },
-    {
-      title: "记录时间",
-      dataIndex: "created",
-      width: 185,
-      render: (_, job) => (
-        <span className="gl-tabular">
-          {new Date(job.created).toLocaleString()}
-        </span>
-      ),
-    },
-    {
-      title: "耗时",
-      key: "duration",
-      width: 80,
-      render: (_, job) => (
-        <span className="gl-tabular">
-          {job.research ? "—" : formatDuration(job.created, job.finished_at)}
-        </span>
-      ),
-    },
-    {
-      title: "状态",
-      dataIndex: "state",
-      width: 200,
-      render: (_, job) =>
-        job.research ? (
-          <Tag color={job.state === "succeeded" ? "success" : "error"}>
-            {job.state === "succeeded" ? "完成" : "失败"}
-          </Tag>
-        ) : (
-          <JobLogStatus job={job} />
-        ),
-    },
-    {
-      title: "进度",
-      dataIndex: "progress",
-      width: 145,
-      render: (_, job) => job.research?.detail ?? <JobProgress job={job} />,
-    },
-    {
-      title: "操作",
-      key: "actions",
-      width: 90,
-      align: "right",
-      render: (_, job) =>
-        ["queued", "running"].includes(job.state) ? (
-          <Button
-            size="small"
-            danger
-            icon={<StopOutlined />}
-            disabled={busy}
-            loading={pendingPath === `jobs/${job.id}/cancel`}
-            onClick={() => onCancelJob(job.id)}
-          >
-            取消
-          </Button>
-        ) : null,
-    },
-  ];
-
   return (
     <PageContainer
       title={logsOnly ? "任务中心" : "计划任务"}
@@ -228,7 +116,7 @@ export function JobsPage({
             ]
       }
     >
-      <TaskSummary logs={logsOnly}/>
+      <TaskSummary logs={logsOnly} />
       {Array.from(active.values(), (job) => (
         <JobPoller key={job.id} job={job} />
       ))}
@@ -249,24 +137,9 @@ export function JobsPage({
           history={setLogTask}
         />
       ) : (
-        <ProTable<Job>
-          headerTitle="最近执行日志"
-          rowKey={(job) =>
-            job.research
-              ? [
-                  job.plan_codes?.[0],
-                  job.research.market,
-                  job.research.slot,
-                ].join("/")
-              : job.id
-          }
-          loading={byPlan.isFetching && !byPlan.data}
-          search={false}
-          dataSource={filteredJobs}
-          columns={logColumns}
-          scroll={{ x: 960 }}
-          pagination={{ pageSize: 10, showSizeChanger: false }}
-          toolBarRender={() => [
+        <div>
+          <Space style={{ marginBottom: 12 }}>
+            <strong>最近执行日志</strong>
             <Select
               key="filter"
               aria-label="按计划任务筛选日志"
@@ -275,24 +148,29 @@ export function JobsPage({
               value={logFilter}
               onChange={setLogFilter}
               options={[{ label: "全部计划任务", value: "all" }, ...options]}
-            />,
-          ]}
-          options={{
-            reload: () => {
-              onRefresh();
-              void studies.refetch();
-              if (clocks?.some((c) => c.code === logFilter))
-                void byPlan.refetch();
-            },
-            density: true,
-            setting: true,
-          }}
-          expandable={{
-            rowExpandable: hasJobDetails,
-            expandedRowRender: renderJobExpandedRow,
-          }}
-          locale={{ emptyText: "暂无执行日志" }}
-        />
+            />
+            <Button
+              size="small"
+              onClick={() => {
+                onRefresh();
+                void studies.refetch();
+                if (clocks?.some((c) => c.code === logFilter))
+                  void byPlan.refetch();
+              }}
+            >
+              刷新日志
+            </Button>
+          </Space>
+          <IndicatorLogs
+            key={logFilter}
+            names={names}
+            jobs={filteredJobs}
+            loading={byPlan.isLoading}
+            busy={busy}
+            pendingPath={pendingPath}
+            onCancelJob={onCancelJob}
+          />
+        </div>
       )}
 
       {inspecting && (

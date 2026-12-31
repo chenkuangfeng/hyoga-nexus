@@ -1,16 +1,27 @@
 import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Progress } from "antd";
 import { queryClient, request } from "../api";
 import type { Job, JobBrief } from "../types";
 
 /** 计划和日志可能同时展示同一任务。轮询独立于分页及列显隐，单元格只订阅读数。 */
 export function useProgress(id: number, enabled: boolean) {
-  return useQuery({
+  return useQuery(progressOptions(id, enabled));
+}
+
+/** 平铺日志只订阅任务轮询的共享缓存。 */
+export function progressOptions(id: number, enabled: boolean) {
+  return queryOptions({
     queryKey: ["collection", "job-progress", id],
     queryFn: async () => {
       const job = await request<Job>(`jobs/${id}`);
-      return job && { state: job.state, progress: job.progress, dataset_progress: job.dataset_progress };
+      return (
+        job && {
+          state: job.state,
+          progress: job.progress,
+          dataset_progress: job.dataset_progress,
+        }
+      );
     },
     enabled,
     refetchInterval: (query) => {
