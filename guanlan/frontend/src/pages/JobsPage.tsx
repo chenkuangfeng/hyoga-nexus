@@ -47,7 +47,7 @@ export function JobsPage({
   const [logTask, setLogTask] = useState<Clock | null>(null);
   const [logFilter, setLogFilter] = useState<string>("all");
 
-  // 最近日志只有 30 条，长任务还可能仅出现在计划的 active_job 中。
+  // 最近日志只保留 30 次执行，长任务还可能仅出现在计划的 active_job 中。
   const active = new Map<number, JobBrief>();
   for (const task of schedules) {
     if (task.active_job) active.set(task.active_job.id, task.active_job);
@@ -70,7 +70,7 @@ export function JobsPage({
     refetchInterval: 10000,
   });
   const filteredJobs =
-    logFilter === "all" ? jobs.slice(0, 30) : (byPlan.data ?? []);
+    logFilter === "all" ? jobs : (byPlan.data ?? []);
 
   return (
     <PageContainer

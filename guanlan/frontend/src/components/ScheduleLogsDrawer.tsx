@@ -4,7 +4,19 @@ import type { Clock } from "./ScheduleConfigDrawer";
 
 import { useState } from "react";
 import { queryClient, request } from "../api";
-import { Alert, App, Segmented, Button, Drawer, Space, Table, Tag } from "antd";
+import {
+  Alert,
+  App,
+  Collapse,
+  Empty,
+  Spin,
+  Segmented,
+  Button,
+  Drawer,
+  Space,
+  Table,
+  Tag,
+} from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
@@ -142,7 +154,7 @@ function stepLabel(state: string, row?: DatasetProgress) {
     : (JOB_STATE_META[state]?.text ?? "—");
 }
 
-/** 两处日志共用同一张扁平表。停止操作始终作用于整个后台任务。 */
+/** 按执行批次展示历史，组内直接列出各指标。停止操作始终作用于整个后台任务。 */
 export function IndicatorLogs({
   jobs,
   names,
@@ -228,6 +240,179 @@ export function IndicatorLogs({
         (filter === "异常" && ["partial", "failed"].includes(state)) ||
         (filter === "已完成" && state === "succeeded"),
     );
+  // 一次触发可能拆为多项后台任务，使用服务端批次标识，避免合并同一秒内的不同执行。
+  const grouped = new Map<number, typeof records>();
+  for (const row of records) {
+    const id = row.job.batch_id ?? row.job.id;
+    const group = grouped.get(id);
+    if (group) group.push(row);
+    else grouped.set(id, [row]);
+  }
+  const batches = [...grouped].sort(([a], [b]) => b - a);
+  const renderBatch = (items: typeof records) => (
+    <Table
+      size="small"
+
+      scroll={{ x: names ? 1260 : 1100 }}
+      dataSource={items}
+      pagination={{ defaultPageSize: 30, hideOnSinglePage: true }}
+      locale={{ emptyText: "暂无执行日志" }}
+      expandable={{
+        showExpandColumn: false,
+        expandedRowKeys: items.filter((r) => r.message).map((r) => r.key),
+        expandedRowRender: (r) => (
+          <div className="gl-log-error">{r.message}</div>
+        ),
+      }}
+      columns={[
+        {
+          title: "指标",
+          width: 132,
+          fixed: "left",
+          render: (_, { job, metric }) =>
+            metric ? (
+              <Button
+                type="link"
+                size="small"
+                style={{
+                  padding: 0,
+                  height: "auto",
+                  whiteSpace: "normal",
+                  textAlign: "left",
+                }}
+                title={"查看" + metric.dataset + "的全部本地记录"}
+                onClick={() =>
+                  setPreview({
+                    dataset: metric.dataset,
+                    universe:
+                      job.schedule_code === "universe" ||
+                      job.schedule_code === "quotes",
+                  })
+                }
+              >
+                {metric.dataset}
+              </Button>
+            ) : job.kind === "daily" ? (
+              "日线"
+            ) : job.kind === "preview" ? (
+              "历史预览"
+            ) : job.watchlist_refresh ? (
+              "自选行情刷新"
+            ) : ["queued", "running"].includes(job.state) ? (
+              "等待指标"
+            ) : (
+              "无指标记录"
+            ),
+        },
+        {
+          title: "编号",
+          width: 68,
+          render: (_, { job }) => job.id,
+        },
+        ...(names
+          ? [
+              {
+                title: "所属计划",
+                render: (_: unknown, { job }: { job: Job }) =>
+                  [
+                    job.plan_codes
+                      ?.map((code) => names.get(code) ?? code)
+                      .join("、"),
+                    job.stock_symbol,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "独立任务",
+              },
+            ]
+          : []),
+        {
+          title: "耗时",
+          width: 75,
+          render: (_, { job, metric }) =>
+            metric && Number.isFinite(metric.seconds)
+              ? metric.seconds + "s"
+              : formatDuration(job.created, job.finished_at),
+        },
+        {
+          title: "状态",
+          width: 104,
+          render: (_, { state }) => (
+            <Tag color={JOB_STATE_META[state]?.color}>
+              {JOB_STATE_META[state]?.text ?? state}
+            </Tag>
+          ),
+        },
+        {
+          title: "当前步骤 / 结果",
+          width: 252,
+          render: (_, { state, metric }) => stepLabel(state, metric),
+        },
+        {
+          title: "已处理 / 总数",
+          width: 152,
+          render: (_, { metric }) =>
+            metric
+              ? [
+                  metric.success + metric.failed + metric.skipped,
+                  metric.total,
+                ].join(" / ") +
+                " " +
+                metric.unit
+              : "—",
+        },
+        ...(["success", "skipped", "failed"] as const).map((field, index) => ({
+          title: ["成功", "跳过", "失败"][index],
+          width: 65,
+          render: (_: unknown, { metric }: { metric?: DatasetProgress }) =>
+            metric?.[field] ?? "—",
+        })),
+        {
+          title: "操作",
+          width: 94,
+          render: (_, { job, metric, state }) => {
+            const code = job.plan_codes?.[0];
+            if (
+              metric?.failed &&
+              code &&
+              job.schedule_code &&
+              latest.get(job.schedule_code) === job.id &&
+              ["partial", "failed"].includes(job.state)
+            ) {
+              return (
+                <Button
+                  size="small"
+                  disabled={retry.isPending || busy || Boolean(pendingPath)}
+                  onClick={() =>
+                    retry.mutate({
+                      code,
+                      id: job.id,
+                      dataset: metric.dataset,
+                    })
+                  }
+                >
+                  重试失败
+                </Button>
+              );
+            }
+            return (
+              ["queued", "running"].includes(state) && (
+                <Button
+                  size="small"
+                  danger
+                  title={"停止任务 #" + job.id + " 下的所有指标"}
+                  disabled={busy || Boolean(pendingPath)}
+                  loading={pendingPath === "jobs/" + job.id + "/cancel"}
+                  onClick={() => onCancelJob(job.id)}
+                >
+                  停止任务
+                </Button>
+              )
+            );
+          },
+        },
+      ]}
+    />
+  );
   return (
     <>
       <Segmented
@@ -238,182 +423,61 @@ export function IndicatorLogs({
         value={filter}
         onChange={(v) => setFilter(String(v))}
       />
-      <Table
-        key={filter}
-        size="small"
-        loading={loading}
-        scroll={{ x: names ? 1520 : 1360 }}
-        dataSource={records}
-        pagination={{ defaultPageSize: 30, hideOnSinglePage: true }}
-        locale={{ emptyText: "暂无执行日志" }}
-        expandable={{
-          showExpandColumn: false,
-          expandedRowKeys: records.filter((r) => r.message).map((r) => r.key),
-          expandedRowRender: (r) => (
-            <div className="gl-log-error">{r.message}</div>
-          ),
-        }}
-        columns={[
-          {
-            title: "指标",
-            width: 132,
-            fixed: "left",
-            render: (_, { job, metric }) =>
-              metric ? (
-                <Button
-                  type="link"
-                  size="small"
-                  style={{
-                    padding: 0,
-                    height: "auto",
-                    whiteSpace: "normal",
-                    textAlign: "left",
-                  }}
-                  title={"查看" + metric.dataset + "的全部本地记录"}
-                  onClick={() =>
-                    setPreview({
-                      dataset: metric.dataset,
-                      universe:
-                        job.schedule_code === "universe" ||
-                        job.schedule_code === "quotes",
-                    })
-                  }
-                >
-                  {metric.dataset}
-                </Button>
-              ) : job.kind === "daily" ? (
-                "日线"
-              ) : job.kind === "preview" ? (
-                "历史预览"
-              ) : job.watchlist_refresh ? (
-                "自选行情刷新"
-              ) : ["queued", "running"].includes(job.state) ? (
-                "等待指标"
-              ) : (
-                "无指标记录"
+      {loading ? (
+        <Spin />
+      ) : !batches.length ? (
+        <Empty description="暂无执行日志" />
+      ) : (
+        <Collapse
+          key={filter + ":" + batches[0][0]}
+          defaultActiveKey={[String(batches[0][0])]}
+          destroyOnHidden
+          items={batches.map(([id, items]) => {
+            const start = items.reduce(
+              (first, r) => (r.job.id < first.id ? r.job : first),
+              items[0].job,
+            );
+            const states = new Set(items.map((r) => r.job.state));
+            const state = states.has("running")
+              ? "running"
+              : states.has("queued")
+                ? "queued"
+                : states.size > 1
+                  ? "partial"
+                  : start.state;
+            const errors = items.filter(
+              (r) => r.state === "partial" || r.state === "failed",
+            ).length;
+            const plans =
+              names &&
+              [...new Set(items.flatMap((r) => r.job.plan_codes ?? []))]
+                .map((code) => names.get(code) ?? code)
+                .join("、");
+            return {
+              key: String(id),
+              label: (
+                <Space wrap size={[12, 4]}>
+                  <strong>执行 #{id}</strong>
+                  {plans && <span>{plans}</span>}
+                  <span>{new Date(start.created).toLocaleString()}</span>
+                  <span>
+                    {start.trigger_type === "scheduled"
+                      ? "定时调度"
+                      : "立即执行"}
+                  </span>
+                  {JOB_STATE_META[state] && (
+                    <Tag color={JOB_STATE_META[state].color}>
+                      {JOB_STATE_META[state].text}
+                    </Tag>
+                  )}
+                  {errors > 0 && <Tag color="error">{errors} 项异常</Tag>}
+                </Space>
               ),
-          },
-          {
-            title: "编号",
-            width: 68,
-            render: (_, { job }) => job.id,
-          },
-          ...(names
-            ? [
-                {
-                  title: "所属计划",
-                  render: (_: unknown, { job }: { job: Job }) =>
-                    [
-                      job.plan_codes
-                        ?.map((code) => names.get(code) ?? code)
-                        .join("、"),
-                      job.stock_symbol,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || "独立任务",
-                },
-              ]
-            : []),
-          {
-            title: "触发方式",
-            width: 90,
-            render: (_, { job }) =>
-              job.trigger_type === "scheduled" ? "定时调度" : "立即执行",
-          },
-          {
-            title: "开始时间",
-            width: 178,
-            render: (_, { job }) => new Date(job.created).toLocaleString(),
-          },
-          {
-            title: "耗时",
-            width: 75,
-            render: (_, { job, metric }) =>
-              metric && Number.isFinite(metric.seconds)
-                ? metric.seconds + "s"
-                : formatDuration(job.created, job.finished_at),
-          },
-          {
-            title: "状态",
-            width: 104,
-            render: (_, { state }) => (
-              <Tag color={JOB_STATE_META[state]?.color}>
-                {JOB_STATE_META[state]?.text ?? state}
-              </Tag>
-            ),
-          },
-          {
-            title: "当前步骤 / 结果",
-            width: 252,
-            render: (_, { state, metric }) => stepLabel(state, metric),
-          },
-          {
-            title: "已处理 / 总数",
-            width: 152,
-            render: (_, { metric }) =>
-              metric
-                ? [
-                    metric.success + metric.failed + metric.skipped,
-                    metric.total,
-                  ].join(" / ") +
-                  " " +
-                  metric.unit
-                : "—",
-          },
-          ...(["success", "skipped", "failed"] as const).map(
-            (field, index) => ({
-              title: ["成功", "跳过", "失败"][index],
-              width: 65,
-              render: (_: unknown, { metric }: { metric?: DatasetProgress }) =>
-                metric?.[field] ?? "—",
-            }),
-          ),
-          {
-            title: "操作",
-            width: 94,
-            render: (_, { job, metric, state }) => {
-              const code = job.plan_codes?.[0];
-              if (
-                metric?.failed &&
-                code &&
-                job.schedule_code &&
-                latest.get(job.schedule_code) === job.id &&
-                ["partial", "failed"].includes(job.state)
-              ) {
-                return (
-                  <Button
-                    size="small"
-                    disabled={retry.isPending || busy || Boolean(pendingPath)}
-                    onClick={() =>
-                      retry.mutate({
-                        code,
-                        id: job.id,
-                        dataset: metric.dataset,
-                      })
-                    }
-                  >
-                    重试失败
-                  </Button>
-                );
-              }
-              return (
-                ["queued", "running"].includes(state) && (
-                  <Button
-                    size="small"
-                    danger
-                    title={"停止任务 #" + job.id + " 下的所有指标"}
-                    disabled={busy || Boolean(pendingPath)}
-                    loading={pendingPath === "jobs/" + job.id + "/cancel"}
-                    onClick={() => onCancelJob(job.id)}
-                  >
-                    停止任务
-                  </Button>
-                )
-              );
-            },
-          },
-        ]}
-      />
+              children: renderBatch(items),
+            };
+          })}
+        />
+      )}
       <Drawer
         title={preview?.dataset + " · 全部本地数据"}
         width="min(1500px, 100vw)"

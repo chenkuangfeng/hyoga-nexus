@@ -152,6 +152,13 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     dataset_plans: { "股本": "base", "利润表": "finance" },
     result: [{dataset: "股本", symbol: "SH.600001"}, {dataset: "利润表", symbol: "SH.600001", error: "no_data"}],
   });
+  if (logsOnly) {
+    jobs[0].batch_id = 101;
+    jobs.push(
+      { ...jobs[0], id: 100, schedule_code: "boards", result: [{dataset: "行业日线",symbol: "SH"}] },
+      { ...jobs[0], id: 98, batch_id: 98, result: [{dataset: "指数",symbol: "SH"}] },
+    );
+  }
   const schedules: any[] = [
     {
       code: "realtime",
@@ -641,7 +648,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
       return route.fulfill({json:{ids:[103]}});
     }
     if (path === "plans/close/logs") {
-      return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "prices") });
+      return route.fulfill({ json: jobs.filter((job) => job.plan_codes?.includes("close")) });
     }
     if (path === "plans/live/logs") {
       historyReads++;
@@ -808,6 +815,11 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     await expect(dailyData.getByText("SH.600001", {exact:true})).toBeVisible();
     await expect(dailyData.getByText("SH.600002", {exact:true})).toBeVisible();
     await dailyData.getByRole("button", {name:"关闭"}).click();
+    await expect(page.getByText("执行 #101", {exact:true})).toHaveCount(1);
+    await expect(page.getByText("执行 #100", {exact:true})).toHaveCount(0);
+    await expect(page.getByRole("cell", {name:"行业日线",exact:true})).toBeVisible();
+    await expect(page.getByRole("cell", {name:"股本",exact:true})).toHaveCount(0);
+    await page.getByText("执行 #99", {exact:true}).click();
     const capitalRow = page.getByRole("row").filter({hasText: "股本"});
     await expect(capitalRow).toContainText("基础数据");
     await expect(capitalRow).not.toContainText("finance");
@@ -820,6 +832,15 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
     await expect(priceLogs.getByRole("cell", {name:"日线", exact:true})).toHaveCount(1);
     await expect(priceLogs.getByText(/网络异常 × 1/)).toBeVisible();
+    await expect(priceLogs.getByRole("cell", {name:"行业日线",exact:true})).toBeVisible();
+    const oldMetric = priceLogs.getByRole("cell", {name:"指数", exact:true});
+    await expect(oldMetric).toHaveCount(0);
+    const older = priceLogs.getByText("执行 #98", {exact:true});
+    await older.click();
+    await expect(oldMetric).toBeVisible();
+    await expect(priceLogs.getByRole("cell", {name:"日线",exact:true})).toBeVisible();
+    await older.click();
+    await expect(oldMetric).toBeHidden();
     await expect(priceLogs.locator(".ant-table-row-expand-icon")).toHaveCount(0);
     await page.setViewportSize({width: 1800, height: 900});
     await expect.poll(async () => (await priceLogs.boundingBox())?.width).toBe(1600);
