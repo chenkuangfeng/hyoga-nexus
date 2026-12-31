@@ -74,3 +74,23 @@ def test_recover_noncontiguous_units():
     row = restored.snapshot(None)[0]
     assert row["completed_spans"] == [[0, 3]]
     assert row["restored"] == 2 and row["success"] == 1
+
+
+def test_metric_steps_and_writes():
+    """步骤随真实出站与入库切换，结果只统计已结算单元。"""
+    tracker = DatasetProgress([("日线", "SH", [], "SH.600519")], 1, False, set())
+    item = {"symbol": "SH.600519", "attempts": [], "written": 3}
+    tracker.begin(0, item)
+    assert tracker.snapshot(None)[0]["step"] == "check"
+    item["retries"] = 1
+    tracker.next_update = 0
+    assert tracker.snapshot("eastmoney")[0]["step"] == "retry"
+    item["attempts"].append({"provider": "eastmoney", "error": "no_data"})
+    tracker.next_update = 0
+    assert tracker.snapshot("tencent")[0]["step"] == "fallback"
+    tracker.writing = True
+    tracker.next_update = 0
+    assert tracker.snapshot("tencent")[0]["step"] == "write"
+    tracker.finish()
+    row, = tracker.snapshot(None)
+    assert row["written"] == 3 and "step" not in row

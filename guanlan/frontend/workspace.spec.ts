@@ -247,6 +247,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   const records: string[] = [];
   let savedDocument = false;
   let scenario: any = null;
+  let retryMetric = "";
 
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
@@ -622,6 +623,13 @@ async function workspaceScenario(page: Page, logsOnly = false) {
         licensed: {ifind: {configured,can_save:true}, tushare_pro: {configured:true,can_save:true}},
         health: {ifind:{attempts:0,failed:0},tushare_pro:{attempts:0,failed:0},eastmoney: {attempts: 1, failed: 0}, baostock: {attempts: 0, failed: 0}}}});
     }
+    if (logsOnly && path === "plans/close/diagnostics") {
+      if (req.method() === "GET") return route.fulfill({json: {snapshot:{jobs:{prices:101}}}});
+      expect(req.headers()["idempotency-key"]).toBeTruthy();
+      expect(url.searchParams.get("retry_job")).toBe("101");
+      retryMetric = url.searchParams.get("retry_dataset") ?? "";
+      return route.fulfill({json:{ids:[103]}});
+    }
     if (path === "plans/close/logs") {
       return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "prices") });
     }
@@ -798,7 +806,17 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     await expect(priceLogs.getByRole("cell", {name:"日线", exact:true})).toHaveCount(1);
     await expect(priceLogs.getByText(/网络异常 × 1/)).toBeVisible();
     await expect(priceLogs.locator(".ant-table-row-expand-icon")).toHaveCount(0);
-    await page.keyboard.press("Escape");
+    await page.setViewportSize({width: 1800, height: 900});
+    await expect.poll(async () => (await priceLogs.boundingBox())?.width).toBe(1600);
+    await priceLogs.getByText("异常", {exact:true}).click();
+    await expect(priceLogs.getByRole("cell",{name:"分钟",exact:true})).toHaveCount(0);
+    await priceLogs.getByRole("row").filter({hasText:"复权因子"}).getByRole("button", {name:"重试失败"}).click();
+    await expect.poll(() => retryMetric).toBe("复权因子");
+    await page.setViewportSize({width:390,height:844});
+    await expect.poll(async () => (await priceLogs.boundingBox())?.width).toBe(390);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.setViewportSize({width: 1500, height: 900});
+    await priceLogs.getByRole("button", {name:"关闭"}).click();
     const rtRow = page.locator('tr[data-row-key="live"]');
     await rtRow.getByRole("button", { name: "立即执行" }).click();
     await expect(rtRow).toContainText("运行中");
@@ -807,6 +825,8 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     await expect(history.getByRole("cell", {name:"实时行情", exact:true})).toBeVisible();
     await expect(history.getByRole("row").filter({hasText:"交易状态"})).toContainText("42");
     await expect(history.getByText(/请求重试 × 2/)).toBeVisible();
+    await expect(history.getByText(/获取数据.*SH.600519/)).toBeVisible();
+    await expect(history.getByText("1 / 3 批")).toBeVisible();
     await expect(history.locator('[role="progressbar"], .ant-table-row-expand-icon')).toHaveCount(0);
     await expect(history.getByText(/全市场行情|板块数据|指标进度|采集明细|利润表/)).toHaveCount(0);
     const historyStart = progressReads;

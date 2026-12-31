@@ -118,16 +118,22 @@ def register(app, authenticated):
         fill: str | None = None,
         owner: str | None = None,
         retry: bool = False,
+        retry_dataset: str | None = None,
+        retry_job: int | None = None,
         idempotency_key: str = Header(min_length=1, max_length=100),
         db=authenticated,
     ):
         if retry == bool(fill) or (retry and owner):
+            raise HTTPException(409, "invalid_input")
+        if (retry_dataset is not None or retry_job is not None) and not (retry and retry_dataset and retry_job):
             raise HTTPException(409, "invalid_input")
         data = report(db, code, lock=True)
         if snapshot != data["snapshot"]:
             raise HTTPException(409, "scope_changed")
         selected = {}
         for row in data["rows"]:
+            if retry_dataset and (row["dataset"] != retry_dataset or row["base"] != retry_job):
+                continue
             if (retry and row["retryable"]) or (
                 fill == row["dataset"] and owner == row["owner"] and row["sources"]
             ):

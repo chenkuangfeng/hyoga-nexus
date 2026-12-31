@@ -329,6 +329,9 @@ export interface ThemeSettings {
 
 /** 已冻结的执行项按数据集和阶段分组，批次不折算成股票数量。 */
 export interface DatasetProgress {
+  written?: number;
+  step?: "write" | "calculate" | "read" | "fallback" | "retry" | "fetch" | "check";
+  retries?: number;
   unknown_listing?: number;
   skip_reasons?: Record<string, number>;
   dataset: string;

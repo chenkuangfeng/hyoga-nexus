@@ -35,6 +35,7 @@ class DatasetProgress:
                     "skipped": 0,
                     "failed": 0,
                     "seconds": 0.0,
+                    "written": 0,
                     "issues": {},
                     "unit": "只" if symbol else "批",
                 },
@@ -75,6 +76,7 @@ class DatasetProgress:
     def begin(self, index: int, item: dict) -> None:
         """切换时结算上一项，覆盖主循环中提前 continue 的路径。"""
         self.finish()
+        self.writing = False
         self.index = index
         self.row = self.rows[self.keys[index]]
         self.item = item
@@ -86,6 +88,7 @@ class DatasetProgress:
             return
         item, row = self.item, self.row
         self.item = None
+        row["written"] += item.get("written") or 0
         row["seconds"] += monotonic() - self.started
         status = (
             "failed"
@@ -142,7 +145,19 @@ class DatasetProgress:
             data = {**row, "issues": list(row["issues"].values())}
             data["completed_spans"] = self._completed(row)
             if self.item is not None and self.row is row:
-                data.update(current=self.item["symbol"], provider=vendor)
+                attempts = self.item.get("attempts", [])
+                fallback = any(a.get("error") and a.get("provider") != vendor for a in attempts)
+                # 只上报实际经过的步骤，短步骤可能在两次心跳之间完成。
+                retries = self.item.get("retries", 0)
+                step = (
+                    "write" if self.writing else
+                    "calculate" if vendor == "local" else
+                    "read" if vendor == "csv" else
+                    "fallback" if vendor and fallback else
+                    "retry" if vendor and retries else
+                    "fetch" if vendor else "check"
+                )
+                data.update(current=self.item["symbol"], provider=vendor, step=step, retries=retries)
                 data["seconds"] += now - self.started
             data["seconds"] = round(data["seconds"], 2)
             result.append(data)

@@ -17,9 +17,15 @@ function datasetRows(rows?: DatasetProgress[] | null): DatasetProgress[] {
     if (row.current || row.checking != null) {
       current.current = row.current;
       current.checking = row.checking;
+      current.step = row.step;
+      current.provider = row.provider;
+      current.retries = row.retries;
+      current.status_day = row.status_day;
     }
     current.unit = "项";
     current.total += row.total;
+    if (current.written != null || row.written != null)
+      current.written = (current.written ?? 0) + (row.written ?? 0);
     current.success += row.success;
     current.failed += row.failed;
     current.skipped += row.skipped;
@@ -33,6 +39,8 @@ function datasetRows(rows?: DatasetProgress[] | null): DatasetProgress[] {
       if (!prior) current.issues.push({ ...issue });
       else {
         prior.count += issue.count;
+        if (issue.details)
+          prior.details = [...(prior.details ?? []), ...issue.details];
       }
     }
   }
@@ -68,6 +76,7 @@ function legacyMetrics(job: Job) {
       metrics.set(dataset, row);
     }
     row.total++;
+    if (item.written != null) row.written = (row.written ?? 0) + item.written;
     if (item.error) {
       row.failed++;
       const issue = row.issues.find((i) => i.reason === item.error);

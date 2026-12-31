@@ -116,6 +116,11 @@ def enqueue(
         retry = recovery.retry_scope(db, code, retry_from, authorization)
         if not retry:
             raise ValueError("retry_unavailable")
+        if only is not None:
+            retry["scope"] = {ds: targets for ds, targets in retry["scope"].items() if ds in only}
+            retry["phases"] = {ds: phases for ds, phases in retry["phases"].items() if ds in only}
+            if not retry["scope"]:
+                raise ValueError("retry_unavailable")
         initialize = retry["initialize"]
         operation, revisions = retry["operation"], retry["revisions"]
     now = now or datetime.now(ZONE)
@@ -1624,8 +1629,8 @@ def run(cfg, task):
             }
         )
     def before_retry():
-        gate(cfg, task, progress, source)
         item["retries"] = item.get("retries", 0) + 1
+        gate(cfg, task, progress, source)
 
     def heartbeat():
         with cfg.db() as db:
@@ -2578,6 +2583,7 @@ def run(cfg, task):
                     ):
                         break
                     continue
+                tracker.writing = True
                 try:
                     with cfg.db() as db:
                         guard(db, task, progress)
@@ -2601,6 +2607,8 @@ def run(cfg, task):
                     stopped = True
                     item["error"] = "scope_changed"
                     break
+                finally:
+                    tracker.writing = False
                 backoff.record(source, ds, None)
                 item["received"] += len(batch)
                 item["written"] += written
