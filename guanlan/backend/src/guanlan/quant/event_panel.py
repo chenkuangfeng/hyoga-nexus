@@ -1,0 +1,74 @@
+"""按可结算的龙虎榜股票日对齐通用因子和事件特征，共用量化队列。"""
+
+import numpy as np
+import pandas as pd
+
+from ..dragon.data import load
+from ..dragon.factors import CATALOG
+from ..dragon.study import walk
+from ..review.source import Source
+from ..selection.store import Gap
+from .factors import compute
+from .research import number
+
+
+def report(db, inputs, req):
+    """等权合成日内平均秩。保留原事件 T+2 标签，市场级特征不进入截面。"""
+    fields, _, eligible = inputs
+    common = compute(req.factor, fields).where(eligible)
+    source = Source(db, req.event_market, req.end)
+    events, bars, pools, themes, finance, _, _, context, *_ = load(source)
+    train, *_ = walk(source.days, events, bars, pools, themes, finance, context)
+    ix = next(
+        i for i, r in enumerate(CATALOG) if "dragon." + r["id"] == req.event_factor
+    )
+    rows = [
+        (r["day"], r["symbol"], r["features"][ix], r["profit"] / 100)
+        for r in train
+        if r["day"] in common.index and r["eligible"]
+    ]
+    frame = pd.DataFrame(rows, columns=["day", "symbol", "event", "target"])
+    frame["common"] = [common.at[d, s] if s in common else None for d, s, _, _ in rows]
+    return evaluate(frame, req.factor, req.event_factor)
+
+
+def evaluate(frame, common, event):
+    """同一批有效观测对照单因子与组合，不足五只的交易日剔除。"""
+    valid = frame.dropna().copy()
+    valid = valid[valid.groupby("day").symbol.transform("size") >= 5].copy()
+    if valid.empty:
+        raise Gap("联合实验需要同日不少于五个已结算且因子齐全的上榜样本")
+    ranks = valid.groupby("day")[["common", "event"]].rank(pct=True)
+    valid["combined"] = ranks.mean(axis=1)
+    grouped = valid.groupby("day")
+
+    def daily(column, rank=True):
+        return pd.Series(
+            [
+                g[column].rank().corr(g.target.rank())
+                if rank
+                else g[column].corr(g.target)
+                for _, g in grouped
+            ],
+            dtype=float,
+        )
+
+    ic = daily("combined")
+    if not ic.count():
+        raise Gap("组合因子没有有效的日截面变异")
+    group = np.ceil(grouped.combined.rank(pct=True) * 5)
+    layers = valid.groupby(["day", group]).target.mean().groupby(level=1).mean()
+    return {
+        "factor": common,
+        "event": event,
+        "days": int(ic.count()),
+        "coverage": len(valid) / len(frame),
+        "ic": number(daily("combined", False).mean()),
+        "rank_ic": number(ic.mean()),
+        "icir": number(ic.mean() / ic.std()) if ic.std() > 0 else None,
+        "single": [number(daily(k).mean()) for k in ("common", "event")],
+        "layers": [number(layers.get(i)) for i in range(1, 6)],
+        "periods": [
+            number(x.mean()) for x in np.array_split(ic.to_numpy(), 3) if len(x)
+        ],
+    }

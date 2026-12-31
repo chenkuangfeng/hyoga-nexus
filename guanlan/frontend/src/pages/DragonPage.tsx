@@ -1,3 +1,4 @@
+import { Dashboard } from "../features/dragon/Dashboard";
 import { FactorLab, type LabSnapshot } from "./FactorLab";
 import { useState } from "react";
 import {
@@ -201,10 +202,10 @@ function Annotation({
 const sections: Record<string, { title: string; tabs: string[] }> = {
   selected: { title: "每日精选", tabs: ["selected"] },
   boards: {
-    title: "龙虎榜复盘",
+    title: "龙虎榜总览",
     tabs: ["seats", "activity", "stocks", "themes", "quality"],
   },
-  profiles: { title: "游资档案", tabs: ["profiles", "favorites", "graph"] },
+  profiles: { title: "游资看板", tabs: ["profiles", "favorites", "graph"] },
   history: { title: "历史回测", tabs: ["test", "examples"] },
   lab: { title: "因子实验室", tabs: ["lab"] },
 };
@@ -716,6 +717,7 @@ function MarketView({
           刷新
         </Button>
       </Flex>
+      {["boards","profiles"].includes(section)&&<Dashboard market={market} day={choice?day:""} profile={section==="profiles"} onDay={d=>setChoice(d+" replay")}/> }
       {(result.error || directory.error) && (
         <Alert
           type="error"

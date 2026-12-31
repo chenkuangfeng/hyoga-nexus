@@ -26,6 +26,8 @@ class Experiment(BaseModel, extra="forbid"):
     days: int = Field(120, ge=45, le=1260)
     end: date | None = None
     factor: str = Field("ROC20", max_length=80)
+    event_factor: str | None = Field(None, max_length=20)
+    event_market: Literal["SH", "SZ", "BJ"] = "SH"
     cost: float = Field(10, ge=0, le=500)
 
 
@@ -44,6 +46,10 @@ def calculate(db, req, rules, parent):
 
         return market(db, inputs, rules)
     if req.kind == "factor":
+        if req.event_factor:
+            from .event_panel import report
+
+            return report(db, inputs, req)
         return factor_report(inputs, req.factor)
     return experiment(db, inputs, rules, req.kind == "optimize", req.cost)
 
@@ -147,12 +153,24 @@ def router(authenticated, cfg):
             and body.end > end
             or body.factor not in registry()
             or body.factor.startswith("dragon.")
+            or (
+                body.event_factor is not None
+                and (
+                    body.kind != "factor"
+                    or body.event_factor not in registry()
+                    or not body.event_factor.startswith("dragon.")
+                    or body.event_factor.startswith("dragon.F")
+                    or body.days > 310
+                )
+            )
         ):
             raise HTTPException(422, "invalid_input")
         body.end = body.end or end
         rules = Rules(
             **db.execute("SELECT spec FROM selection_settings").fetchone()["spec"]
         )
+        if body.event_factor and body.event_market == "BJ" and not rules.include_bj:
+            raise HTTPException(422, "invalid_input")
         if body.draft_rules:
             if (
                 body.kind not in ("replay", "optimize")

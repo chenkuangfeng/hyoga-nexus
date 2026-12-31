@@ -30,12 +30,14 @@ from .collection import coverage, engine, licensed, monitor, quality, query, uni
 from .collection.catalog import Selection, supported
 from .config import Settings
 from .dragon.service import router as dragon_router
+from .overview.api import router as overview_router
+from .quant.api import router as quant_router
 from .research.api import router as research_router
 from .review.api import router as review_router
 from .scoring.api import router as scoring_router
 from .screening.api import router as screening_router
 from .selection.api import router as selection_router
-from .quant.api import router as quant_router
+from .selection.workflows.api import router as workflow_router
 from .sentiment import snapshot as sentiment_snapshot
 
 
@@ -158,6 +160,8 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     app.include_router(dragon_router(authenticated, cfg))
     app.include_router(screening_router(authenticated))
     app.include_router(selection_router(authenticated))
+    app.include_router(workflow_router(authenticated))
+    app.include_router(overview_router(authenticated))
     app.include_router(quant_router(authenticated,cfg))
     app.include_router(scoring_router(authenticated))
 

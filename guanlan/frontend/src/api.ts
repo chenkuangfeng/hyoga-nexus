@@ -102,6 +102,7 @@ export async function request<T = unknown>(
     queryClient.removeQueries({ queryKey: ["reviews"] });
     queryClient.removeQueries({ queryKey: ["dragon"] });
     queryClient.removeQueries({ queryKey: ["selection"] });
+    queryClient.removeQueries({queryKey:["workbench"]});
     queryClient.removeQueries({ queryKey: ["quant"] });
     queryClient.removeQueries({ queryKey: ["documents"] });
     queryClient.removeQueries({ queryKey: ["sentiment"] });
@@ -116,7 +117,7 @@ export async function request<T = unknown>(
   if (!response.ok) {
     const detail = typeof body?.detail === "string" ? body.detail : "";
     if (path === "reviews") throw reviewDirectoryError(response, detail);
-    throw new Error(ERROR_MESSAGES[detail] ?? "服务暂不可用");
+    throw new Error(ERROR_MESSAGES[detail] ?? (response.status < 500 && /[一-龥]/u.test(detail) ? detail : "服务暂不可用"));
   }
   return body;
 }

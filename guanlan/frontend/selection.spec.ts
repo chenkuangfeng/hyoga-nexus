@@ -11,6 +11,7 @@ test("日榜、个股量化与共享因子目录", async ({ page }) => {
   await page.goto(url + "/#/selection");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
+  await page.getByRole("tab", { name: "策略设计" }).click();
   await page.getByRole("button", { name: "执行选股" }).click();
   const tab = (name: string) => page.getByRole("tab", { name, exact: true });
   await expect(tab("每日精选 2")).toBeVisible();

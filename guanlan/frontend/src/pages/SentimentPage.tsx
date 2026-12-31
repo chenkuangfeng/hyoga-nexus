@@ -1,3 +1,4 @@
+import {drill} from "../features/overview/context";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -92,8 +93,8 @@ export function SentimentPage({ active }: { active: boolean }) {
   const today = new Date().toLocaleDateString("sv-SE", {
     timeZone: "Asia/Shanghai",
   });
-  const [day, setDay] = useState(today);
-  const [market, setMarket] = useState("SH");
+  const [day, setDay] = useState(drill("/sentiment")?.day??today);
+  const [market, setMarket] = useState<string>(drill("/sentiment")?.market??"SH");
   const query = useQuery({
     queryKey: ["sentiment", "lightweight", "2", market, day],
     queryFn: () => request<Snapshot>(`sentiment/${day}?market=${market}`),

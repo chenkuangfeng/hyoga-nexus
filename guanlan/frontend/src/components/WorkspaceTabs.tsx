@@ -108,6 +108,7 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
         : `${tab.title} (${counters.jobs})`;
     case "/security":
       return `${tab.title} (${counters.credentials})`;
+    default: return tab.title;
   }
 }
 
@@ -128,7 +129,7 @@ export function WorkspaceTabs({
   onRefresh,
 }: WorkspaceTabsProps) {
   const canCloseTab = (tab: WorkspaceTab) =>
-    tabs.length > 1 || tab.key !== "/watchlist";
+    tabs.length > 1 || tab.key !== "/overview";
 
   const buildContextMenu = (target: WorkspaceTab): MenuProps["items"] => {
     const index = tabs.findIndex((t) => t.key === target.key);

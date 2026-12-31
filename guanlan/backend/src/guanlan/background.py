@@ -15,9 +15,12 @@ logger = logging.getLogger(__name__)
 def _tick(cfg: Settings, role: str) -> float:
     """在线程内完成一次事务或任务，返回下次轮询前等待的秒数。"""
     if role == "quant":
+        from .selection.workflows.queue import tick as work_tick
+
+        progressed = work_tick(cfg)
         from .quant.api import tick
 
-        return 1 if tick(cfg) else 10
+        return 1 if tick(cfg) or progressed else 5
     if role == "selection":
         from .selection.api import tick
 

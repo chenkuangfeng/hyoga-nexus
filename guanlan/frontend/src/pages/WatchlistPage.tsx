@@ -1,3 +1,4 @@
+import { Composite } from "../features/watchlist/Composite";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   App,
@@ -390,6 +391,11 @@ export function WatchlistPage({
   const groups = data?.groups ?? [];
   const items = data?.items ?? [];
   // 与自选排名共用同一评分日，避免逐股读取历史或混用不同日期。
+  const composite = useQuery({
+    queryKey:["workbench","latest-scores",items.map(i=>i.symbol)],
+    enabled: !archived && items.length>0,
+    queryFn: async()=>new Map((await request<{symbol:string,day:string,total:number|null,quant:number|null,coverage:number}[]>("watchlist/composite")??[]).map(r=>[r.symbol,r])),
+  });
   const scores = useQuery({
     queryKey: ["scores", "watchlist", items.map((item) => item.symbol)],
     enabled: !archived && items.length > 0,
@@ -547,6 +553,17 @@ export function WatchlistPage({
           {item.technicalScore?.toFixed(2) ?? "—"}
         </span>
       ),
+    },
+    {
+      title: "综合 / 量化",
+      key: "compositeScore",
+      width: 144,
+      align:"right",
+      tooltip:"同一最近评分日 · 点击上方综合评分批量计算。AI 评分待接入。",
+      render:(_,item)=>{
+        const score=composite.data?.get(item.symbol)
+        return score?<span title={score.day+" · 覆盖 "+score.coverage+"%"}>{score.total?.toFixed(2)??"—"} / {score.quant?.toFixed(2)??"—"}</span>:"—"
+      },
     },
     {
       title: "最新价",
@@ -789,6 +806,7 @@ export function WatchlistPage({
       title="我的自选"
       subTitle={archived ? "仅展示本地记录，恢复自选后重新纳入自动采集。" : "缺少价格时自动向腾讯获取行情，每 15 秒更新本地列表。点击股票名称查看总览。"}
       extra={archived ? [] : [
+        <Composite key="composite" symbols={items.map(x=>x.symbol)} />,
         <Button
           key="sync-quotes"
           icon={<SyncOutlined spin={syncing} />}

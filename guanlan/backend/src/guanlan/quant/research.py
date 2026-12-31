@@ -211,6 +211,19 @@ def execution(db, panel, groups):
     return result
 
 
+def verify_prefix(db, panel, rules, pools, through):
+    """在开发期末截断所有输入，逐日核对候选顺序与排除决定，防止引用测试段。"""
+    fields, raw, eligible = panel
+    prefix = (
+        {key: frame.loc[:through] for key, frame in fields.items()},
+        {key: frame.loc[:through] for key, frame in raw.items()},
+        eligible.loc[:through],
+    )
+    for day, candidates in replay(db, prefix, rules).items():
+        if candidates != pools[day]:
+            raise Gap(f"{day} 截断未来行情后历史信号发生变化")
+
+
 def experiment(db, panel, rules, optimize, cost):
     """前段搜索，末段只对基线和入围参数比较一次。"""
     observed, _ = target(panel[0], panel[2])
@@ -246,6 +259,7 @@ def experiment(db, panel, rules, optimize, cost):
         test = {d: pools[d] for d in days[split:]}
         output = {"rules": spec.model_dump(), "development": summary}
         if i in (0, best):
+            verify_prefix(db, panel, spec, pools, days[split - 1])
             bounds = execution(db, panel, test)
             output["test"] = compare(test, observed, spec.limit, cost, bounds)
             t = output["test"]
@@ -272,7 +286,18 @@ def experiment(db, panel, rules, optimize, cost):
                 for name, up in (("上涨", True), ("走弱", False))
             }
         rows.append(output)
+    usage = db.execute(
+        """SELECT count(*) AS previous,
+        coalesce(sum(jsonb_array_length(result->'trials')),0) AS trials
+        FROM quant_experiment WHERE state='done' AND result ? 'trials'
+        AND (request->'rules'->>'include_bj')::bool=%s
+        AND result->>'test_start'<=%s AND result->>'end'>=%s""",
+        (rules.include_bj, str(days[-1]), str(days[split])),
+    ).fetchone()
     return {
+        "prefix_checked": True,
+        "prior_trials": usage["trials"],
+        "prior_runs": usage["previous"],
         "trials": rows,
         "best": best,
         "test_start": str(days[split]),

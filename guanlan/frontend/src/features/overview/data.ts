@@ -1,0 +1,91 @@
+import { useQuery } from "@tanstack/react-query";
+import { request } from "../../api";
+export type Seat = {
+  name: string;
+  code: string | null;
+  symbol: string;
+  net: number;
+  buy: number;
+  sell: number;
+  day: string;
+  label: string | null;
+  reasons: string[];
+  evidence?: string;
+  theme?: string;
+  streak?: number;
+  turnover?: number;
+  cap?: number;
+};
+type Data = {
+  day: string;
+  start: string;
+  latest_trade: string;
+  latest?: string;
+  seats?: Seat[];
+  breadth?: {
+    stamp: string;
+    up: number;
+    down: number;
+    limit_up: number;
+    limit_down: number;
+    amount: number;
+    universe_id: string;
+  }[];
+  hot?: {
+    industry: string;
+    reason: string;
+    pool: string;
+    security_id: string;
+    streak: number;
+  }[];
+  boards?: { subject: string; amount: number; change_pct: number }[];
+  flows?: { security_id: string; bucket: string; net: number }[];
+  indexes?: {
+    stamp: string;
+    index_id: string;
+    name: string;
+    close: number;
+    prev_close: number;
+    amount: number;
+  }[];
+  funds?: {
+    stamp: string;
+    record_id: string;
+    fund_name: string;
+    delta?: number;
+    since?: string;
+    shares: number;
+  }[];
+  members?: { name: string; record_id: string; change_pct: number }[];
+  holders?: {
+    announced: string;
+    holder: string;
+    security_id: string;
+    shares: number;
+    report_period: string;
+    change: number;
+  }[];
+};
+/** 每组图表独立缓存，保持日期、市场、窗口与对象一致。 */
+export function usePanel(
+  section: string,
+  market: string,
+  day: string,
+  window: number,
+  active: boolean,
+  subject = "",
+) {
+  const params = new URLSearchParams({
+    section,
+    market,
+    window: String(window),
+    subject,
+    ...(day ? { day } : {}),
+  });
+  return useQuery({
+    queryKey: ["workbench", "overview", params.toString()],
+    enabled: active,
+    queryFn: () => request<Data>("overview?" + params),
+    staleTime: 60000,
+  });
+}

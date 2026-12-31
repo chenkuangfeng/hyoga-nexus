@@ -103,6 +103,22 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
         (symbol, archived_at, symbol),
     ).rowcount:
         return False
+    # 活跃批次冻结了自选范围，不能在计算期间删除后又写回。
+    batches = db.execute("""SELECT id,state,spec,result FROM work_run
+        WHERE kind='score' AND spec->'symbols' ? %s FOR UPDATE""", (symbol,)).fetchall()
+    for batch in batches:
+        if batch["state"] in ("queued", "running"):
+            raise ArchiveBusy
+        batch["spec"]["symbols"].remove(symbol)
+        if not batch["spec"]["symbols"]:
+            db.execute("DELETE FROM work_run WHERE id=%s", (batch["id"],))
+            continue
+        result = batch["result"]
+        if result:
+            result["items"] = [r for r in result["items"] if r["symbol"] != symbol]
+        db.execute("UPDATE work_run SET spec=%s,result=%s WHERE id=%s",
+                   (Jsonb(batch["spec"]), Jsonb(result) if result else None, batch["id"]))
+    db.execute("DELETE FROM composite_score WHERE symbol=%s", (symbol,))
     revoke(db, symbol)
     db.execute("DELETE FROM valuation_snapshot WHERE symbol=%s", (symbol,))
     db.execute("DELETE FROM security_quality_summary WHERE symbol=%s", (symbol,))

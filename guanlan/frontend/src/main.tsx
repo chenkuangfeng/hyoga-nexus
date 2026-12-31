@@ -1,5 +1,8 @@
-import {QuantPage} from "./pages/QuantPage";
-import {SelectionPage} from "./pages/SelectionPage";
+import {Research,modules} from "./features/quant/Research";
+import {Overview} from "./features/overview/Overview";
+import {Picks} from "./features/picks/Picks";
+import {Smart} from "./features/selection/Smart";
+
 import { GlobalSettingsPage } from "./pages/GlobalSettingsPage";
 import { DragonPage } from "./pages/DragonPage";
 import { ReviewPage } from "./review/ReviewPage";
@@ -73,42 +76,17 @@ interface MenuGroupDef {
   children: MenuLeafDef[];
 }
 
-/**
- * 左侧多级菜单分组（仅保留当前已实现功能，零占位）：
- * - 我的分析：个人自选管理、个股综合总览及后续龙虎榜等专题分析
- * - 采集管理：配置计划任务数据集与监控任务执行（全市场行情与自选任务分开配置）
- * - 数据中心：统一存储与展示已采集落库的金融数据
- * - 系统与安全：数据源加密凭据与安全操作审计
- */
-const MENU_GROUPS: MenuGroupDef[] = [
-  {
-    path: "/analysis",
-    name: "我的分析",
-    icon: <FundOutlined />,
-    children: [
-      { key: "/watchlist", title: "我的自选", icon: <StarOutlined /> },
-      { key: "/selection", title: "智能选股", icon: <FundOutlined /> },
-      { key: "/screening", title: "策略选股", icon: <FilterOutlined /> },
-      { key: "/sentiment", title: "市场情绪", icon: <DashboardOutlined /> },
-      { key: "/reviews", title: "盘后复盘", icon: <HistoryOutlined /> },
-    ],
-  },
-  {
-    path: "/radar",
-    name: "游资分析",
-    icon: <FundOutlined />,
-    children: [
-      { key: "/hot-money", title: "每日精选", icon: <StarOutlined /> },
-      { key: "/hot-money/boards", title: "龙虎榜复盘", icon: <DashboardOutlined /> },
-      { key: "/hot-money/profiles", title: "游资档案", icon: <FundOutlined /> },
-      { key: "/hot-money/history", title: "历史回测", icon: <HistoryOutlined /> },
-      { key: "/hot-money/lab", title: "因子实验室", icon: <FilterOutlined /> },
-    ],
-  },
-  {
-    path: "/lab", name: "量化研究", icon: <FundOutlined />,
-    children: [{key:"/quant",title:"研究工作台",icon:<FundOutlined />}],
-  },
+/** 菜单只列业务入口，专题和旧链接保留可恢复页签。 */
+const MENU_GROUPS:MenuGroupDef[]=[
+ {path:"/analysis",name:"工作台",icon:<DashboardOutlined/>,children:[
+ {key:"/overview",title:"市场总览",icon:<DashboardOutlined/>},
+ {key:"/watchlist",title:"我的自选",icon:<StarOutlined/>},
+ {key:"/picks",title:"每日精选",icon:<FundOutlined/>},
+ {key:"/selection",title:"智能选股",icon:<FilterOutlined/>}]},
+ {path:"/radar",name:"游资分析",icon:<FundOutlined/>,children:[
+ {key:"/hot-money/boards",title:"龙虎榜总览",icon:<DashboardOutlined/>},
+ {key:"/hot-money/profiles",title:"游资看板",icon:<FundOutlined/>}]},
+ {path:"/lab",name:"量化研究",icon:<FundOutlined/>,children:Object.entries(modules).map(([key,title])=>({key:key==="home"?"/quant":`/quant/${key}` as const,title,icon:<FundOutlined/>}))},
   {
     path: "/collection",
     name: "采集管理",
@@ -139,7 +117,9 @@ const MENU_GROUPS: MenuGroupDef[] = [
   },
 ];
 
-const STATIC_MENUS: MenuLeafDef[] = MENU_GROUPS.flatMap((g) => g.children);
+const STATIC_MENUS: MenuLeafDef[] = [...MENU_GROUPS.flatMap((g) => g.children),
+ {key:"/sentiment",title:"市场情绪",icon:<FundOutlined/>},{key:"/reviews",title:"盘后复盘",icon:<HistoryOutlined/>},{key:"/screening",title:"策略筛选",icon:<FilterOutlined/>},
+ {key:"/hot-money/history",title:"回测中心 · 龙虎榜",icon:<HistoryOutlined/>},{key:"/hot-money/lab",title:"因子实验室 · 龙虎榜",icon:<FundOutlined/>}];
 
 /** 稳定引用的 ProLayout 路由树，避免重渲染时触发内部菜单状态重置。 */
 const PRO_LAYOUT_ROUTE = {
@@ -159,8 +139,8 @@ const PRO_LAYOUT_ROUTE = {
 const DEFAULT_OPEN_KEYS = MENU_GROUPS.map((g) => g.path);
 
 const HOME_TAB: WorkspaceTab = {
-  key: "/watchlist",
-  title: "我的自选",
+  key: "/overview",
+  title: "市场总览",
   kind: "static",
 };
 
@@ -169,27 +149,10 @@ const TABS_STORAGE_KEY = "guanlan:open-tabs:v1";
 function parseHashKey(): TabKey | null {
   if (typeof window === "undefined") return null;
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-  if(raw==="/dragon")return "/hot-money";
-  if(raw.startsWith("/hot-money") && STATIC_MENUS.some(t=>t.key===raw))return raw as StaticTabKey;
-  if (raw === "/market" || raw === "/analysis") return HOME_TAB.key;
-  if (
-    raw === "/watchlist" ||
-    raw === "/quant" ||
-    raw === "/selection" ||
-    raw === "/screening" ||
-    raw === "/sentiment" ||
-    raw === "/reviews" ||
-
-    raw === "/stocks" ||
-    raw === "/monitor" ||
-    raw === "/datasets" ||
-    raw === "/jobs" ||
-    raw === "/global-settings" ||
-    raw === "/tasks" ||
-    raw === "/security"
-  ) {
-    return raw;
-  }
+  if(["/dragon","/hot-money"].includes(raw))return "/picks";
+  if(raw==="/market"||raw==="/analysis")return HOME_TAB.key;
+  const leaf=STATIC_MENUS.find(m=>m.key===raw)
+  if(leaf)return leaf.key
   if (/^\/market\/[A-Z]{2}\.[A-Z0-9]+$/.test(raw)) {
     return raw as TabKey;
   }
@@ -229,6 +192,7 @@ function loadInitialTabs(): { tabs: WorkspaceTab[]; activeKey: TabKey } {
     }
   }
 
+  if(!saved.some(t=>t.key===HOME_TAB.key))saved.unshift(HOME_TAB);
   if (hashKey && !saved.some((t) => t.key === hashKey)) {
     const staticDef = STATIC_MENUS.find((m) => m.key === hashKey);
     if (staticDef) {
@@ -243,7 +207,7 @@ function loadInitialTabs(): { tabs: WorkspaceTab[]; activeKey: TabKey } {
   }
 
   const activeKey =
-    hashKey && saved.some((t) => t.key === hashKey) ? hashKey : saved[0].key;
+    hashKey && saved.some((t) => t.key === hashKey) ? hashKey : HOME_TAB.key;
   return { tabs: saved, activeKey };
 }
 
@@ -477,6 +441,7 @@ function WorkspaceShell({
   }, [isDark, onPatchTheme]);
 
   const refreshAll = useCallback(() => {
+    void queryClient.invalidateQueries({queryKey:["workbench"]});
     void queryClient.invalidateQueries({queryKey:["collection","plans"]});
     void refetch();
     void queryClient.invalidateQueries({ queryKey: ["market"] });
@@ -688,23 +653,22 @@ function WorkspaceShell({
             />
           )}
 
-          {tabs.some((tab) => tab.key.startsWith("/hot-money")) && (
-            <div hidden={!currentTab.key.startsWith("/hot-money")}>
-              <DragonPage active={currentTab.key.startsWith("/hot-money")} section={currentTab.key.split("/")[2]??"selected"} />
-            </div>
-          )}
+          {tabs.some(t=>t.key==="/overview")&&<div hidden={activeKey!=="/overview"}><Overview active={activeKey==="/overview"}/></div>}
+          {activeKey==="/picks"&&<Picks/>}
+          {(activeKey==="/hot-money/boards"||activeKey==="/hot-money/profiles")&&<DragonPage active section={activeKey.split("/")[2]}/>}
+          {(activeKey==="/hot-money/history"||activeKey==="/hot-money/lab"||activeKey==="/quant"||activeKey.startsWith("/quant/"))&&<Research key={activeKey} page={activeKey==="/hot-money/lab"?"event":activeKey.split("/")[2]??"home"}/>}
           {tabs.some((tab) => tab.key === "/reviews") && (
             <div hidden={currentTab.key !== "/reviews"}>
-              <ReviewPage active={currentTab.key === "/reviews"} />
+              <ReviewPage key={sessionStorage.getItem("gl.overview/reviews")??"default"} active={currentTab.key === "/reviews"} />
             </div>
           )}
           {tabs.some((tab) => tab.key === "/sentiment") && (
             <div hidden={currentTab.key !== "/sentiment"}>
-              <SentimentPage active={currentTab.key === "/sentiment"} />
+              <SentimentPage key={sessionStorage.getItem("gl.overview/sentiment")??"default"} active={currentTab.key === "/sentiment"} />
             </div>
           )}
-          {currentTab.key === "/quant" && <QuantPage/>}
-          {tabs.some((tab) => tab.key === "/selection") && <div hidden={currentTab.key !== "/selection"}><SelectionPage active={currentTab.key === "/selection"} onOpenStock={openStockTab} /></div>}
+
+          {tabs.some((tab) => tab.key === "/selection") && <div hidden={currentTab.key !== "/selection"}><Smart active={activeKey==="/selection"} open={openStockTab}/></div>}
           {tabs.some((tab) => tab.key === "/screening") && (
             <div hidden={currentTab.key !== "/screening"}>
               <ScreenerPage

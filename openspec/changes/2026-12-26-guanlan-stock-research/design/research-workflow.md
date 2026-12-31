@@ -1,4 +1,4 @@
-# 统一量化研究与选股（待确认）
+# 统一量化研究与选股（待验收）
 
 ## 量化研究
 
@@ -55,7 +55,7 @@
 
 保留技术评分、原排序和自动更新。另设综合分、量化评分、AI 评分、覆盖率、评分日、版本和批量计算。勾选部分或全部有效自选，指定截止日与版本，预览数量，后台逐股计算，展示进度、取消、失败重试及分项贡献。
 
-建议首版满分 100。各维度内等权。技术 20% 复用同日技术分，基本面 20% 用 ROE 与营收同比，估值 15% 用正 PE、PB 的反向分位，资金 15% 用近五日净流入占成交额，风险 10% 用近20日波动率与最大回撤绝对值的反向分位。除技术分外按同市场同日固定本地可比池平均秩转 0–100，要求至少30个有效样本，记录池版本。不得按勾选范围排名计分。
+首版满分 100。各维度内等权。技术 20% 复用同日技术分，基本面 20% 用 ROE 与营收同比，估值 15% 用正 PE、PB 的反向分位，资金 15% 用近五日净流入占成交额，风险 10% 用近20日波动率与最大回撤绝对值的反向分位。除技术分外按同市场同日固定本地可比池平均秩转 0–100，要求至少30个有效样本，记录池版本。不得按勾选范围排名计分。
 
 **量化评分占 20%**。复用量化研究已验证并启用的通用因子组合，按评分日冻结因子列表、方向、正权重和版本。各因子按上述可比池计算分位，负向取 100 减分位，按组合权重加权平均。展示各因子分位和贡献。组合须覆盖评分市场，不使用龙虎榜专属因子或未来收益。无适用版本、缺因子或样本不足时量化分留空并说明原因，批量评分不触发训练。
 
@@ -65,8 +65,6 @@
 
 ## 实施边界
 
-前端 features 按 overview、picks、selection、dragon、quant、watchlist 划分，quant 按七页拆子模块。后端在 quant 共享实验与场景接口，selection 下独立 workflows，picks 管发布结算，scoring/composite 独立计算，overview 只读聚合。遵循[模块规范](../../../../guanlan/AGENTS.md)。
+运行与职责见[工作台说明](../../../../guanlan/docs/design/workbench.md)和[模块规范](../../../../guanlan/AGENTS.md)。认证 API 提供 GET /overview、/picks、/workbench/{kind}、/workbench/runs/{job}、/watchlist/composite。POST /selection/workflows 保存版本，/selection/workflows/{version}/runs 和 /watchlist/composite/runs 异步返回 202，/workbench/runs/{job}/cancel 取消，/selection/runs/{job}/publish 发布。历史复用 /picks 和 /quant/runs/{job}。
 
-拟在认证 API 下提供 GET /overview、/picks、/picks/history、/quant/reports，POST /selection/workflows、/selection/workflows/{id}/runs、/selection/runs/{id}/publish、/watchlist/composite/runs。异步提交返回 202 与任务号，依赖非法返回 422，版本冲突返回 409。沿用任务进度、取消和重试入口。
-
-独立迁移新增 PostgreSQL 流程版本、运行步骤、发布快照、结算和综合评分记录，关联既有任务和实验。发布按市场日期事务切换唯一有效版本，综合分按证券、截止日、规则、输入快照唯一。默认不接管旧计划，旧记录只读兼容。回退先停新任务、导出新增记录并恢复旧入口，验证迁移和回退不修改原技术评分与历史研究。不得触发额外全市场采集。
+迁移 041 增加 PostgreSQL 流程版本、任务检查点、发布和综合评分，复用原规则报告到期结算。当前部署单一市场组合按交易日切换唯一有效整版。综合分按证券、截止日、规则、输入摘要唯一。支持对读取到的可见修订试跑，未冻结的后续步骤恢复时仍可能遇到新修订。回退先停任务并导出新增记录。

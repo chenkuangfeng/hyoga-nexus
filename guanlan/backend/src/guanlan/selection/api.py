@@ -51,6 +51,10 @@ def execute(db, now, manual=False):
 
 def tick(cfg):
     """独立后台轮询，仅在配置自动运行或已有待跟踪报告时进入。"""
+    from .workflows.queue import schedule
+
+    with cfg.db() as db:
+        schedule(db, datetime.now(ZONE))
     with cfg.db() as db:
         if db.execute("""SELECT 1 FROM selection_settings WHERE
             spec->>'automatic'='true' OR EXISTS(SELECT FROM selection_run)""").fetchone():

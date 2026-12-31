@@ -11,22 +11,25 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
   await page.goto(url + "/#/dragon");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
+  await page.getByText("龙虎榜原始报告", { exact: true }).click();
   await expect(page.getByText("样本题材", { exact: true })).toBeVisible();
   await page.locator(".ant-table-row-expand-icon").first().click();
   await expect(
     page.getByRole("columnheader", { name: "相似日期", exact: true }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/#\/hot-money$/);
-  await page.getByRole("link", { name: "龙虎榜复盘" }).click();
+  await expect(page).toHaveURL(/#\/picks$/);
+  await page.getByRole("link", { name: "龙虎榜总览" }).click();
   await page.getByRole("tab", { name: "个股资金博弈" }).click();
   await expect(page.getByText(/仅汇总单日榜/)).toBeVisible();
-  await page.getByRole("link", { name: "游资档案" }).click();
+  await page.getByRole("link", { name: "游资看板" }).click();
   await page.getByRole("tab", { name: "共买关系" }).click();
   await expect(page.getByRole("img", { name: /共买次数/ })).toBeVisible();
   await page.getByRole("tab", { name: "席位档案与排名" }).click();
   await page.getByPlaceholder("搜索营业部或席位代码").fill("样本A");
   await expect(
-    page.getByRole("cell", { name: "样本A", exact: true }),
+    page
+      .getByRole("tabpanel", { name: "席位档案与排名" })
+      .getByRole("cell", { name: "样本A", exact: true }),
   ).toBeVisible();
   await page
     .getByRole("tabpanel", { name: "席位档案与排名" })
@@ -37,9 +40,11 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
   await page.getByRole("textbox", { name: /依据/ }).fill("隔离测试");
   await page.getByRole("button", { name: "保存标注" }).click();
   await expect(page.getByText("已保存", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "历史回测" }).click();
+  await page.getByRole("link", { name: "回测中心" }).click();
+  await page.getByRole("tab", { name: "龙虎榜事件" }).click();
   await expect(page.getByText(/逐日规则排序/)).toBeVisible();
   await page.getByRole("link", { name: "因子实验室" }).click();
+  await page.getByRole("tab", { name: "龙虎榜事件" }).click();
   await expect(page.getByText("候选因子", { exact: true })).toBeVisible();
   await page.getByPlaceholder("编号或名称").fill("C19");
   await expect(

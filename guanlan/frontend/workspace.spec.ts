@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("个人登录与我的自选首页", async ({ page }) => {
+test("个人登录与市场总览首页", async ({ page }) => {
   const password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!password, "仅在已初始化的独立测试库运行");
   const errors: string[] = [];
@@ -8,7 +8,8 @@ test("个人登录与我的自选首页", async ({ page }) => {
   await page.goto("http://127.0.0.1:8710");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await expect(page.getByText("我的分析", { exact: true })).toBeVisible();
+  await expect(page.getByText("市场参与动向", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "我的自选", exact: true }).first().click();
   await expect(page.getByRole("button", { name: /添加自选股/ })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(
@@ -26,7 +27,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   );
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto("http://127.0.0.1:8710");
+  await page.goto("http://127.0.0.1:8710/#/watchlist");
   await page.getByLabel("工作台密码").fill(process.env.GUANLAN_E2E_PASSWORD!);
   await page.keyboard.press("Enter");
   await expect(page.getByText("腾讯控股")).toBeVisible();
@@ -69,7 +70,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("我的分析自选分组、个股总览与去范围计划任务回归", async ({ page }) => {
+test("工作台自选分组、个股总览与去范围计划任务回归", async ({ page }) => {
   const previewUrl = process.env.GUANLAN_PREVIEW_URL;
   test.skip(!previewUrl, "通过 GUANLAN_PREVIEW_URL 指向本地前端预览服务执行");
   const errors: string[] = [];
@@ -243,6 +244,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     const url = new URL(req.url());
     const path = url.pathname.replace("/api/v1/", "");
 
+    if (path === "watchlist/composite") return route.fulfill({ json: [] });
+    if (path === "workbench/summary/recent") return route.fulfill({ json: { runs: [], plan: null } });
+    if (path === "overview") return route.fulfill({ json: { day: "2026-01-05" } });
     if (path === "login" && req.method() === "POST") {
       loggedIn = true;
       return route.fulfill({ json: { ok: true } });
@@ -761,8 +765,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByLabel("工作台密码").fill("test-password-123");
   await page.keyboard.press("Enter");
 
-  // 1. 验证「我的分析」位于首位，默认打开「我的自选」
-  await expect(page.getByText("我的分析", { exact: true })).toBeVisible();
+  // 1. 从市场总览打开我的自选
+  await expect(page.getByText("市场参与动向", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "我的自选", exact: true }).first().click();
   await expect(page.getByText("采集管理", { exact: true })).toBeVisible();
   await expect(page.getByText("数据中心", { exact: true })).toBeVisible();
   await expect(page.getByText("系统与安全", { exact: true })).toBeVisible();

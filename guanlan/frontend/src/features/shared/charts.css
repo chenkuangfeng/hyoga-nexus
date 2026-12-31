@@ -1,0 +1,73 @@
+.gl-dash {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.gl-bars {
+  display: grid;
+  gap: 5px;
+}
+.gl-bars button {
+  display: grid;
+  grid-template-columns: minmax(68px, 26%) 1fr minmax(78px, 24%);
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  text-align: left;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.gl-bars button:hover,
+.gl-bars button:focus-visible {
+  background: #729ad619;
+}
+.gl-bars button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gl-bars strong {
+  text-align: right;
+  font-weight: 500;
+}
+.gl-bars i,
+.gl-bars b {
+  display: block;
+  border-radius: 3px;
+  height: 10px;
+  background: #94a3b828;
+}
+.gl-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.gl-tiles button {
+  color: inherit;
+  border: 0;
+  border-radius: 6px;
+  min-height: 72px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.gl-tiles button:hover {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+.gl-stats {
+  display: flex;
+  gap: 18px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 8px;
+}
+@media (max-width: 850px) {
+  .gl-dash {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

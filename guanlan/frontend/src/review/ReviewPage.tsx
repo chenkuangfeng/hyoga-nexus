@@ -1,3 +1,4 @@
+import {drill} from "../features/overview/context";
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -40,8 +41,8 @@ export function ReviewPage({ active }: { active: boolean }) {
     timeZone: "Asia/Shanghai",
   });
   const [spec, setSpec] = useState<Scope>({
-    market: "SH",
-    day: today,
+    market: drill("/reviews")?.market??"SH",
+    day: drill("/reviews")?.day??today,
     mode: "lightweight",
     symbols: [],
     window: 20,

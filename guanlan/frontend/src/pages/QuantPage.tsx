@@ -1,3 +1,5 @@
+import { FactorDirectory } from "../features/quant/FactorDirectory";
+import { Compare } from "../features/quant/Compare";
 import { PersonalReport, type PersonalResult } from "./PersonalQuant";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -100,9 +102,14 @@ type Result = PersonalResult & {
   icir: number;
   layers: number[];
   periods: number[];
+  event?: string;
+  single?: number[];
   best: number;
   trials: Trial[];
   test_start: string;
+  prefix_checked?: boolean;
+  prior_trials?: number;
+  prior_runs?: number;
 };
 const fmt = (x: number, pct = true) =>
   x == null ? "—" : pct ? (x * 100).toFixed(2) + "%" : x.toFixed(4);
@@ -171,7 +178,18 @@ function Output({ job }: { job: Job & { result: Result } }) {
         bordered
         size="small"
         items={[
-          ["研究因子", p.factor],
+          [
+            "研究因子",
+            r.event ? p.factor + " + " + r.event + " · 上榜样本 T+2" : p.factor,
+          ],
+          ...(r.single
+            ? [
+                [
+                  "单因子 Rank IC（通用 / 事件）",
+                  r.single.map((x) => fmt(x, false)).join(" / "),
+                ],
+              ]
+            : []),
           ["有效日期", r.days],
           ["样本覆盖", fmt(r.coverage)],
           ["IC", fmt(r.ic, false)],
@@ -198,6 +216,25 @@ function Output({ job }: { job: Job & { result: Result } }) {
         }
         description="历史重建使用当前可见修订。T+5 观察收益未扣费。模拟组合每五日调仓，缺成交边界时不确认买入，无法退出时净值不可用。"
       />
+      {r.prefix_checked && (
+        <Alert
+          type={r.prior_runs ? "warning" : "info"}
+          message={
+            "已核对截断未来数据后的历史信号 · 本轮 " +
+            r.trials.length +
+            " 组参数 · 同市场重叠测试期已有 " +
+            r.prior_runs +
+            " 次研究、" +
+            r.prior_trials +
+            " 组参数"
+          }
+          description={
+            r.prior_runs
+              ? "测试期已使用，重复比较不能视为全新样本外证据。"
+              : undefined
+          }
+        />
+      )}
       <Table<Trial>
         rowKey={(x) => String(r.trials.indexOf(x))}
         size="small"
@@ -260,13 +297,38 @@ function Output({ job }: { job: Job & { result: Result } }) {
   );
 }
 /** 仅提交本地后台实验，选取历史任务可查看原参数与结果。 */
-export function QuantPage() {
+export function QuantPage({ page = "home" }: { page?: string }) {
+  const headings: Record<string, string> = {
+    home: "研究工作台",
+    factors: "因子中心",
+    lab: "因子实验室",
+    strategies: "策略研究",
+    backtests: "回测中心",
+    models: "模型中心",
+    reports: "研究报告",
+  };
+  const preset: Record<string, Kind> = {
+    strategies: "optimize",
+    backtests: "replay",
+    models: "market",
+  };
   const [selected, setSelected] = useState<number>();
   const [idea, setIdea] = useState("");
-  const [search, setSearch] = useState("");
-  const [kind, setKind] = useState<Kind>("factor");
-  const [factor, setFactor] = useState("ROC20");
-  const [tab, setTab] = useState("run");
+  const [copy] = useState<Partial<Job["request"]["params"]>>(() => {
+    if (page !== "home") return {};
+    try {
+      const saved = sessionStorage.getItem("gl.quant.copy");
+      sessionStorage.removeItem("gl.quant.copy");
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [kind, setKind] = useState<Kind>(copy.kind ?? preset[page] ?? "factor");
+  const [factor, setFactor] = useState(copy.factor ?? "ROC20");
+  const [tab, setTab] = useState(
+    page === "factors" ? "lib" : page === "models" ? "models" : "run",
+  );
   const { message } = App.useApp();
   const dir = useQuery({
     queryKey: ["quant"],
@@ -341,21 +403,34 @@ export function QuantPage() {
     <Flex vertical gap={12}>
       <Card
         size="small"
-        title="量化研究"
+        title={headings[page]}
         extra={<Button onClick={() => dir.refetch()}>刷新</Button>}
       >
         {(dir.error || result.error) && (
           <Alert type="error" message="研究记录读取失败" />
         )}
-        <Tabs
-          activeKey={tab}
-          onChange={setTab}
-          items={[
-            { key: "run", label: "研究任务" },
-            { key: "models", label: "模型管理" },
-            { key: "lib", label: "因子实验室 · " + all.length },
-          ]}
-        />
+        {page === "home" && (
+          <Flex gap={12} wrap style={{ marginBottom: 16 }}>
+            {Object.entries(headings)
+              .slice(1)
+              .map(([key, name]) => (
+                <Button key={key} href={"#/quant/" + key}>
+                  {name}
+                </Button>
+              ))}
+          </Flex>
+        )}
+        {page !== "reports" && (
+          <Tabs
+            activeKey={tab}
+            onChange={setTab}
+            items={[
+              { key: "run", label: "研究任务" },
+              { key: "models", label: "模型管理" },
+              { key: "lib", label: "因子实验室 · " + all.length },
+            ]}
+          />
+        )}
         {tab === "models" ? (
           <Flex vertical gap={12}>
             <Table<Task>
@@ -411,51 +486,17 @@ export function QuantPage() {
             />
           </Flex>
         ) : tab === "lib" ? (
-          <Flex vertical gap={12}>
-            <Input.Search
-              placeholder="搜索编号、来源或公式"
-              allowClear
-              onChange={(e) => setSearch(e.target.value.toLowerCase())}
-            />
-            <Table
-              size="small"
-              rowKey="id"
-              dataSource={all.filter((x) =>
-                [x.group, x.formula, x.id]
-                  .join(" ")
-                  .toLowerCase()
-                  .includes(search),
-              )}
-              scroll={{ x: 750 }}
-              columns={[
-                { title: "因子", dataIndex: "id", width: 190 },
-                { title: "来源", dataIndex: "group", width: 210 },
-                { title: "公式与指标", dataIndex: "formula" },
-                {
-                  title: "操作",
-                  width: 110,
-                  render: (_, x) =>
-                    x.id.startsWith("dragon.") ? (
-                      <a href="#/hot-money/lab">龙虎榜实验</a>
-                    ) : (
-                      <Button
-                        type="link"
-                        onClick={() => {
-                          setKind("factor");
-                          setFactor(x.id);
-                          setTab("run");
-                        }}
-                      >
-                        研究
-                      </Button>
-                    ),
-                },
-              ]}
-            />
-          </Flex>
+          <FactorDirectory
+            items={all}
+            study={(key) => {
+              setKind("factor");
+              setFactor(key);
+              setTab("run");
+            }}
+          />
         ) : (
           <Flex vertical gap={12}>
-            {dir.data?.ai ? (
+            {page !== "reports" && dir.data?.ai ? (
               <Space.Compact block>
                 <Input
                   value={idea}
@@ -495,74 +536,131 @@ export function QuantPage() {
                 action={<Button onClick={() => draft.reset()}>清除</Button>}
               />
             )}
-            <Typography.Text type="secondary">
-              沿用智能选股的市场与策略配置。研究结果不自动改变每日清单。
-            </Typography.Text>
-            <Form
-              layout="inline"
-              initialValues={{ days: 120, cost: 10 }}
-              onFinish={(values) =>
-                submit.mutate({
-                  ...values,
-                  draft_rules: ["replay", "optimize"].includes(kind)
-                    ? draft.data?.rules
-                    : undefined,
-                  end: values.end || null,
-                })
-              }
-              style={{ rowGap: 12 }}
-            >
-              <Form.Item label="实验">
-                <Select
-                  style={{ width: 160 }}
-                  value={kind}
-                  onChange={setKind}
-                  options={Object.entries(types)
-                    .filter(([k]) => k !== "personal")
-                    .map(([value, label]) => ({
-                      value,
-                      label,
-                    }))}
-                />
-              </Form.Item>
-              {kind === "factor" ? (
-                <Form.Item label="因子">
-                  <Select
-                    showSearch
-                    style={{ width: 200 }}
-                    value={factor}
-                    onChange={setFactor}
-                    options={all
-                      .filter((x) => !x.id.startsWith("dragon."))
-                      .map((x) => ({ value: x.id }))}
-                  />
-                </Form.Item>
-              ) : kind === "market" ? null : (
-                <Form.Item name="cost" label="单边基点">
-                  <InputNumber min={0} max={500} />
-                </Form.Item>
-              )}
-              <Form.Item name="days" label="交易日">
-                <InputNumber precision={0} min={45} max={1260} />
-              </Form.Item>
-              <Form.Item name="end" label="截至">
-                <Input type="date" />
-              </Form.Item>
-              <Button
-                type="primary"
-                htmlType="submit"
-                loading={submit.isPending}
-              >
-                提交实验
-              </Button>
-            </Form>
+            {page !== "reports" && (
+              <>
+                {" "}
+                <Typography.Text type="secondary">
+                  {kind === "factor"
+                    ? "选择通用因子可检验五日收益。附加龙虎榜因子后仅在已结算上榜样本上检验两日收益，按日内分位等权组合。"
+                    : kind === "optimize"
+                      ? "在开发期搜索量比与缩量阈值，独立测试通过后才可选入正式流程。"
+                      : "沿用智能选股的市场与策略配置。研究结果不自动改变每日清单。"}
+                </Typography.Text>
+                <Form
+                  layout="inline"
+                  initialValues={{ days: 120, cost: 10, ...copy }}
+                  onFinish={(values) =>
+                    submit.mutate({
+                      ...values,
+                      draft_rules: ["replay", "optimize"].includes(kind)
+                        ? draft.data?.rules
+                        : undefined,
+                      end: values.end || null,
+                    })
+                  }
+                  style={{ rowGap: 12 }}
+                >
+                  <Form.Item label="实验">
+                    <Select
+                      style={{ width: 160 }}
+                      value={kind}
+                      onChange={setKind}
+                      options={Object.entries(types)
+                        .filter(([k]) => k !== "personal")
+                        .map(([value, label]) => ({
+                          value,
+                          label,
+                        }))}
+                    />
+                  </Form.Item>
+                  {kind === "factor" ? (
+                    <Form.Item label="因子">
+                      <Select
+                        showSearch
+                        style={{ width: 200 }}
+                        value={factor}
+                        onChange={setFactor}
+                        options={all
+                          .filter((x) => !x.id.startsWith("dragon."))
+                          .map((x) => ({ value: x.id }))}
+                      />
+                    </Form.Item>
+                  ) : kind === "market" ? null : (
+                    <Form.Item name="cost" label="单边基点">
+                      <InputNumber min={0} max={500} />
+                    </Form.Item>
+                  )}
+                  {kind === "factor" && (
+                    <>
+                      <Form.Item
+                        name="event_factor"
+                        label="联合检验"
+                        preserve={false}
+                      >
+                        <Select
+                          showSearch
+                          allowClear
+                          optionFilterProp="label"
+                          style={{ width: 245 }}
+                          placeholder="可选龙虎榜因子 · 最多310日"
+                          options={all
+                            .filter(
+                              (x) =>
+                                x.id.startsWith("dragon.") &&
+                                !x.id.startsWith("dragon.F"),
+                            )
+                            .map((x) => ({
+                              value: x.id,
+                              label: x.id + " " + x.formula,
+                            }))}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name="event_market"
+                        label="事件市场"
+                        initialValue="SH"
+                        preserve={false}
+                      >
+                        <Select
+                          options={["SH", "SZ", "BJ"].map((value) => ({
+                            value,
+                          }))}
+                        />
+                      </Form.Item>
+                    </>
+                  )}
+                  <Form.Item name="days" label="交易日">
+                    <InputNumber precision={0} min={45} max={1260} />
+                  </Form.Item>
+                  <Form.Item name="end" label="截至">
+                    <Input type="date" />
+                  </Form.Item>
+                  <Button
+                    type="primary"
+                    htmlType="submit"
+                    loading={submit.isPending}
+                  >
+                    提交实验
+                  </Button>
+                </Form>
+              </>
+            )}
+            {page === "reports" && <Compare jobs={dir.data?.jobs ?? []} />}
             <Table<Job>
               rowKey="id"
               size="small"
               loading={dir.isLoading}
               pagination={{ pageSize: 5 }}
               scroll={{ x: 650 }}
-              dataSource={dir.data?.jobs}
+              dataSource={dir.data?.jobs.filter((j) =>
+                page === "reports"
+                  ? j.state === "done"
+                  : page === "home" ||
+                    page === "factors" ||
+                    j.request.params.kind === (preset[page] ?? "factor") ||
+                    j.request.params.kind === kind ||
+                    j.id === selected,
+              )}
               columns={[
                 {
                   title: "任务",

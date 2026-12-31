@@ -1,3 +1,4 @@
+import {TaskSummary} from "../features/shared/TaskSummary";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../api";
 import type { Clock, Research } from "../components/ScheduleConfigDrawer";
@@ -225,6 +226,7 @@ export function JobsPage({
             ]
       }
     >
+      <TaskSummary logs={logsOnly}/>
       {Array.from(active.values(), (job) => (
         <JobPoller key={job.id} job={job} />
       ))}

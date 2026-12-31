@@ -228,7 +228,19 @@ def settle(db, end: date):
         series = bars(db, symbols, dates)
         for symbol in symbols:
             rows = series[symbol]
-            values = adjusted([rows[d] for d in dates]) if len(rows) == n else None
+            # 停牌占位行即使保留昨收，也不能当成可观察的开盘或收盘。
+            values = (
+                adjusted([rows[d] for d in dates])
+                if len(rows) == n
+                and all(
+                    (rows[d]["volume"] or 0) > 0
+                    and all(
+                        (rows[d][k] or 0) > 0 for k in ("opening", "closing", "high")
+                    )
+                    for d in dates
+                )
+                else None
+            )
             returns[symbol] = values[-1][0] / values[0][2] - 1 if values else None
         db.execute(
             """INSERT INTO selection_outcome VALUES(%s,%s,%s,%s)
