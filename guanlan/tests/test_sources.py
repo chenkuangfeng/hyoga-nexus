@@ -133,9 +133,19 @@ def test_fallback_job(cfg, monkeypatch, remove, daily_plan):
 def test_persistent_vendor_limit(cfg, monkeypatch, daily_plan):
     """同源不同入口、不同任务共享 429，服务器要求的较长冷却优先。"""
     from guanlan import schedules
+    from guanlan.collection import engine
 
-    pauses = []
-    monkeypatch.setattr(routing, "sleep", pauses.append)
+    slots = []
+    reserve = engine.reserve
+
+    def track(db, vendor, rate):
+        acquired = reserve(db, vendor, rate)
+        if acquired:
+            slots.append((vendor, rate))
+        return acquired
+
+    monkeypatch.setattr(engine, "reserve", track)
+    monkeypatch.setattr(routing, "sleep", lambda _: pytest.fail("重复等待时隙"))
 
     def throttle(*args):
         httpx.Response(
@@ -158,7 +168,7 @@ def test_persistent_vendor_limit(cfg, monkeypatch, daily_plan):
         with cfg.db() as db:
             assert jobs.run_schedule_now(db, "prices", key)
         assert jobs.run_one(cfg)
-    assert pauses == [2]
+    assert slots == [("tencent", 30)]
     with cfg.db() as db:
         assert db.execute(
             "SELECT retry_at > now()+interval '10 minutes' AS ok FROM source_cooldown WHERE vendor='tencent'"

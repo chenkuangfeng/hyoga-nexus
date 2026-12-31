@@ -13,6 +13,7 @@ class Backoff:
         self.until = {}
         self.waited = set()
         self.rejected = set()
+        self.daily_backup = {}
 
     def wait_once(self, source, dataset, heartbeat):
         """最后候选只等待一次恢复。等待中每五秒复核任务，异常交由调用方处理。"""
@@ -26,6 +27,26 @@ class Backoff:
 
     def blocked(self, source, dataset):
         return self.until.get((source, dataset), 0) > monotonic()
+
+    def daily_order(self, market, choices):
+        """历史日线主源反复探测失败时，优先使用本市场已成功的备用源。
+
+        首次熔断仍为 60 秒。后续延迟只调整尝试顺序，不延长硬冷却，
+        备用失败后可立即回到已过冷却的主源，且不会跳过来源授权。
+        """
+        if len(choices) < 2:
+            return choices
+        key = choices[0], "日线"
+        backup = self.daily_backup.get(market)
+        failures = self.failures.get(key, 0)
+        if failures < 4 or backup not in choices[1:]:
+            return choices
+        delay = min(300, 60 * 2 ** min(3, failures - 3))
+        now = monotonic()
+        until = self.until[key]
+        if until <= now < until + delay - 60:
+            return [backup, *(s for s in choices if s != backup)]
+        return choices
 
     def rate(self, source, dataset, configured):
         return max(1, configured // (2 ** min(3, self.failures[source, dataset])))

@@ -45,7 +45,7 @@ def collect(settings, task, client, symbol, result, check, authorize):
             ).fetchone()
             or {}
         )
-        if bounds:
+        if bounds and "daily_ranges" not in task:
             bounds.update(
                 db.facts(
                     "daily_bar",
@@ -55,7 +55,9 @@ def collect(settings, task, client, symbol, result, check, authorize):
                 ).fetchone()
             )
     router = market.DailyRouter(
-        requests_per_minute=task["payload"]["rate"], blocked=blocked, on_limit=cool_down
+        # authorize 在每页和备用入口前按数据库时隙限速，不能再固定等待一次。
+        requests_per_minute=task["payload"]["rate"], blocked=blocked, on_limit=cool_down,
+        externally_paced=True,
     )
     start = history_start(symbol, market.start_date(to, result["years"]))
     repair = task["payload"].get("repair")

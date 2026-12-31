@@ -67,10 +67,11 @@ class DailyRouter:
         sources: tuple[Source, ...] | None = None,
         *,
         requests_per_minute: int = 60,
+        externally_paced: bool = False,
         blocked: set[str] | None = None,
         on_limit: Callable[[str, float], None] | None = None,
     ):
-        self.interval = 60 / requests_per_minute
+        self.interval = 0 if externally_paced else 60 / requests_per_minute
         self.on_limit = on_limit
         self.sources = daily_sources() if sources is None else sources
         self.blocked = set(blocked or ())
@@ -94,7 +95,8 @@ class DailyRouter:
                 if error == "unsupported_market":
                     error = "rate_limited"
                 continue
-            sleep(self.interval)
+            if self.interval:
+                sleep(self.interval)
             authorize()
             record = {
                 "provider": source.key,

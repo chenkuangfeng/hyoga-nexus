@@ -269,3 +269,28 @@ def test_wait_once_renews_and_stops(monkeypatch):
     with pytest.raises(engine.Stopped):
         state.wait_once(*other, cancel)
     assert now == 65
+
+
+def test_history_probe_priority(monkeypatch):
+    """软退避只使用同市场成功来源，保留故障恢复和其他候选。"""
+    now = 0
+    monkeypatch.setattr(reliability, "monotonic", lambda: now)
+    state = reliability.Backoff()
+    sources = ["eastmoney", "baostock", "tencent"]
+    key = sources[0], "日线"
+    state.daily_backup["SH"] = "baostock"
+    for _ in range(3):
+        state.record(*key, "network_error")
+    now = 60
+    assert state.daily_order("SH", sources) == sources
+    for delay in (120, 240, 300, 300):
+        state.record(*key, "network_error")
+        now += delay - 1
+        assert not state.blocked(*key)
+        assert state.daily_order("SH", sources) == ["baostock", "eastmoney", "tencent"]
+        assert state.daily_order("SZ", sources) == sources
+        assert state.daily_order("SH", ["eastmoney"]) == ["eastmoney"]
+        now += 1
+        assert state.daily_order("SH", sources) == sources
+    state.record(*key, None)
+    assert state.daily_order("SH", sources) == sources

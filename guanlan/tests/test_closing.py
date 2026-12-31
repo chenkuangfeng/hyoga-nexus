@@ -1,6 +1,6 @@
 """批量截止日样本，不向真实来源发起请求。"""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 import httpx
@@ -337,3 +337,109 @@ def test_shared_status_day_and_missing_calendar(cfg, monkeypatch):
         assert job["state"] == "succeeded", job["result"]
         assert job["dataset_progress"][1]["skipped"] == 4
         assert db.facts("security_status", "SELECT count(*) n FROM security_status").fetchone()["n"] == 4
+
+
+@pytest.mark.parametrize("source", ["eastmoney", "baostock"])
+def test_initial_long_daily_range(cfg, monkeypatch, source):
+    """十年连续历史只查一次，断点恢复时不得再覆盖已经入库的日期。"""
+    from guanlan.collection import universe
+
+    calls = []
+
+    def fetch(q, *args):
+        calls.append((q.symbols[0], q.start, q.end))
+        for day in (q.start, DAY.replace(year=2021), q.end):
+            yield {
+                "security_id": q.symbols[0], "trade_date": str(day),
+                "open": "10", "close": "10", "high": "10", "low": "10",
+                "volume": "100", "adjust": "none",
+            }
+
+    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    with cfg.db() as db:
+        prepare(db, source, ["日线"])
+        db.execute("UPDATE security_master SET list_date='2010-01-01'")
+        schedules.update_task(db, "universe", collection=Selection(
+            source=source, exchanges=["SH"], years=10, datasets=["日线"]
+        ))
+        assert engine.enqueue(db, "universe", "long", "manual", initialize=True, now=NOW)
+    assert jobs.run_one(cfg)
+    assert calls == [("SH." + code, DAY.replace(year=2016), DAY) for code in CODES]
+    with cfg.db() as db:
+        assert db.facts("daily_bar", "SELECT count(*) n FROM daily_bar").fetchone()["n"] == 9
+        gaps = universe.missing(db, "SH.600001", DAY, 10, True, {
+            DAY - timedelta(days=i): True for i in range(3654)
+        })
+        assert len(gaps) == 2
+        assert gaps[0][1] < DAY.replace(year=2021) < gaps[1][0]
+
+
+def test_tencent_pacing_and_pages(cfg, monkeypatch):
+    """数据库时隙覆盖每一页，取数前不额外等待固定秒数。"""
+    from guanlan.market import routing
+    from guanlan.market.contracts import RawDaily
+    from guanlan.market.providers import tencent
+
+    gates, calls = [], []
+
+    def fetch(client, symbol, start, end):
+        assert len(gates) == len(calls) + 1
+        assert (end - start).days < 600
+        calls.append((symbol, start, end))
+        return RawDaily(symbol, "样本", "CNY", [[str(end), "1", "1", "1", "1"]])
+
+    def reserve(db, vendor, rate):
+        gates.append(vendor)
+        return True
+
+    monkeypatch.setattr(tencent, "primary", fetch)
+    monkeypatch.setattr(routing, "sleep", lambda _: pytest.fail("重复限速"))
+    monkeypatch.setattr(engine, "reserve", reserve)
+    monkeypatch.setattr(engine.universe, "missing", lambda *_: [(DAY - timedelta(days=601), DAY)])
+    with cfg.db() as db:
+        prepare(db, "tencent", ["日线"])
+        assert engine.enqueue(db, "universe", "paced", "manual", initialize=True, now=NOW)
+    assert jobs.run_one(cfg)
+    assert gates == ["tencent"] * 6
+    for code in CODES:
+        pages = sorted((lo, hi) for symbol, lo, hi in calls if symbol == "SH." + code)
+        assert len(pages) == 2 and pages[0][1] + timedelta(days=1) == pages[1][0]
+        assert pages[0][0] == DAY - timedelta(days=601) and pages[1][1] == DAY
+
+
+def test_history_backup_can_return_to_primary(cfg, monkeypatch):
+    """主源软退避期间若备用数据为空，本股仍可从主源取回且下一股恢复原顺序。"""
+    from guanlan.collection import reliability
+
+    now = 0
+    calls = []
+
+    def fetch(q, *args):
+        nonlocal now
+        code = int(q.symbols[0][-1])
+        calls.append((code, q.provider))
+        if q.provider == "eastmoney" and code <= 4:
+            raise httpx.ReadTimeout("timeout")
+        if q.provider == "baostock" and code == 5:
+            return
+        if code in (3, 4):
+            now += 61
+        yield {
+            "security_id": q.symbols[0], "trade_date": str(q.end),
+            "open": "10", "close": "10", "high": "10", "low": "10",
+            "volume": "100", "adjust": "none",
+        }
+
+    monkeypatch.setattr(reliability, "monotonic", lambda: now)
+    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    with cfg.db() as db:
+        prepare(db, "auto", ["日线"])
+        db.execute("""INSERT INTO security_master(
+            market,symbol,business_date,provider,identity_key,job_id,name,list_date)
+            SELECT 'SH','SH.'||i,'2026-01-05','csv',i::text,1,'样本','2026-01-02'
+            FROM generate_series(600004,600006) i""")
+        assert engine.enqueue(db, "universe", "adaptive", "manual", initialize=True, now=NOW)
+    assert jobs.run_one(cfg)
+    assert calls == [
+        (i, provider) for i in range(1, 5) for provider in ("eastmoney", "baostock")
+    ] + [(5, "baostock"), (5, "eastmoney"), (6, "eastmoney")]

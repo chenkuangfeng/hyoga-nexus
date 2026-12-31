@@ -126,7 +126,7 @@ def missing(
             )
         }
     ranges = []
-    # 休市日可跨过，不把已有交易日合并进补采窗口。每页少于腾讯 640 行上限。
+    # 休市日可跨过，已有交易日和停牌必须切断缺口。页长留给各来源处理。
     contiguous = False
     for i in range((end - start).days + 1):
         day = start + timedelta(days=i)
@@ -142,12 +142,24 @@ def missing(
                 continue
             if day.weekday() >= 5:
                 continue
-        if contiguous and (day - ranges[-1][0]).days < 600:
+        if contiguous:
             ranges[-1] = (ranges[-1][0], day)
         else:
             ranges.append((day, day))
         contiguous = True
     return ranges
+
+
+def daily_pages(ranges, source):
+    """东财上限一万行，BaoStock SDK 内部分页。其他来源沿用每页 600 自然日。"""
+    for start, end in ranges:
+        if source in ("eastmoney", "baostock"):
+            yield start, end
+            continue
+        while start <= end:
+            stop = min(start + timedelta(days=599), end)
+            yield start, stop
+            start = stop + timedelta(days=1)
 
 
 MEMBERS = {"行业成员": "industry", "概念成员": "concept"}
@@ -256,8 +268,8 @@ def scheduled_gaps(
         if day in days or (symbol, day) in halted or row["is_open"] is None:
             contiguous = False
         elif row["is_open"]:
-            # 可跨已确认休市日，控制腾讯单页在 640 行以内。
-            if contiguous and (day - ranges[-1][0]).days < 600:
+            # 日线由来源适配器分页，其他数据集保留原有分片。
+            if contiguous and (dataset == "日线" or (day - ranges[-1][0]).days < 600):
                 ranges[-1] = (ranges[-1][0], day)
             else:
                 ranges.append((day, day))

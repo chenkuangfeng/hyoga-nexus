@@ -1856,6 +1856,13 @@ def run(cfg, task):
             if not choices:
                 item["error"] = "unsupported_source"
                 continue
+            adaptive_daily = (
+                wide and (initialize or historical) and ds == "日线"
+                and plan["source"] == "auto"
+            )
+            if adaptive_daily:
+                primary = choices[0]
+                choices = backoff.daily_order(market, choices)
             stopped = False
             for source in choices:
                 if (source, ds) in backoff.rejected:
@@ -2022,7 +2029,8 @@ def run(cfg, task):
                     cache["period_window"] = not latest_only and ds in ("股本", "指标")
                     if "daily_ranges" in task:
                         window_groups = {
-                            interval: symbols for interval in task["daily_ranges"]
+                            interval: symbols
+                            for interval in universe.daily_pages(task["daily_ranges"], source)
                         }
                     elif gaps is not None:
                         window_groups = {interval: symbols for interval in gaps}
@@ -2211,6 +2219,11 @@ def run(cfg, task):
                 break
             if stopped:
                 break
+            if adaptive_daily and item["received"] and not item.get("error"):
+                if source == primary:
+                    backoff.daily_backup.pop(market, None)
+                else:
+                    backoff.daily_backup[market] = source
             if ds == "行情快照" and item.get("error") and not item.get("received"):
                 item["failed"] = symbols
     tracker.finish()
