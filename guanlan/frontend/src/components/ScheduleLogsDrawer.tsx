@@ -1,3 +1,4 @@
+import { DatasetsPage } from "../pages/DatasetsPage";
 import { useLogRows } from "./executionLogs";
 import type { Clock } from "./ScheduleConfigDrawer";
 
@@ -158,6 +159,10 @@ export function IndicatorLogs({
   busy?: boolean;
 }) {
   const rows = useLogRows(jobs);
+  const [preview, setPreview] = useState<{
+    dataset: string;
+    universe: boolean;
+  }>();
   const [filter, setFilter] = useState("全部");
   const { message } = App.useApp();
   const retry = useMutation({
@@ -254,16 +259,39 @@ export function IndicatorLogs({
             width: 132,
             fixed: "left",
             render: (_, { job, metric }) =>
-              metric?.dataset ??
-              (job.kind === "daily"
-                ? "日线"
-                : job.kind === "preview"
-                  ? "历史预览"
-                  : job.watchlist_refresh
-                    ? "自选行情刷新"
-                    : ["queued", "running"].includes(job.state)
-                      ? "等待指标"
-                      : "无指标记录"),
+              metric ? (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{
+                    padding: 0,
+                    height: "auto",
+                    whiteSpace: "normal",
+                    textAlign: "left",
+                  }}
+                  title={"查看" + metric.dataset + "的全部本地记录"}
+                  onClick={() =>
+                    setPreview({
+                      dataset: metric.dataset,
+                      universe:
+                        job.schedule_code === "universe" ||
+                        job.schedule_code === "quotes",
+                    })
+                  }
+                >
+                  {metric.dataset}
+                </Button>
+              ) : job.kind === "daily" ? (
+                "日线"
+              ) : job.kind === "preview" ? (
+                "历史预览"
+              ) : job.watchlist_refresh ? (
+                "自选行情刷新"
+              ) : ["queued", "running"].includes(job.state) ? (
+                "等待指标"
+              ) : (
+                "无指标记录"
+              ),
           },
           {
             title: "编号",
@@ -386,6 +414,15 @@ export function IndicatorLogs({
           },
         ]}
       />
+      <Drawer
+        title={preview?.dataset + " · 全部本地数据"}
+        width="min(1500px, 100vw)"
+        open={!!preview}
+        onClose={() => setPreview(undefined)}
+        destroyOnClose
+      >
+        {preview && <DatasetsPage key={preview.dataset} preview={preview} />}
+      </Drawer>
     </>
   );
 }

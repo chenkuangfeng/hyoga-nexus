@@ -99,8 +99,11 @@ function SnapshotRequest({ day, dataset }: { day: string; dataset: string }) {
   );
 }
 
-/** 首次仅加载目录，选择数据集后按页读取本地记录。 */
-export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
+/** 日志入口只读展示选定数据集。查询不使用任务编号或任务中的股票、日期。 */
+export function DatasetsPage({ tasks = [], preview }: {
+  tasks?: ScheduleTask[];
+  preview?: { dataset: string; universe: boolean };
+}) {
   const { data: catalog, isError } = useCatalog();
   const groups = tasks.filter((t) => t.kind === "collection");
   const [group, setGroup] = useState("");
@@ -124,10 +127,11 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
     ...(active?.code === "universe" ? ["技术指标"] : []),
     ...allGroupDatasets.filter((d) => !online.includes(d)),
   ];
-  const ds = dataset;
+  const ds = preview?.dataset ?? dataset;
+  const universe = preview?.universe ?? (active?.code === "universe" || active?.code === "quotes");
   const fields = catalog?.fields[ds] ?? {};
   const query = new URLSearchParams({
-    ...(active?.code === "universe" || active?.code === "quotes" ? { universe: "true" } : {}),
+    ...(universe ? { universe: "true" } : {}),
     page: String(page),
     symbol,
   });
@@ -151,29 +155,15 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const names = showFull
     ? allDefinedKeys
     : allDefinedKeys.filter((k) => rows.some((r) => r.body[k] != null));
-  const configured = active?.collection?.datasets.some(d => d === ds || (ds === "技术指标" && d === "日线"));
-  return (
-    <PageContainer
-      title="数据浏览"
-      subTitle="质量报告按已配置的计划统计各市场 P0 基础字段，不受当前筛选影响。"
-      extra={[
-        <Button key="quality" href="/api/v1/research/quality.csv">导出质量报告</Button>,
-        <FieldDictionary key="fields" />,
-        <Button key="coverage" disabled={!configured || Boolean(effectiveOn)} onClick={() => setCoverage(true)}>数据覆盖</Button>,
-        <Button
-          key="refresh"
-          loading={result.isFetching}
-          onClick={() => void result.refetch()}
-          disabled={!ds}
-        >
-          刷新
-        </Button>,
-      ]}
-    >
+  const configured = preview ? result.data?.configured !== false : active?.collection?.datasets.some(d => d === ds || (ds === "技术指标" && d === "日线"));
+  const refresh = <Button key="refresh" loading={result.isFetching} onClick={() => void result.refetch()} disabled={!ds}>刷新</Button>;
+  const content = (
+    <>
       {coverage && configured && <CoverageDrawer dataset={ds} filters={query.toString()} close={() => setCoverage(false)} />}
       <ProCard>
         <Space direction="vertical" size={16} style={{ width: "100%" }}>
           <Space wrap>
+            {preview ? refresh : <>
             <Select
               aria-label="任务分组"
               style={{ width: 170 }}
@@ -203,6 +193,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
                 setPage(1);
               }}
             />
+            </>}
             <Input
               allowClear
               placeholder="证券代码，如 SH.600519"
@@ -229,7 +220,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
                 />
               </Space>
             )}
-            {(ds === "历史成分" || ds === "六类池") && effectiveOn && configured &&
+            {!preview && (ds === "历史成分" || ds === "六类池") && effectiveOn && configured &&
               active?.collection?.source !== "csv" && (
                 <SnapshotRequest dataset={ds} key={ds + effectiveOn} day={effectiveOn} />
               )}
@@ -265,7 +256,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
             <Alert
               showIcon
               message="尚未纳入任务范围"
-              description={
+              description={preview ? "当前配置未覆盖此数据集，未触发采集。" :
                 <>
                   前往 <a href="#/jobs">计划任务</a> 配置「{active?.name}
                   」。此处不会触发采集。
@@ -391,6 +382,21 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
           />
         )}
       </Drawer>
+    </>
+  );
+  if (preview) return content;
+  return (
+    <PageContainer
+      title="数据浏览"
+      subTitle="质量报告按已配置的计划统计各市场 P0 基础字段，不受当前筛选影响。"
+      extra={[
+        <Button key="quality" href="/api/v1/research/quality.csv">导出质量报告</Button>,
+        <FieldDictionary key="fields" />,
+        <Button key="coverage" disabled={!configured || Boolean(effectiveOn)} onClick={() => setCoverage(true)}>数据覆盖</Button>,
+        refresh,
+      ]}
+    >
+      {content}
     </PageContainer>
   );
 }

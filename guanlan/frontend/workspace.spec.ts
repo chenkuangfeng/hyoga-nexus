@@ -612,6 +612,16 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     }
     if (decodeURIComponent(path).startsWith("datasets/")) {
       records.push(decodeURIComponent(path));
+      if (logsOnly && decodeURIComponent(path) === "datasets/日线") {
+        expect(req.method()).toBe("GET");
+        expect(url.searchParams.get("symbol")).toBe("");
+        expect(url.searchParams.has("job_id")).toBe(false);
+        expect(url.searchParams.has("lower") || url.searchParams.has("upper")).toBe(false);
+        return route.fulfill({json: {configured: true, total: 2, rows: [11, 12].map(id => ({
+          id, job_id: id, symbol: "SH.60000" + (id - 10), business_date: "2026-01-06",
+          market: "SH", provider: "tencent", body: {close: id + 0.5},
+        }))}});
+      }
       return route.fulfill({ json: { total: 0, configured: true, rows: [] } });
     }
     if (path === "credentials") {
@@ -792,6 +802,12 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     for (const metric of ["日线", "复权因子", "分钟"]) {
       await expect(page.getByRole("cell", {name: metric, exact: true})).toHaveCount(1);
     }
+    await page.getByRole("button", {name:"日线", exact:true}).click();
+    const dailyData = page.getByRole("dialog", {name:"日线 · 全部本地数据"});
+    await expect(dailyData.getByText("2 条", {exact:true})).toBeVisible();
+    await expect(dailyData.getByText("SH.600001", {exact:true})).toBeVisible();
+    await expect(dailyData.getByText("SH.600002", {exact:true})).toBeVisible();
+    await dailyData.getByRole("button", {name:"关闭"}).click();
     const capitalRow = page.getByRole("row").filter({hasText: "股本"});
     await expect(capitalRow).toContainText("基础数据");
     await expect(capitalRow).not.toContainText("finance");
@@ -809,6 +825,11 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     await expect.poll(async () => (await priceLogs.boundingBox())?.width).toBe(1600);
     await priceLogs.getByText("异常", {exact:true}).click();
     await expect(priceLogs.getByRole("cell",{name:"分钟",exact:true})).toHaveCount(0);
+    await priceLogs.getByRole("button", {name:"复权因子", exact:true}).click();
+    const emptyData = page.getByRole("dialog", {name:"复权因子 · 全部本地数据"});
+    await expect(emptyData.getByText("当前条件没有已入库的记录")).toBeVisible();
+    await emptyData.getByRole("button", {name:"关闭"}).click();
+    await expect(priceLogs.getByRole("radio", {name:"异常"})).toBeChecked();
     await priceLogs.getByRole("row").filter({hasText:"复权因子"}).getByRole("button", {name:"重试失败"}).click();
     await expect.poll(() => retryMetric).toBe("复权因子");
     await page.setViewportSize({width:390,height:844});
