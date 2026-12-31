@@ -28,7 +28,7 @@ def calculate(db, req, rules, parent):
     inputs = panel(db, req.end, rules, req.days)
     from .supplement import supplement
 
-    if req.kind in ("market", "signal"):
+    if req.kind in ("market", "signal", "diagnostic"):
         supplement(
             db,
             inputs,
@@ -47,6 +47,10 @@ def calculate(db, req, rules, parent):
                 "VAL.market_cap" if req.preprocess == "市值中性" else None,
             ],
         )
+    if req.kind == "diagnostic":
+        from .diagnostics import diagnose
+
+        return diagnose(inputs, req.learning, db)
     if req.kind in ("strategy", "pick", "search"):
         from .ranking import run
 

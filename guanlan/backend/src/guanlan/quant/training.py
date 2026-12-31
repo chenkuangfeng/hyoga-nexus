@@ -29,6 +29,13 @@ def features(fields, keys=BASE, *, spec=None, eligible=None, db=None):
     if np.prod(shape) * len(keys) > 200_000_000:
         raise Gap("特征矩阵过大，请缩短区间或减少特征")
     matrix = np.empty((*shape, len(keys)), dtype=np.float32)
+    for index, values in enumerate(feature_columns(fields, keys, spec, eligible, db)):
+        matrix[:, :, index] = values
+    return matrix
+
+
+def feature_columns(fields, keys, spec, eligible, db):
+    """逐列共享训练预处理口径，诊断只需累积有效掩码，无须同时分配所有列。"""
     from .research import transform
 
     sectors = None
@@ -36,14 +43,13 @@ def features(fields, keys=BASE, *, spec=None, eligible=None, db=None):
         from .ranking import industries
 
         sectors = industries(db, eligible.index)
-    for index, key in enumerate(keys):
+    for key in keys:
         values = compute(key, fields)
         if spec and (spec.transform != "原始" or spec.missing != "剔除"):
             values = transform(values.where(eligible), fields, spec.transform, sectors)
             if spec.missing == "截面中位数":
                 values = values.T.fillna(values.median(axis=1)).T
-        matrix[:, :, index] = values.to_numpy(dtype=np.float32)
-    return matrix
+        yield values.to_numpy(dtype=np.float32)
 
 
 def market(db, inputs, rules, spec=None):

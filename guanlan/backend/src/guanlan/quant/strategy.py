@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from .factors import registry
+from .factors import known
 
 FIELDS = {
     "close",
@@ -24,7 +24,7 @@ FIELDS = {
 
 
 def valid(key):
-    return key in FIELDS or (key in registry() and not key.startswith("dragon."))
+    return key in FIELDS or (known(key) and not key.startswith("dragon."))
 
 
 class Condition(BaseModel, extra="forbid", allow_inf_nan=False):
@@ -93,10 +93,7 @@ class Recipe(BaseModel, extra="forbid", allow_inf_nan=False):
                 self.weights
                 or not self.features
                 or len(set(self.features)) != len(self.features)
-                or any(
-                    k not in registry() or k.startswith("dragon.")
-                    for k in self.features
-                )
+                or any(not known(k) or k.startswith("dragon.") for k in self.features)
             ):
                 raise ValueError("无效因子组合")
             return self

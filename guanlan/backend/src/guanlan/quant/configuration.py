@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from ..selection.engine import Rules
-from .factors import BASE, registry
+from .factors import BASE, known
 from .strategy import Execution, Recipe
 
 
@@ -44,7 +44,7 @@ class Handler(BaseModel, extra="forbid"):
     def validate_columns(self):
         """拒绝事件特征和重复列。"""
         if len(set(self.features)) != len(self.features) or any(
-            k.startswith("dragon.") or k not in registry() for k in self.features
+            k.startswith("dragon.") or not known(k) for k in self.features
         ):
             raise ValueError("无效或重复的通用因子")
         return self
@@ -105,6 +105,7 @@ class Experiment(BaseModel, extra="forbid"):
 
     kind: Literal[
         "factor",
+        "diagnostic",
         "replay",
         "optimize",
         "market",

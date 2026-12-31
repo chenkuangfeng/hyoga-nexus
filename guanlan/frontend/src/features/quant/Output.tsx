@@ -1,3 +1,4 @@
+import { DiagnosticReport, type Diagnosis } from "./FeatureDiagnostics";
 import { StrategyReport, type StrategyData } from "./StrategyReport";
 import { Alert, Descriptions, Flex, Table, Tag, Typography } from "antd";
 import { PersonalReport, type PersonalResult } from "./PersonalReport";
@@ -69,7 +70,8 @@ type Fold = {
   segment: string;
   market: number;
 };
-export type Result = StrategyData &
+export type Result = Diagnosis &
+  StrategyData &
   PersonalResult &
   Signal & {
     metric: PerformanceData;
@@ -115,6 +117,7 @@ export function Output({ job }: { job: Job & { result: Result } }) {
   if (job.error) return <Alert type="warning" message={job.error} />;
   if (!r)
     return <Alert message={states[job.state] + " · 请确认 Worker 已运行"} />;
+  if (p.kind === "diagnostic") return <DiagnosticReport data={r} />;
   if (p.kind === "pick")
     return (
       <Table

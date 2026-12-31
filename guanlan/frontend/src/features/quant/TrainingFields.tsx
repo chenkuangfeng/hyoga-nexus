@@ -1,91 +1,32 @@
-import { useFactorLabel } from "./FactorLabels";
-import { useQueryClient } from "@tanstack/react-query";
-import { option, type Recipe } from "./Recipes";
-import { Alert, Button, Card, Flex, Form, Input, Select, Space } from "antd";
+import { FeaturePicker } from "./FeaturePicker";
+import { FeatureDiagnostics } from "./FeatureDiagnostics";
+import { Alert, Card, Flex, Form, Input, Select, Space } from "antd";
 import { number, required } from "./Fields";
 /** 训练参数和固定分段共同使用当前实验表单。 */
 export function TrainingFields({
-  base,
   dataset = false,
-  keys,
   fixed,
   setFixed,
 }: {
-  base: string[];
   dataset?: boolean;
-  keys: string[];
   fixed: boolean;
   setFixed: (v: boolean) => void;
 }) {
-  const label = useFactorLabel();
   const form = Form.useFormInstance();
-  const sets =
-    useQueryClient()
-      .getQueryData<{ recipes?: Recipe[] }>(["quant"])
-      ?.recipes?.filter((x) => x.kind === "因子组合") ?? [];
   const algorithm = Form.useWatch(["learning", "algorithm"], form);
   return (
     <>
       <Card
         size="small"
         title="特征与标签 · feature / label"
-        extra={
-          <Space>
-            <Button
-              size="small"
-              onClick={() => form.setFieldValue(["learning", "features"], base)}
-            >
-              基础 20 项
-            </Button>
-            {["Alpha158", "Alpha360"].map((label, i) => (
-              <Button
-                key={label}
-                size="small"
-                onClick={() =>
-                  form.setFieldValue(
-                    ["learning", "features"],
-                    keys.filter((k) =>
-                      i
-                        ? k.startsWith("A360.")
-                        : !k.includes(".") && !k.startsWith("alpha"),
-                    ),
-                  )
-                }
-              >
-                {label}
-              </Button>
-            ))}
-          </Space>
-        }
+        extra={dataset ? <FeatureDiagnostics /> : null}
       >
-        {sets.length > 0 && (
-          <Select
-            placeholder="从因子组合载入"
-            style={{ width: 260 }}
-            options={sets.map(option)}
-            onChange={(id) =>
-              form.setFieldValue(
-                ["learning", "features"],
-                sets.find((x) => x.id === id)!.body.features,
-              )
-            }
-          />
-        )}
         <Form.Item
           label="输入因子 · 按列顺序保存"
           name={["learning", "features"]}
           rules={required}
         >
-          <Select
-            mode="multiple"
-            optionFilterProp="label"
-            optionLabelProp="value"
-            showSearch
-            allowClear
-            maxTagCount={6}
-            maxCount={360}
-            options={keys.filter((k) => !k.startsWith("dragon.")).map(label)}
-          />
+          <FeaturePicker />
         </Form.Item>
         <Flex gap={18} wrap>
           <Form.Item name={["learning", "transform"]} label="截面处理">

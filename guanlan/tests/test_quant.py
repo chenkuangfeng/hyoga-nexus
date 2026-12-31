@@ -69,6 +69,25 @@ def test_quant(cfg):
         assert c.get("quant").status_code == 401
         c.headers["X-Guanlan"] = "1"
         assert c.post("login", json={"password": "test-password"}).is_success
+        custom = {"code": "MY1", "description": "实体", "formula": "(close-open)/open"}
+        preview = c.post("quant/features", json=custom).json()
+        assert len(preview["sample"]) == 3
+        assert c.post("quant/features?save=true", json=custom).is_success
+        assert c.post("quant/features?save=true", json=custom).status_code == 409
+        assert preview["key"] in c.get("quant").json()["factors"]
+        job = c.post(
+            "quant/runs",
+            json={
+                "kind": "diagnostic",
+                "days": 50,
+                "rules": {"include_bj": True, "amount": 0},
+                "learning": {"train_pct": 80, "features": [preview["key"], "ROC5"]},
+            },
+        ).json()
+        assert tick(cfg)
+        report = c.get("quant/runs/" + str(job["id"])).json()
+        assert report["state"] == "done", report["error"]
+        assert len(report["result"]["rows"]) == 2
         dataset = {
             "name": "测试样本",
             "days": 180,
@@ -637,3 +656,58 @@ def test_processors_and_rebalance():
     ]:
         recipe = Recipe(kind="规则", name="日历", cadence=cadence)
         assert [rebalance(days, i, recipe) for i in range(4)] == flags
+
+
+def test_feature_diagnostics():
+    """训练后数据不影响原始列统计；异常公式不进入计算。"""
+    import pytest
+    from guanlan.quant.configuration import Handler, Segments
+    from guanlan.quant.custom import Custom
+    from guanlan.quant.diagnostics import diagnose
+
+    for expr in (
+        "close.shift(-1)",
+        "ts_delay(close,-2)",
+        "x",
+        "open/0",
+        "__import__('os')",
+    ):
+        with pytest.raises(ValueError):
+            Custom(code="bad", description="测试", formula=expr)
+    days = pd.date_range("2024-01-01", periods=100).date
+    close = pd.DataFrame({"a": np.arange(1.0, 101.0)}, index=days)
+    eligible = close.gt(0)
+    spec = Handler(
+        features=[
+            "X.a=close",
+            "X.b=close*1",
+            "X.c=close/close",
+            "X.d=ts_delay(close,55)",
+        ]
+    )
+    result = diagnose(({"close": close}, None, eligible), spec)
+    assert result["observations"] == 42
+    assert "重复 X.a=close" in result["rows"][1]["flags"]
+    assert "常量" in result["rows"][2]["flags"]
+    assert result["rows"][3]["coverage"] == 0
+    close.iloc[42:] = 12345
+    assert diagnose(({"close": close}, None, eligible), spec) == result
+    spec.segments = Segments(
+        train=(days[2], days[35]), valid=(days[36], days[65]), test=(days[66], days[-1])
+    )
+    assert diagnose(({"close": close}, None, eligible), spec)["observations"] == 29
+
+
+def test_diagnostic_uses_first_usable_split():
+    """末尾缺行情时，首折边界提前，诊断不得读入首折样本外值。"""
+    from guanlan.quant.configuration import Handler
+    from guanlan.quant.diagnostics import diagnose
+
+    close = pd.DataFrame(np.ones((100, 31)))
+    close.iloc[70:] = np.nan
+    eligible = pd.DataFrame(True, index=close.index, columns=close.columns)
+    report = diagnose(
+        ({"close": close}, None, eligible), Handler(features=["X.price=close"])
+    )
+    assert report["end"] == "29"
+    assert report["observations"] == 30 * 31

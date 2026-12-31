@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from ..market.windows import ZONE, cutoff
 from ..service import audit
 from .configuration import Dataset, Experiment, Learning
-from .factors import BASE, registry
+from .factors import BASE, known, registry
 from .signals import contract
 
 
@@ -19,6 +19,9 @@ def router(authenticated):
     from .recipes import freeze, register
 
     register(api, authenticated)
+    from . import custom
+
+    custom.register(api, authenticated)
 
     @api.get("")
     def directory(db: Connection = authenticated):
@@ -30,9 +33,9 @@ def router(authenticated):
             """SELECT id,scope,parent,through,active,artifact->'learning' learning FROM quant_model ORDER BY active DESC,id DESC LIMIT 300"""
         ).fetchall()
         return {
-            "factors": registry(),
+            "factors": registry() | custom.catalog(db),
             "recipes": db.execute(
-                "SELECT * FROM quant_recipe WHERE kind<>'数据集' ORDER BY id DESC"
+                "SELECT * FROM quant_recipe WHERE kind NOT IN ('数据集','自定义特征') ORDER BY id DESC"
             ).fetchall(),
             "datasets": db.execute(
                 "SELECT id,name,body FROM quant_recipe WHERE kind='数据集' ORDER BY id DESC"
@@ -61,7 +64,7 @@ def router(authenticated):
         if (
             body.end
             and body.end > end
-            or body.factor not in registry()
+            or not known(body.factor)
             or (
                 body.factor.startswith("dragon.")
                 and (
@@ -85,9 +88,7 @@ def router(authenticated):
         ):
             raise HTTPException(422, "invalid_input")
         body.end = body.end or end
-        if body.peer and (
-            body.peer not in registry() or body.peer.startswith("dragon.")
-        ):
+        if body.peer and (not known(body.peer) or body.peer.startswith("dragon.")):
             raise HTTPException(422, "invalid_input")
         if body.kind in ("strategy", "pick", "search"):
             freeze(db, body)

@@ -1,3 +1,4 @@
+import { shortName } from "./featureCatalog";
 import { useState } from "react";
 import { Button, Checkbox, Flex, Input, Select, Table, Typography } from "antd";
 
@@ -57,7 +58,7 @@ export function FactorDirectory({ items }: { items: Entry[] }) {
         dataSource={visible}
         scroll={{ x: 1100 }}
         columns={[
-          { title: "因子", dataIndex: "id", width: 172 },
+          { title: "因子", dataIndex: "id", render: shortName, width: 172 },
           { title: "来源", dataIndex: "group", width: 196 },
           { title: "中文说明", dataIndex: "description", width: 365 },
           {

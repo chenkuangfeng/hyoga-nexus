@@ -244,6 +244,10 @@ def registry():
 def compute(key, fields):
     """计算单个注册因子。TA-Lib 按连续区间重新预热，禁用动态代码。"""
     with np.errstate(all="ignore"):
+        if key.startswith("X."):
+            from .custom import expression
+
+            return _read(expression(key), fields).replace([np.inf, -np.inf], np.nan)
         if key in EXTRA:
             return fields[key] if key in fields else fields["close"] * np.nan
         if key.startswith("TA."):
@@ -271,3 +275,16 @@ def compute(key, fields):
             formula = QLIB.get(key) or ALPHA360.get(key) or ALPHA101[key]
             out = _read(ast.parse(formula, mode="eval").body, fields)
         return out.replace([np.inf, -np.inf], np.nan)
+
+
+def known(key: str) -> bool:
+    """内置列查目录，冻结的自定义列在执行前重新验证。"""
+    if key.startswith("X."):
+        from .custom import expression
+
+        try:
+            expression(key)
+        except ValueError:
+            return False
+        return True
+    return key in registry()

@@ -27,6 +27,7 @@ export const types = {
   market: "模型训练",
   personal: "个股训练",
   factor: "因子检验",
+  diagnostic: "特征诊断",
   replay: "规则回测",
   optimize: "策略优化",
   portfolio: "信号回测",
@@ -279,8 +280,6 @@ export function Experiment({
         {train && (
           <TrainingFields
             dataset={dataset}
-            keys={keys}
-            base={base}
             fixed={fixed}
             setFixed={(v) => {
               setFixed(v);

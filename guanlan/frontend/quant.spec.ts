@@ -248,3 +248,135 @@ test("数据集版本、中文释义与标准研究入口", async ({ page }) => 
   await expect(page.getByText("选择已发布报告")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("特征选择草稿、周期矩阵、公式和诊断任务", async ({ page }) => {
+  test.setTimeout(80000);
+  const url = process.env.GUANLAN_QUANT_E2E_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要隔离研究库");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url + "/#/quant/datasets");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  const button = (name: RegExp) => page.getByRole("button", { name });
+  const picker = button(/选择特征/);
+  await picker.click();
+  await button(/^清\s*空$/).click();
+  await button(/^取\s*消$/).click();
+  await expect(picker).toContainText("20/360");
+  await picker.click();
+  await button(/^清\s*空$/).click();
+  await button(/^追\s*加$/).click();
+  await button(/^追\s*加$/).click();
+  await expect(page.getByText("已选 20 / 360")).toBeVisible();
+  await button(/^排\s*除$/).click();
+  await expect(page.getByText("已选 0 / 360")).toBeVisible();
+  await button(/周期矩阵/).click();
+  await page.getByRole("checkbox", { name: "ROC整行", exact: true }).check();
+  await expect(page.getByText("已选 5 / 360")).toBeVisible();
+  await button(/自定义公式/).click();
+  const code = "Q" + Date.now();
+  await page.getByLabel("特征编号").fill(code);
+  await page.getByLabel("中文说明").fill("实体收益");
+  await button(/校验并预览/).click();
+  await expect(page.getByText(/合成行情/)).toBeVisible();
+  await button(/保存到因子中心并选中/).click();
+  await expect(page.getByText("已选 6 / 360")).toBeVisible();
+  await page.getByPlaceholder("新组合名称").fill(code);
+  await button(/另存为因子组合/).click();
+  await expect(page.getByText(/已保存组合/)).toBeVisible();
+  await button(/确认选择/).click();
+  await expect(picker).toContainText("6/360");
+  const submit = page.waitForResponse(
+    (r) => r.url().endsWith("/quant/runs") && r.request().method() === "POST",
+  );
+  // 真实提交后用固定报告验证展示与移除，Worker 计算另由后端隔离库覆盖。
+  const keys = [
+    "ROC5",
+    "ROC10",
+    "ROC20",
+    "ROC30",
+    "ROC60",
+    "X." + code + "=(close-open)/open",
+  ];
+  await page.route("**/quant/runs/*", (route) =>
+    route.fulfill({
+      json: {
+        state: "done",
+        result: {
+          window: "固定训练段",
+          start: "2024-01-01",
+          end: "2024-02-01",
+          observations: 100,
+          sample: 100,
+          memory: 2400,
+          labels: ["样本"],
+          rows: keys.map((key, i) => ({
+            key,
+            flags: i ? [] : ["常量"],
+            coverage: 1,
+            preview: [1],
+          })),
+          matrix: keys.map((_, i) => keys.map((_, j) => (i === j ? 1 : 0))),
+        },
+      },
+    }),
+  );
+  await button(/特征诊断/).click();
+  const r = await submit;
+  expect(r.status(), await r.text()).toBe(202);
+  expect(r.request().postDataJSON().learning.features).toEqual(keys);
+  await expect(page.getByText(/训练段特征诊断/)).toBeVisible();
+  await page.getByText(/相关性热力图/).click();
+  await expect(page.getByText("相关系数", { exact: true })).toBeVisible();
+  await button(/选择异常列/).click();
+  await button(/移除已选 1 项/).click();
+  await page.locator(".ant-popconfirm .ant-btn-primary").click();
+  await expect(picker).toContainText("5/360");
+  expect(errors).toEqual([]);
+});
+
+test("策略批量选择保留原权重并限制列数", async ({ page }) => {
+  test.setTimeout(60000);
+  const url = process.env.GUANLAN_QUANT_E2E_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要隔离研究库");
+  await page.goto(url + "/#/quant/editor");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page.getByLabel("策略名称").fill("批量" + Date.now());
+  const picker = page.getByRole("button", { name: "批量选特征" });
+  await picker.click();
+  await page.getByRole("combobox", { name: "特征模板" }).press("Enter");
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: "Alpha158" })
+    .click();
+  await page.getByRole("button", { name: /替\s*换/ }).click();
+  await expect(page.getByText(/当前最多 60 项/)).toBeVisible();
+  const search = page.getByPlaceholder("搜索中文说明、编号、来源或公式");
+  await search.fill("ROC20");
+  await page.getByRole("checkbox", { name: /^ROC20/ }).check();
+  const ok = page.getByRole("button", { name: "确认选择" });
+  await ok.click();
+  const weight = page.locator("#weights_0_weight");
+  await weight.fill("-2");
+  await weight.blur();
+  await picker.click();
+  await search.fill("ROC10");
+  await page.getByRole("checkbox", { name: /^ROC10/ }).check();
+  await ok.click();
+  await expect(weight).toHaveValue("-2");
+  const saved = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/quant/recipes") && r.request().method() === "POST",
+  );
+  await page.getByText("保存为新版本").click();
+  const res = await saved;
+  expect(res.ok(), await res.text()).toBeTruthy();
+  expect(res.request().postDataJSON().weights).toEqual([
+    { field: "ROC20", weight: -2 },
+    { field: "ROC10", weight: 1 },
+  ]);
+});

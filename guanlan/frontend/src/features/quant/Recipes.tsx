@@ -1,3 +1,4 @@
+import { FeaturePicker } from "./FeaturePicker";
 import { useFactorLabel } from "./FactorLabels";
 import {
   App,
@@ -265,6 +266,8 @@ export function Editor({
   ];
   const cadence = Form.useWatch("cadence", form);
   const kind = Form.useWatch("kind", form);
+  const weights: Body["weights"] = Form.useWatch("weights", form) ?? [];
+  const kept = weights.filter((w) => !factors.includes(w?.field));
   const source = rows.filter((x) => (x.kind === "因子组合") === sets);
   const initial = {
     kind: sets ? "因子组合" : "规则",
@@ -347,14 +350,7 @@ export function Editor({
             name="features"
             rules={required}
           >
-            <Select
-              mode="multiple"
-              maxCount={360}
-              optionFilterProp="label"
-              optionLabelProp="value"
-              options={factors.map(label)}
-              allowClear
-            />
+            <FeaturePicker />
           </Form.Item>
         ) : (
           <>
@@ -408,22 +404,23 @@ export function Editor({
               title="排名打分 · 百分位加权，负权重反向，留空按成交额"
               extra={
                 kind !== "模型" && (
-                  <Select
-                    style={{ width: 200 }}
-                    placeholder="从因子组合载入"
-                    options={rows
-                      .filter(
-                        (x) =>
-                          x.kind === "因子组合" && x.body.features.length <= 60,
-                      )
-                      .map(option)}
-                    onChange={(id) =>
-                      form.setFieldValue(
-                        "weights",
-                        rows
-                          .find((x) => x.id === id)!
-                          .body.features.map((field) => ({ field, weight: 1 })),
-                      )
+                  <FeaturePicker
+                    compact
+                    limit={60 - kept.length}
+                    value={weights
+                      .filter((w) => factors.includes(w?.field))
+                      .map((w) => w.field)}
+                    onChange={(ids) =>
+                      form.setFieldValue("weights", [
+                        ...kept,
+                        ...ids.map(
+                          (field) =>
+                            weights.find((w) => w?.field === field) ?? {
+                              field,
+                              weight: 1,
+                            },
+                        ),
+                      ])
                     }
                   />
                 )
