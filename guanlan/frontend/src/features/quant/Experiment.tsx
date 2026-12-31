@@ -48,6 +48,7 @@ type Props = {
   datasets?: Dataset[];
   kind: Kind;
   models: Model[];
+  plan?: Plan;
   plans: Plan[];
   base: string[];
   keys: string[];
@@ -65,6 +66,7 @@ export function Experiment({
   base,
   keys,
   models,
+  plan,
   plans,
   initial,
   pending,
@@ -82,8 +84,8 @@ export function Experiment({
   const extra = Form.useWatch("event_factor", form);
   const event = single || extra;
   const { message } = App.useApp();
-  const [name, setName] = useState("");
-  const [interval, setIntervalDays] = useState(0);
+  const [name, setName] = useState(plan?.name ?? "");
+  const [interval, setIntervalDays] = useState(plan?.interval_days ?? 0);
 
   const train = kind === "market",
     rules = kind === "optimize" || kind === "replay",

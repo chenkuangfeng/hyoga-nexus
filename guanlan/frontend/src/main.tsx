@@ -1,4 +1,4 @@
-import {groups,modules} from "./features/quant/modules";
+import {modules} from "./features/quant/modules";
 import {QuantPage} from "./features/quant/QuantPage";
 import {Overview} from "./features/overview/Overview";
 import {Picks} from "./features/picks/Picks";
@@ -128,14 +128,7 @@ const PRO_LAYOUT_ROUTE = {
     path: group.path,
     name: group.name,
     icon: group.icon,
-    routes: group.path === "/lab" ? groups.map(([name, items], index) => ({
-      path: "/lab/group-" + index,
-      name,
-      routes: Object.entries(items).map(([id, label]) => ({
-        path: id === "home" ? "/quant" : "/quant/" + id,
-        name: label,
-      })),
-    })) : group.children.map((child) => ({
+    routes: group.children.map((child) => ({
       path: child.key,
       name: child.title,
       icon: child.icon,

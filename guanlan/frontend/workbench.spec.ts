@@ -45,17 +45,17 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
   await page.getByRole("button", { name: "运行已保存版本" }).click();
   await expect(page.getByText(/最终入选/)).toBeVisible({ timeout: 30000 });
   await group("量化研究");
-  await group("因子研究");
   await menu("因子中心");
   await page.getByRole("button", { name: "收藏", exact: true }).first().click();
   await page.getByText("只看收藏", { exact: true }).click();
-  await group("回测中心");
-  await menu("回测报告");
+  await menu("回测中心");
   await menu("因子实验室");
+  await page.getByRole("button", { name: "新建实验" }).click();
   await expect(page.getByText("联合检验", { exact: false })).toBeVisible();
-  await page.getByText("因子检验", { exact: true }).first().click();
+  await page.keyboard.press("Escape");
   await page.getByText("历史样本分析", { exact: true }).click();
   await expect(page.getByText("选择已发布报告")).toBeVisible();
+  await page.keyboard.press("Escape");
   await group("游资分析");
   await menu("龙虎榜总览");
   await expect(

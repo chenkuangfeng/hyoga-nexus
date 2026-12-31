@@ -49,7 +49,7 @@ export function StrategyRun({
     Form.useWatch(["execution", "historic_tax"], form) === false;
   const fine = Form.useWatch(["execution", "engine"], form) === "精细";
   if (!available.length)
-    return <Alert message={"请先在策略编辑器保存策略版本"} />;
+    return <Alert message={"请先在「策略库」新建并保存策略"} />;
   return (
     <Form
       form={form}

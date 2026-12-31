@@ -1,4 +1,5 @@
 import {
+  Drawer,
   App,
   Button,
   Card,
@@ -101,6 +102,7 @@ export function Scenes({
   models: Model[];
   refresh: () => void;
 }) {
+  const [editing, setEditing] = useState<Partial<Scene>>();
   const [name, select] = useState("");
   const { message } = App.useApp();
   const result = useQuery({
@@ -133,40 +135,59 @@ export function Scenes({
     onSuccess: (_, v) => {
       refresh();
       if (name === v.name.trim()) result.refetch();
-      select(v.name.trim());
+      setEditing(undefined);
     },
   });
   return (
     <Space direction="vertical" style={{ width: "100%" }}>
-      <Alert message="场景仅在量化研究内使用。先审核模型并生成信号，再按系列订阅。目标或市场改变时需重新绑定。" />
-      <Form
-        layout="inline"
-        initialValues={{ topk: 10 }}
-        onFinish={(v) => save.mutate(v)}
+      <Button type="primary" onClick={() => setEditing({})}>
+        新建订阅
+      </Button>
+      <Drawer
+        destroyOnHidden
+        open={!!editing}
+        title={editing?.name ? "编辑订阅" : "新建订阅"}
+        onClose={() => setEditing(undefined)}
       >
-        <Form.Item
-          name="name"
-          label="场景"
-          rules={[{ required: true, whitespace: true }]}
+        <Alert message="场景仅在量化研究内使用。先审核模型并生成信号，再按系列订阅。目标或市场改变时需重新绑定。" />
+        <Form
+          layout="vertical"
+          initialValues={{
+            topk: 10,
+            ...editing,
+            version: models.find((m) => m.active && m.scope === editing?.scope)
+              ?.id,
+          }}
+          onFinish={(v) => save.mutate(v)}
         >
-          <Input maxLength={48} placeholder="例如 短线观察" />
-        </Form.Item>
-        <Form.Item name="version" label="信号来源" rules={[{ required: true }]}>
-          <Select
-            style={{ width: 260 }}
-            options={versions(models.filter((m) => m.active))}
-          />
-        </Form.Item>
-        <Form.Item name="topk" label="前 K 名" rules={[{ required: true }]}>
-          <InputNumber min={1} max={500} precision={0} />
-        </Form.Item>
-        <Form.Item name="automatic" valuePropName="checked">
-          <Checkbox>交易日盘后自动生成</Checkbox>
-        </Form.Item>
-        <Button type="primary" htmlType="submit" loading={save.isPending}>
-          保存或更新同名场景
-        </Button>
-      </Form>
+          <Form.Item
+            name="name"
+            label="场景"
+            rules={[{ required: true, whitespace: true }]}
+          >
+            <Input maxLength={48} placeholder="例如 短线观察" />
+          </Form.Item>
+          <Form.Item
+            name="version"
+            label="信号来源"
+            rules={[{ required: true }]}
+          >
+            <Select
+              style={{ width: 260 }}
+              options={versions(models.filter((m) => m.active))}
+            />
+          </Form.Item>
+          <Form.Item name="topk" label="前 K 名" rules={[{ required: true }]}>
+            <InputNumber min={1} max={500} precision={0} />
+          </Form.Item>
+          <Form.Item name="automatic" valuePropName="checked">
+            <Checkbox>交易日盘后自动生成</Checkbox>
+          </Form.Item>
+          <Button type="primary" htmlType="submit" loading={save.isPending}>
+            保存或更新同名场景
+          </Button>
+        </Form>
+      </Drawer>
       <Table
         rowKey="name"
         size="small"
@@ -187,25 +208,35 @@ export function Scenes({
           {
             title: "操作",
             render: (_, r) => (
-              <Button onClick={() => select(r.name)}>查看信号</Button>
+              <Space>
+                <Button onClick={() => setEditing(r)}>编辑</Button>
+                <Button onClick={() => select(r.name)}>查看信号</Button>
+              </Space>
             ),
           },
         ]}
       />
-      {name &&
-        (result.data ? (
-          <SignalTable data={result.data.result} />
-        ) : (
-          <Alert
-            message={
-              result.error
-                ? "读取失败"
-                : result.isLoading
-                  ? "正在读取"
-                  : "暂无匹配当前版本的信号"
-            }
-          />
-        ))}
+      <Drawer
+        width="90vw"
+        title={name}
+        open={!!name}
+        onClose={() => select("")}
+      >
+        {name &&
+          (result.data ? (
+            <SignalTable data={result.data.result} />
+          ) : (
+            <Alert
+              message={
+                result.error
+                  ? "读取失败"
+                  : result.isLoading
+                    ? "正在读取"
+                    : "暂无匹配当前版本的信号"
+              }
+            />
+          ))}
+      </Drawer>
     </Space>
   );
 }

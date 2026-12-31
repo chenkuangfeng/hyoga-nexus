@@ -1,4 +1,4 @@
-import { Form, Input, Select, Table } from "antd";
+import { Button, Form, Input, Select, Table } from "antd";
 import { required } from "./Fields";
 
 export type Dataset = {
@@ -63,34 +63,6 @@ export function DatasetPicker({
     );
   return (
     <>
-      <Table
-        size="small"
-        rowKey="id"
-        dataSource={items}
-        pagination={{ pageSize: 5, hideOnSinglePage: true }}
-        scroll={{ x: 740 }}
-        columns={[
-          { title: "数据集版本", render: (_, x) => x.name + " #" + x.id },
-          {
-            title: "股票池",
-            render: (_, x) => (x.body.rules.include_bj ? "沪深京" : "沪深"),
-          },
-          { title: "历史交易日", render: (_, x) => x.body.days },
-          { title: "截止日", render: (_, x) => x.body.end ?? "最新收盘日" },
-          {
-            title: "特征数",
-            render: (_, x) => x.body.learning.features.length,
-          },
-          {
-            title: "分段",
-            render: (_, x) => (x.body.learning.segments ? "固定" : "滚动"),
-          },
-          {
-            title: "操作",
-            render: (_, x) => <a onClick={() => load(x)}>载入配置</a>,
-          },
-        ]}
-      />
       <Form.Item
         name="name"
         label="数据集名称"
@@ -100,5 +72,45 @@ export function DatasetPicker({
         <Input maxLength={48} />
       </Form.Item>
     </>
+  );
+}
+
+/** 选中版本只作为新版本的初始值。 */
+export function DatasetList({
+  items,
+  edit,
+}: {
+  items: Dataset[];
+  edit: (item: Dataset) => void;
+}) {
+  return (
+    <Table
+      size="small"
+      rowKey="id"
+      dataSource={items}
+      pagination={{ pageSize: 5, hideOnSinglePage: true }}
+      scroll={{ x: 740 }}
+      columns={[
+        { title: "数据集版本", render: (_, x) => x.name + " #" + x.id },
+        {
+          title: "股票池",
+          render: (_, x) => (x.body.rules.include_bj ? "沪深京" : "沪深"),
+        },
+        { title: "历史交易日", render: (_, x) => x.body.days },
+        { title: "截止日", render: (_, x) => x.body.end ?? "最新收盘日" },
+        {
+          title: "特征数",
+          render: (_, x) => x.body.learning.features.length,
+        },
+        {
+          title: "分段",
+          render: (_, x) => (x.body.learning.segments ? "固定" : "滚动"),
+        },
+        {
+          title: "操作",
+          render: (_, x) => <Button onClick={() => edit(x)}>编辑</Button>,
+        },
+      ]}
+    />
   );
 }

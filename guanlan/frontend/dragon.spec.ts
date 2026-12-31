@@ -41,11 +41,9 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
   await page.getByRole("button", { name: "保存标注" }).click();
   await expect(page.getByText("已保存", { exact: true })).toBeVisible();
   await page.goto(url + "/#/quant/backtests");
-  await page.getByRole("combobox", { name: "研究方式" }).press("Enter");
   await page.getByText("历史样本回放", { exact: true }).click();
   await expect(page.getByText("历史版本验证")).toBeVisible();
   await page.goto(url + "/#/quant/lab");
-  await page.getByRole("combobox", { name: "研究方式" }).press("Enter");
   await page.getByText("历史样本分析", { exact: true }).click();
   await expect(page.getByText("候选因子", { exact: true })).toBeVisible();
   await page.getByPlaceholder("编号或名称").fill("C19");

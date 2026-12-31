@@ -168,10 +168,12 @@ function Conditions({
 export function Library({
   rows,
   refresh,
+  edit,
   subscription = false,
 }: {
   rows: Recipe[];
   refresh: () => void;
+  edit?: (r: Recipe) => void;
   subscription?: boolean;
 }) {
   const { message } = App.useApp();
@@ -216,12 +218,7 @@ export function Library({
                 {
                   title: "版本配置",
                   render: (_: unknown, r: Recipe) => (
-                    <details>
-                      <summary>查看配置</summary>
-                      <pre style={{ whiteSpace: "pre-wrap" }}>
-                        {JSON.stringify(r.body, null, 2)}
-                      </pre>
-                    </details>
+                    <Button onClick={() => edit?.(r)}>编辑</Button>
                   ),
                 },
               ]),
@@ -232,13 +229,13 @@ export function Library({
 }
 /** 因子集合与策略版本均只追加，载入不会改写旧任务。 */
 export function Editor({
-  rows,
+  recipe,
   keys,
   models,
   sets,
   refresh,
 }: {
-  rows: Recipe[];
+  recipe?: Recipe;
   keys: string[];
   models: Model[];
   sets: boolean;
@@ -268,7 +265,6 @@ export function Editor({
   const kind = Form.useWatch("kind", form);
   const weights: Body["weights"] = Form.useWatch("weights", form) ?? [];
   const kept = weights.filter((w) => !factors.includes(w?.field));
-  const source = rows.filter((x) => (x.kind === "因子组合") === sets);
   const initial = {
     kind: sets ? "因子组合" : "规则",
     entry: empty(),
@@ -300,7 +296,7 @@ export function Editor({
     <Form
       form={form}
       layout="vertical"
-      initialValues={initial}
+      initialValues={recipe?.body ?? initial}
       onFinish={async (v) => {
         setBusy(true);
         try {
@@ -319,14 +315,6 @@ export function Editor({
     >
       <Flex vertical gap={12}>
         <Flex gap={14} wrap align="center">
-          <Select
-            placeholder="载入已有版本"
-            style={{ width: 240 }}
-            options={source.map(option)}
-            onChange={(id) =>
-              form.setFieldsValue(source.find((x) => x.id === id)!.body)
-            }
-          />
           <Form.Item
             label={sets ? "组合名称" : "策略名称"}
             name="name"

@@ -3,10 +3,18 @@ import { Alert, Button, Flex, Input, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { request } from "../../api";
 /** 预览和注册走同一个后端白名单，预览值仅用于验证算式。 */
-export function CustomFeature({ add }: { add: (key: string) => void }) {
+export function CustomFeature({
+  add,
+  initial,
+  standalone,
+}: {
+  initial?: { formula: string; description: string };
+  standalone?: boolean;
+  add: (key: string) => void;
+}) {
   const [code, setCode] = useState(""),
-    [description, setText] = useState(""),
-    [formula, setFormula] = useState("(close-open)/open"),
+    [description, setText] = useState(initial?.description ?? ""),
+    [formula, setFormula] = useState(initial?.formula ?? "(close-open)/open"),
     [sample, setSample] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -84,11 +92,13 @@ export function CustomFeature({ add }: { add: (key: string) => void }) {
           disabled={!sample}
           onClick={() => run(true)}
         >
-          保存到因子中心并选中
+          {standalone ? "保存到因子中心" : "保存到因子中心并选中"}
         </Button>
       </Flex>
       <Typography.Text type="secondary">
-        保存后编号和表达式固定。取消本次选择仍保留已保存的定义。
+        {initial
+          ? "请填写新编号，原因子保持不变。"
+          : "保存后编号和表达式固定。"}
       </Typography.Text>
     </Flex>
   );

@@ -6,7 +6,13 @@ import type { FactorInfo } from "./FactorLabels";
 type Entry = FactorInfo & { id: string };
 const storage = "guanlan:factor-favorites";
 /** 因子目录只保存本机收藏编号。选择事件特征时不将非事件股票补零。 */
-export function FactorDirectory({ items }: { items: Entry[] }) {
+export function FactorDirectory({
+  items,
+  edit,
+}: {
+  edit: (r: Entry) => void;
+  items: Entry[];
+}) {
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       const value = JSON.parse(localStorage.getItem(storage) ?? "[]");
@@ -95,9 +101,14 @@ export function FactorDirectory({ items }: { items: Entry[] }) {
           },
           {
             title: "操作",
-            width: 100,
+            width: 144,
             render: (_, r) => (
               <Flex align="center">
+                {r.id.startsWith("X.") && (
+                  <Button type="link" size="small" onClick={() => edit(r)}>
+                    编辑
+                  </Button>
+                )}
                 <Button
                   size="small"
                   type="text"

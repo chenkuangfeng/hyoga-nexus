@@ -11,7 +11,6 @@ import {
 import { FeaturePicker } from "./FeaturePicker";
 import { number, required } from "./Fields";
 import { shortName } from "./featureCatalog";
-import type { Job } from "./Output";
 
 const prompts = [
   "创建一个近五日主力净流入占总市值排名高、同期涨幅排名低的因子，说明计算口径和风险。",
@@ -24,19 +23,14 @@ export function FactorStudy({
   page,
   submit,
   pending,
-  jobs,
-  select,
 }: {
   page: string;
   submit: (values: object) => void;
   pending: boolean;
-  jobs: Job[];
-  select: (id: number) => void;
 }) {
   const diagnostic = page === "diagnostic",
     mine = page === "mine",
     monitor = page === "monitor";
-  const history = jobs.filter((j) => j.request.params.kind === page);
   return (
     <Flex vertical gap={14}>
       {mine && (
@@ -108,25 +102,6 @@ export function FactorStudy({
                 : "对比因子"}
         </Button>
       </Form>
-      {history.length > 0 && (
-        <Flex align="center" wrap gap={8}>
-          最近记录
-          {history.slice(0, 10).map((j) => (
-            <Button key={j.id} onClick={() => select(j.id)}>
-              #{j.id} {j.request.origin === "nexus" ? "Nexus" : "本地"} ·{" "}
-              {
-                {
-                  done: "完成",
-                  cancelled: "取消",
-                  error: "未完成",
-                  queued: "排队",
-                  running: "计算中",
-                }[j.state]
-              }
-            </Button>
-          ))}
-        </Flex>
-      )}
     </Flex>
   );
 }
