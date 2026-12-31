@@ -35,6 +35,11 @@ export function Dashboard({
   const query = usePanel("seats", market, day, window, true);
   const data = query.data;
   const all = data?.seats ?? [];
+  const [event, setEvent] = useState<string>();
+  const rankings = data?.rankings ?? [];
+  const events = new Map(rankings.map((r) => [r.event, r.symbol + " · " + r.reason]));
+  const selected = event && events.has(event) ? event : rankings[0]?.event;
+  const amount = (v: number | null) => v == null ? "未披露" : (v / 10000).toFixed(2);
   const listed = all.filter(
     (x) =>
       x.code &&
@@ -162,6 +167,35 @@ export function Dashboard({
           }
         />
       )}
+      {!profile && (
+        <Card size="small" title="个股买卖前五" extra={day || data?.latest}>
+          <Select
+            showSearch
+            optionFilterProp="label"
+            aria-label="选择股票和上榜原因"
+            placeholder="按股票代码或上榜原因搜索"
+            style={{ width: "100%", marginBottom: 12 }}
+            value={selected}
+            options={Array.from(events, ([value, label]) => ({ value, label }))}
+            onChange={setEvent}
+          />
+          <Table
+            size="small"
+            pagination={false}
+            scroll={{ x: 600 }}
+            rowKey={(r) => r.side + r.rank}
+            dataSource={rankings.filter((r) => r.event === selected)}
+            locale={{ emptyText: "当日暂无匹配的席位披露" }}
+            columns={[
+              { title: "名次", render: (_, r) => (r.side === "buy" ? "买" : "卖") + r.rank },
+              { title: "营业部", render: (_, r) => r.name || "未披露" },
+              { title: "买入（万）", align: "right", render: (_, r) => amount(r.buy) },
+              { title: "卖出（万）", align: "right", render: (_, r) => amount(r.sell) },
+            ]}
+          />
+          <p>仅列出实际披露名次。下方净额统计只含买卖金额均可核验的单日榜席位。</p>
+        </Card>
+      )}
       <Card
         size="small"
         loading={query.isLoading}
@@ -251,8 +285,7 @@ export function Dashboard({
               ))}
             </Flex>
             <p>
-              可比涨停样本 {sampled.length} 条 ·
-              仅限已披露记录，未知字段不计入次数
+              窗口内有涨停池记录的交易日 {data?.pool_days ?? 0} 天，当前席位匹配 {sampled.length} 条。含净买和净卖，未知字段不计次，标签可重叠。
             </p>
           </Card>
           <div className="gl-dash">

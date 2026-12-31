@@ -61,7 +61,7 @@ def router(authenticated):
         elif section == "capital":
             data["flows"] = read("资金分档", "security_id,bucket,net", source.day)
         elif section == "seats":
-            data = snapshot(source, start)
+            data = snapshot(source, start, day)
         elif section == "index":
             data["indexes"] = read("指数", "index_id,name,close,prev_close,amount")
             if market != "BJ":

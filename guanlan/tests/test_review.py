@@ -217,3 +217,20 @@ def test_renamed_theme_and_missing_popularity():
     result, _ = radar(days, {}, {}, [], official, {}, {}, [])
     assert [item["name"] for item in result[0]["history"]] == ["曾用名", "现名"]
     assert "人气" not in result[0]["version"]
+
+
+def test_sh_separate_disclosures():
+    """互补金额保留原始名次，禁止跨原因拼接或推断匿名席位。"""
+    events = [{"event_id": code, "reason": code} for code in ("换手", "涨幅")]
+    buy = {"event_id": "换手", "identity_key": "a", "symbol": SYMBOL,
+           "business_date": DAY, "dept_name": "营业部", "dept_code": "A",
+           "side": "buy", "rank": 1, "provider": "eastmoney", "buy": 200, "sell": None}
+    sell = dict(buy, identity_key="b", side="sell", rank=3, buy=None, sell=120)
+    for rows in ([buy, sell], [sell, buy], [buy, dict(buy, event_id="涨幅"), sell, dict(sell, event_id="涨幅")]):
+        seat, = disclosures(events, rows)
+        assert seat["net"] == 80
+        assert {r["rank"] for r in seat["details"]} == {1, 3}
+    assert disclosures(events, [buy])[0]["net"] is None
+    assert disclosures(events, [buy, dict(sell, event_id="涨幅")])[0]["conflict"]
+    assert disclosures(events, [buy, dict(sell, buy=201)])[0]["conflict"]
+    assert all(r["net"] is None for r in disclosures(events, [dict(r, dept_code="0") for r in (buy, sell)]))

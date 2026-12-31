@@ -174,6 +174,8 @@ def test_seats(cfg):
         data = c.get("overview?section=seats&window=20").json()
         assert data["latest"] == str(day) and data["seats"]
         assert all(row["net"] is not None for row in data["seats"])
+        assert {row["side"] for row in data["rankings"]} == {"buy", "sell"}
+        assert all(row["rank"] == 1 for row in data["rankings"])
 
 
 def test_resume_and_cancel(cfg):

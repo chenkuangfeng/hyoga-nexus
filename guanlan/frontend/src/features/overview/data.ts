@@ -22,6 +22,17 @@ type Data = {
   latest_trade: string;
   latest?: string;
   seats?: Seat[];
+  pool_days?: number;
+  rankings?: {
+    event: string;
+    symbol: string;
+    reason: string;
+    side: "buy" | "sell";
+    rank: number;
+    name: string | null;
+    buy: number | null;
+    sell: number | null;
+  }[];
   breadth?: {
     stamp: string;
     up: number;

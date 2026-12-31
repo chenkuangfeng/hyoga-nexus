@@ -53,9 +53,24 @@ def disclosures(events, entries):
         item["details"].append(
             {k: row[k] for k in ("event_id", "side", "rank", "buy", "sell", "provider")}
         )
-        if (row["buy"], row["sell"]) != (item["buy"], item["sell"]):
-            item["conflict"] = True
     for item in grouped.values():
+        # 先按披露事件合并沪市互补方向，再跨原因去重。匿名行各自独立，绝不补零。
+        amounts = {}
+        for detail in item["details"]:
+            pair = detail["buy"], detail["sell"]
+            if item["code"] and (item["symbol"] or "").startswith("SH.") and detail["provider"] == "eastmoney":
+                key = ("eastmoney", detail["event_id"])
+                previous = amounts.get(key, (None, None))
+                for old, new in zip(previous, pair, strict=True):
+                    if old is not None and new is not None and old != new:
+                        item["conflict"] = True
+                pair = tuple(old if new is None else new for old, new in zip(previous, pair, strict=True))
+            else:
+                key = ("row", len(amounts))
+            amounts[key] = pair
+        if len(set(amounts.values())) > 1:
+            item["conflict"] = True
+        item["buy"], item["sell"] = next(iter(amounts.values()))
         if item["conflict"]:
             item["buy"] = item["sell"] = None
         elif None not in (item["buy"], item["sell"]):

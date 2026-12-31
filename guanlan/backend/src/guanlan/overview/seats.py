@@ -5,7 +5,7 @@ from collections import defaultdict
 from ..review.seats import disclosures
 
 
-def snapshot(source, start):
+def snapshot(source, start, requested=None):
     """按代码和日期区间解析人工标注，保留原始证据及缺口。"""
     events = source.read("龙虎榜", start=start)
     entries = source.read("席位", start=start)
@@ -66,7 +66,33 @@ def snapshot(source, start):
                 cap=item.get("float_cap"),
             )
         )
+    latest = max((r["business_date"] for r in events), default=None)
+    # 原始名次和净额分开。即使无法确认另一侧金额，仍可查看该方向的实际披露。
+    selected = requested or latest
+    reasons = {
+        e["event_id"]: e["reason"] for e in events if e["business_date"] == selected
+    }
+    rankings = [
+        {
+            "event": r["event_id"],
+            "symbol": r["symbol"],
+            "reason": reasons[r["event_id"]],
+            "side": r["side"],
+            "rank": r["rank"],
+            "name": r["dept_name"],
+            "buy": r["buy"],
+            "sell": r["sell"],
+        }
+        for r in entries
+        if r["business_date"] == selected
+        and (r["event_id"], selected, r["symbol"]) in keys
+        and r["side"] in ("buy", "sell")
+        and r["rank"] is not None
+        and 1 <= r["rank"] <= 5
+    ]
     return {
         "seats": result,
-        "latest": max((r["business_date"] for r in events), default=None),
+        "latest": latest,
+        "rankings": sorted(rankings, key=lambda r: (r["event"], r["side"], r["rank"])),
+        "pool_days": len({day for day, _ in pools}),
     }
