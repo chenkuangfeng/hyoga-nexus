@@ -82,7 +82,7 @@ export function FactorDirectory({
                 </Button>
                 {r.id.startsWith("dragon.") ? (
                   <a
-                    href="#/hot-money/lab"
+                    href="#/quant/event"
                     onClick={() =>
                       sessionStorage.setItem("gl.factor", r.id.slice(7))
                     }

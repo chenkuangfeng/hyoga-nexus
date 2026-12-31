@@ -5,7 +5,7 @@
 - backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe 与 browser 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。
 - background.py 由 serve 工厂的 lifespan 管理，每个循环通过 asyncio.to_thread 执行一次同步操作，线程独立使用数据库连接。轮询异常只记录异常类型并退避，正常关闭唤醒空闲循环、等待在途任务。/health 的后台状态仅覆盖当前进程，裸 create_app 保持纯 API。
 - jobs.py、schedules.py 和 collection/plans.py 将六个采集计划派发到十三类执行器，支持每日定时、固定间隔及五位 Cron，按幂等键或定时槽位去重。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
-[量化研究](design/quant.md)使用独立 Worker 任务，和每日智能选股共享策略判定。
+[量化研究](design/quant.md)使用独立 Worker 任务，独立管理训练、发布、信号和回测，不读写每日选股配置。
 
 - React、Ant Design、`@ant-design/pro-components`、TanStack Query 仅查询个人工作台。前端采用 `ProLayout` 标准 Admin 左侧多级菜单，首位为[工作台](design/workbench.md)，随后依次为[游资分析](design/dragon.md)、[量化研究](design/quant.md)、`采集管理`（计划任务、任务中心）、`数据中心`（股票信息、数据监控和数据浏览）、`系统与安全`（凭据与审计）。内置可关闭多页签工作栏与多主题配置抽屉。迁移 007 建立 `watchlist_group`、`watchlist_item` 与多对多关联表 `watchlist_item_group`；未指定范围的个股类任务默认使用「我的自选」，自选计划自动匹配范围并在联网模式下隐藏仅本地 CSV 占位项。GET /api/v1/workspace 返回自选摘要、最近 30 个任务和十条审计，GET /api/v1/analysis/stocks/{symbol} 聚合单股本地多维数据。数据库结构只由 Alembic 管理。全市场行情独立授权，定时任务先更新截止日行情再按回溯年限补历史。当前未启用交易建议和长任务事件流。
 

@@ -15,7 +15,8 @@
     "@tanstack/react-query": "^5.80.0",
     "antd": "^5.27.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@playwright/test": "1.57.0",

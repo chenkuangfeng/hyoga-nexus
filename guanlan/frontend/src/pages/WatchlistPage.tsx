@@ -394,7 +394,7 @@ export function WatchlistPage({
   const composite = useQuery({
     queryKey:["workbench","latest-scores",items.map(i=>i.symbol)],
     enabled: !archived && items.length>0,
-    queryFn: async()=>new Map((await request<{symbol:string,day:string,total:number|null,quant:number|null,coverage:number}[]>("watchlist/composite")??[]).map(r=>[r.symbol,r])),
+    queryFn: async()=>new Map((await request<{symbol:string,day:string,total:number|null,coverage:number}[]>("watchlist/composite")??[]).map(r=>[r.symbol,r])),
   });
   const scores = useQuery({
     queryKey: ["scores", "watchlist", items.map((item) => item.symbol)],
@@ -555,14 +555,14 @@ export function WatchlistPage({
       ),
     },
     {
-      title: "综合 / 量化",
+      title: "综合评分",
       key: "compositeScore",
       width: 144,
       align:"right",
       tooltip:"同一最近评分日 · 点击上方综合评分批量计算。AI 评分待接入。",
       render:(_,item)=>{
         const score=composite.data?.get(item.symbol)
-        return score?<span title={score.day+" · 覆盖 "+score.coverage+"%"}>{score.total?.toFixed(2)??"—"} / {score.quant?.toFixed(2)??"—"}</span>:"—"
+        return score?<span title={score.day+" · 覆盖 "+score.coverage+"%"}>{score.total?.toFixed(2)??"—"}</span>:"—"
       },
     },
     {

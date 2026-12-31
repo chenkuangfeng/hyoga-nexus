@@ -7,8 +7,8 @@ import pandas as pd
 from fastapi.testclient import TestClient
 from guanlan.api import create_app
 from guanlan.market.windows import ZONE, cutoff
-from guanlan.quant.api import tick
 from guanlan.quant.factors import ALPHA101, QLIB, compute, registry
+from guanlan.quant.queue import tick
 from test_selection import seed
 
 
@@ -68,7 +68,10 @@ def test_quant(cfg):
         c.headers["X-Guanlan"] = "1"
         assert c.post("login", json={"password": "test-password"}).is_success
         for kind in ("factor", "optimize", "replay"):
-            req = c.post("quant/runs", json={"kind": kind, "days": 50})
+            req = c.post(
+                "quant/runs",
+                json={"kind": kind, "days": 50, "rules": {"include_bj": True}},
+            )
             assert req.status_code == 202
             path = "quant/runs/" + str(req.json()["id"])
             if kind == "replay":
@@ -131,11 +134,10 @@ def test_market(cfg):
         assert c.post("quant/models/1/release?enabled=false").is_success
 
 
-def test_personal_and_draft(cfg, monkeypatch):
+def test_personal(cfg):
     import pytest
 
     pytest.importorskip("lightgbm")
-    from guanlan.quant import assistant
     from guanlan.quant.factors import BASE
     from guanlan.quant.personal import train
     from guanlan.quant.training import install, market
@@ -171,7 +173,9 @@ def test_personal_and_draft(cfg, monkeypatch):
         assert c.post("login", json={"password": "test-password"}).is_success
 
         def submit():
-            return c.post("quant/runs", json={"kind": "personal", "symbol": symbol})
+            return c.post(
+                "quant/runs", json={"kind": "personal", "version": 1, "symbol": symbol}
+            )
 
         assert submit().status_code == 409
         assert c.post("quant/models/1/release?enabled=true").is_success
@@ -181,34 +185,15 @@ def test_personal_and_draft(cfg, monkeypatch):
         assert report["result"]["passed"], report
         assert c.post(f"quant/models/{job}/release?enabled=true").is_success
         selected = c.post("selection/run").json()["id"]
-        pred = c.get(f"selection/{selected}").json()["report"]["prediction"]
-        assert set(pred["groups"]) == {"rule", "base", "total"}
-        assert all(len(g) == 2 for g in pred["groups"].values())
-        assert pred["values"][symbol]["personal"] == job, pred
-        profile = c.get(f"quant/stocks/{symbol}").json()
-        assert (
-            profile["records"][0]["prediction"]["base"]
-            == pred["values"][symbol]["base"]
-        )
+        assert "prediction" not in c.get(f"selection/{selected}").json()["report"]
         assert c.post("quant/models/1/release?enabled=false").is_success
-        assert not c.get(f"quant/stocks/{symbol}").json()["models"]
+        assert not any(m["active"] for m in c.get("quant").json()["models"])
         assert c.post(f"quant/models/{job}/release?enabled=true").status_code == 409
-        assert c.post("quant/draft", json={"idea": "优化回调"}).status_code == 409
-        monkeypatch.setattr(assistant, "local", lambda *a: '{"automatic":true}')
-        assert c.post("quant/draft", json={"idea": "优化回调"}).status_code == 502
-        monkeypatch.setattr(assistant, "local", lambda *a: '{"volume_ratio":3.1}')
-        assert (
-            c.post("quant/draft", json={"idea": "优化突破"}).json()["rules"][
-                "volume_ratio"
-            ]
-            == 3.1
-        )
-        assert c.get("selection").json()["rules"]["volume_ratio"] == 2
 
 
 def test_abandoned_job(cfg, monkeypatch):
     """无锁遗留任务可重新领取，异常报告不能阻塞后续任务。"""
-    from guanlan.quant import api
+    from guanlan.quant import queue
 
     with cfg.db() as db:
         db.execute(
@@ -217,7 +202,7 @@ def test_abandoned_job(cfg, monkeypatch):
             FROM unnest(ARRAY['running','queued']) state"""
         )
     results = iter([{"bad": object()}, {"count": 1}])
-    monkeypatch.setattr(api, "calculate", lambda *args: next(results))
+    monkeypatch.setattr(queue, "calculate", lambda *args: next(results))
     assert tick(cfg) and tick(cfg) and not tick(cfg)
     with cfg.db() as db:
         assert [
@@ -227,7 +212,7 @@ def test_abandoned_job(cfg, monkeypatch):
 
 
 def test_personal_direct_history():
-    """通用预测变化不能改变个股拟合，旧版样本须重训。"""
+    """通用预测变化不能改变个股拟合，缺列样本须拒绝。"""
     import pytest
 
     pytest.importorskip("lightgbm")
@@ -248,21 +233,179 @@ def test_personal_direct_history():
     assert train(rows)[1] == model
 
 
-def test_personal_legacy_fallback():
-    """旧版即使仍标记启用，也不能参与当日预测。"""
+def test_independent_workflow(cfg, monkeypatch):
+    """训练、同系列发布、重训、订阅与信号回测完整链路。"""
     import pytest
 
     pytest.importorskip("lightgbm")
-    from guanlan.quant.personal import apply
-    from guanlan.quant.training import digest
+    from guanlan.backtesting import data
+    from guanlan.quant.plans import schedule
 
-    artifact = {"contract": "ridge-v1"}
+    monkeypatch.setattr(
+        data,
+        "panel",
+        lambda db, end, rules, size: sample_panel(
+            241 if str(end) > "2023-08-28" else 240
+        ),
+    )
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
 
-    class Database:
-        def execute(self, query, params):
-            return [{"scope": "A", "artifact": artifact, "digest": digest(artifact)}]
+        def run(params):
+            r = c.post("quant/runs", json=params)
+            assert r.status_code == 202, r.text
+            assert tick(cfg)
+            rec = c.get(f"quant/runs/{r.json()['id']}").json()
+            assert rec["state"] == "done", rec["error"]
+            return rec
 
-    values = {"A": {"base": 0.01, "total": 0.01}}
-    apply(Database(), 1, values, {})
-    assert values["A"]["total"] == 0.01
-    assert "warning" in values["A"]
+        body = {
+            "kind": "market",
+            "end": "2023-08-28",
+            "days": 240,
+            "learning": {
+                "series": "动量",
+                "algorithm": "Ridge",
+                "features": ["ROC5", "MA10"],
+                "horizon": 3,
+            },
+        }
+        assert c.post("quant/plans?name=demo&interval=7", json=body).is_success
+        assert (
+            c.post(
+                "quant/runs", json={**body, "learning": {"features": ["ROC5", "ROC5"]}}
+            ).status_code
+            == 422
+        )
+        for series in ["短线", "动量"]:
+            rec = run({**body, "learning": {**body["learning"], "series": series}})
+            assert rec["result"]["passed"]
+            assert c.post(f"quant/models/{rec['id']}/release?enabled=true").is_success
+        assert sum(m["active"] for m in c.get("quant").json()["models"]) == 2
+        version = rec["id"]
+        assert c.post(f"quant/scenes?name=test&version={version}&topk=4").is_success
+        run({"kind": "signal", "version": version, "end": "2023-08-29"})
+        assert len(c.get("quant/scenes?name=test").json()["result"]["values"]) == 4
+        result = run(
+            {
+                "kind": "portfolio",
+                "version": version,
+                "n_drop": 2,
+                "rules": {"limit": 5},
+            }
+        )["result"]
+        assert result["metric"]["blocked"] > 0 and result["metric"]["net"] is None
+        from datetime import date
+
+        from guanlan.quant.plans import schedule_signals
+
+        for scene in ("first", "second"):
+            assert c.post(
+                f"quant/scenes?name={scene}&version={version}&automatic=true"
+            ).is_success
+        with cfg.db() as db:
+            day = date(2023, 8, 30)
+            db.execute(
+                "INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','fixture','{}','succeeded')"
+            )
+            db.execute(
+                """INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
+            SELECT m,%s,%s,'csv',m,1,true FROM unnest(ARRAY['SH','SZ']) m""",
+                (day, day),
+            )
+            schedule_signals(db, day)
+            schedule_signals(db, day)
+            assert (
+                db.execute(
+                    "SELECT count(*) n FROM quant_experiment WHERE request ? 'scheduled'"
+                ).fetchone()["n"]
+                == 1
+            )
+        assert tick(cfg)
+        assert c.post(f"quant/models/{version}/release?enabled=false").is_success
+        assert c.get("quant/scenes?name=test").json() is None
+        with cfg.db() as db:
+            d = db.execute("SELECT next_run FROM quant_plan").fetchone()["next_run"]
+            schedule(db, d)
+            schedule(db, d)
+            assert (
+                db.execute(
+                    "SELECT count(*) n FROM quant_experiment WHERE state='queued'"
+                ).fetchone()["n"]
+                == 1
+            )
+
+
+def test_segments_and_dropout():
+    """固定分段隔离、二分类和换仓方向。"""
+    import pytest
+
+    pytest.importorskip("lightgbm")
+    from guanlan.backtesting.dropout import orders
+    from guanlan.quant.configuration import Learning
+    from guanlan.quant.training import market
+    from guanlan.selection.engine import Rules
+
+    spec = Learning(
+        target="up",
+        features=["ROC5", "MA10"],
+        segments={
+            "train": ["2023-01-01", "2023-04-01"],
+            "valid": ["2023-04-02", "2023-05-15"],
+            "test": ["2023-05-16", "2023-08-28"],
+        },
+    )
+    result, artifact, history = market(None, sample_panel(), Rules(), spec)
+    import json
+
+    assert (
+        json.loads(json.dumps(artifact))["learning"]["segments"]["test"][0]
+        == "2023-05-16"
+    )
+    assert [x["segment"] for x in result["folds"]] == ["valid", "test"]
+    assert all(
+        r[1] >= "2023-05-16" and 0 <= r[2] <= 1
+        for rows in history.values()
+        for r in rows
+    )
+    assert orders({"A", "B"}, {"A": 1, "B": 2, "C": 3, "D": 4}, 2, 1) == (["A"], ["D"])
+    assert orders({"A", "B"}, {"A": 3, "B": 4, "C": 2}, 2, 1) == ([], [])
+
+
+def test_accounting():
+    """同日收盘的风控指令只能次日卖出，费用双边入账。"""
+    import pytest
+    from guanlan.backtesting.dropout import backtest
+    from guanlan.quant.configuration import Experiment
+
+    days = pd.date_range("2025-01-01", periods=4).date
+    fields = {
+        k: pd.DataFrame({"A": v}, index=days)
+        for k, v in {"open": [10, 10, 9, 8], "close": [10, 9, 8, 7]}.items()
+    }
+
+    class Quotes:
+        def facts(self, *args, **kwargs):
+            return [
+                {"symbol": "A", "business_date": day, "up": 15, "down": 6}
+                for day in days
+            ]
+
+    req = Experiment(
+        kind="portfolio",
+        account=1010,
+        cost=100,
+        close_cost=100,
+        n_drop=1,
+        grid=["5/2"],
+        stop=5,
+    )
+    result = backtest(
+        Quotes(), (fields, fields, None), {d: {"A": 1} for d in days[:-1]}, req, 1
+    )
+    assert result["fees"] == pytest.approx(19)
+    assert result["curve"][-1]["cash"] == pytest.approx(891)
+    assert result["stopped"] == str(days[1])
+    assert len(result["grid"]) == 2 and result["trades"][1][0] == str(days[2])
+    assert result["monthly"]["2025-01"] == pytest.approx(result["net"])

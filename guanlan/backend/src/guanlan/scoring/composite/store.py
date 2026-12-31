@@ -9,10 +9,9 @@ from statistics import pstdev
 
 from psycopg.types.json import Jsonb
 
-from ...quant.basket import values
 from ...research.fundamentals import _day
 from ...selection.engine import adjusted
-from ...selection.store import Gap, bars
+from ...selection.store import bars
 from .engine import combine, percentiles
 
 
@@ -117,12 +116,6 @@ def calculate(db, day, spec):
             hi=day,
         )
     }
-    warning = None
-    try:
-        quant = values(db, day, spec["bj"], spec["factors"])
-    except Gap as exc:
-        warning = str(exc)
-        quant = {}
     results = []
     for market in sorted({s[:2] for s in symbols}):
         inputs = raw_inputs(db, market, day)
@@ -135,7 +128,7 @@ def calculate(db, day, spec):
                 for k, v in inputs.get(s, {}).items()
             }
             try:
-                detail = combine(raw, ranks[s], technical.get(s), quant.get(s, {}))
+                detail = combine(raw, ranks[s], technical.get(s))
             except (ArithmeticError, ValueError):
                 results.append(
                     {
@@ -145,7 +138,6 @@ def calculate(db, day, spec):
                         "coverage": 0,
                         "scores": {},
                         "contributions": {},
-                        "parts": {},
                         "technical": spec["technical"],
                     }
                 )
@@ -153,16 +145,14 @@ def calculate(db, day, spec):
             detail["missing"] = [
                 key for key, value in detail["scores"].items() if value is None
             ]
-            detail.update(
-                symbol=s, technical=spec["technical"], factors=spec["factors"]
-            )
+            detail.update(symbol=s, technical=spec["technical"])
             digest = hashlib.sha256(
                 json.dumps(detail, sort_keys=True).encode()
             ).hexdigest()
             db.execute(
-                """INSERT INTO composite_score VALUES(%s,%s,'v1',%s,%s)
+                """INSERT INTO composite_score VALUES(%s,%s,'v2',%s,%s)
                 ON CONFLICT(symbol,day,version,digest) DO UPDATE SET created_at=clock_timestamp()""",
                 (s, day, digest, Jsonb(detail)),
             )
             results.append(detail)
-    return {"items": results, "warning": warning}
+    return {"items": results}

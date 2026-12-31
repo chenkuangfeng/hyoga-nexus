@@ -259,7 +259,7 @@ def router(authenticated, cfg: Settings) -> APIRouter:
             {k: x[k] for k in ("symbol", "factors", "estimate", "neighbors", "style")}
             for x in items
         ]
-        from ..quant.assistant import local
+        from .assistant import local
 
         return local(
             cfg.dragon_model,

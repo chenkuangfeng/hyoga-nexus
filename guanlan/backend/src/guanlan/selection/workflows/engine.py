@@ -1,28 +1,22 @@
-"""规则候选、可选量化排序、事件确认与最终风险限制。"""
+"""规则候选、事件确认与最终风险限制。"""
 
 from datetime import datetime, time
 
 from ...market.windows import ZONE
-from ...quant.basket import values
 from ..engine import Rules, diversify
 from ..store import Gap, calendar, publish
 
 
-def select(pool, rules, spec, quant, events):
+def select(pool, rules, spec, events):
     """仅通过专项门槛的候选用三日标签。末步统一执行行业及名额约束。"""
     keep = []
     removed = []
     for row in pool:
         s = row["symbol"]
-        row["quant"] = quant.get(s)
         row["event"] = events.get(s)
         row["horizon"] = 3 if row["event"] else 5
         if row.get("screened_out"):
             row["excluded"] = "条件策略未通过"
-        elif spec["factors"] and (
-            not row["quant"] or row["quant"]["score"] < spec["minimum"]
-        ):
-            row["excluded"] = "量化分不足或缺失"
         elif spec["mode"] == "event" and not row["event"]:
             row["excluded"] = "未入龙虎榜专项精选"
         else:
@@ -30,11 +24,7 @@ def select(pool, rules, spec, quant, events):
             continue
         removed.append(row)
 
-    def order(r):
-        keys = (r["horizon"], -(r["quant"] or {}).get("score", 0))
-        return keys if spec.get("priority", "event") == "event" else keys[::-1]
-
-    keep.sort(key=order)
+    keep.sort(key=lambda r: r["horizon"])
     return diversify(keep, rules) + removed
 
 
@@ -62,8 +52,21 @@ def screen(db, day, spec, pool):
         )
 
 
+def verify_rules(db, day, rules):
+    """仅使用选股日前的历史，独立检验当前冻结规则。"""
+    from datetime import timedelta
+
+    from ...backtesting.data import panel
+    from ...backtesting.portfolio import evaluate
+
+    inputs = panel(db, day - timedelta(days=1), rules, 250)
+    return evaluate(db, inputs, rules, False, 10)["trials"][0]["passed"]
+
+
 def calculate(db, day, spec, checkpoint=None, save=None):
-    """按完成的规则、事件和因子步骤恢复。各步只读该日数据，保存版本与中间结果。"""
+    """规则验证与候选恢复使用同一份冻结设置。"""
+    if spec.get("factors"):
+        raise Gap("旧流程依赖已移除的因子组合，请重新保存流程")
     rules = Rules(**spec["rules"])
     state = checkpoint or {}
     if "pool" not in state:
@@ -84,19 +87,10 @@ def calculate(db, day, spec, checkpoint=None, save=None):
         state["events"] = event_candidates(db, day, spec, state["pool"])
         if save:
             save(state)
-    if "quant" not in state:
-        quant = values(db, day, rules.include_bj, spec["factors"])
-        if spec["factors"] and not quant:
-            raise Gap("量化截面不足")
-        state["quant"] = {
-            r["symbol"]: quant[r["symbol"]]
-            for r in state["pool"]
-            if r["symbol"] in quant
-        }
-        if save:
-            save(state)
-    items = select(state["pool"], rules, spec, state["quant"], state["events"])
+    verified = verify_rules(db, day, rules) if spec.get("verify") else False
+    items = select(state["pool"], rules, spec, state["events"])
     return {
+        "verified": verified,
         "run": state["run"],
         "items": items,
         "counts": state["counts"],
@@ -129,8 +123,8 @@ def release(db, row):
     """只允许当日收盘后至下一交易日开盘前发布，历史运行仅供回放。"""
     day = row["day"]
     now = datetime.now(ZONE)
-    if not row["spec"].get("validation"):
-        raise Gap("正式发布需选择通过独立测试的策略版本")
+    if not row["result"].get("verified"):
+        raise Gap("当前规则尚未通过独立历史验证")
     if now.date() > day:
         from datetime import timedelta
 

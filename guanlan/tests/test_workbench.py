@@ -27,17 +27,14 @@ def test_scores():
     }
     ranks = percentiles(raw)["SH.29"]
     assert ranks["pe"] == 0 and ranks["flow"] == 100
-    detail = combine({}, ranks, 80, {})
-    assert detail["coverage"] == 80 and "AI" not in detail["scores"]
-    assert combine({}, ranks, None, {})["total"] is None
-    assert combine({}, ranks, 80, {"score": 42})["coverage"] == 100
+    detail = combine({}, ranks, 80)
+    assert detail["coverage"] == 100 and "AI" not in detail["scores"]
+    assert combine({}, ranks, None)["total"] is None
 
 
 def test_group():
     pool = [{"symbol": s, "sector": s, "risk": ""} for s in ("a", "b")]
-    rows = select(
-        pool, Rules(), {"factors": {}, "mode": "joint"}, {}, {"b": {"score": 20}}
-    )
+    rows = select(pool, Rules(), {"mode": "joint"}, {"b": {"score": 20}})
     assert [r["horizon"] for r in rows] == [3, 5]
 
 
@@ -115,15 +112,7 @@ def test_auto_and_release(cfg, monkeypatch):
     monkeypatch.setattr(queue, "datetime", Clock)
     with cfg.db() as db:
         seed(db, day)
-        record = {
-            "trials": [{"passed": True, "rules": Rules().model_dump()}],
-            "best": 0,
-            "end": str(day - timedelta(days=1)),
-        }
-        job = db.execute(
-            "INSERT INTO quant_experiment(request,result,state) VALUES(%s,%s,'done') RETURNING id",
-            (Jsonb({"params": {"kind": "replay"}}), Jsonb(record)),
-        ).fetchone()["id"]
+        monkeypatch.setattr(engine, "verify_rules", lambda db, day, rules: True)
         for m in ("SH", "SZ", "BJ"):
             db.execute(
                 "INSERT INTO dragon_report(market,day,edition,payload) VALUES(%s,%s,'18:00',%s)",
@@ -143,7 +132,7 @@ def test_auto_and_release(cfg, monkeypatch):
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers["X-Guanlan"] = "1"
         c.post("login", json={"password": "test-password"})
-        body = {"validation": job, "automatic": True, "mode": "joint", "publish": True}
+        body = {"verify": True, "automatic": True, "mode": "joint", "publish": True}
         assert c.post("selection/workflows", json=body).is_success
         with cfg.db() as db:
             queue.schedule(db, Clock.now())
@@ -193,7 +182,14 @@ def test_profile_partial():
     """未知方向不推断净买，匿名席位不打分。"""
     from guanlan.overview.seats import profiles
 
-    row = {"code": "A", "day": 1, "symbol": "S", "name": "甲", "label": None, "net": None}
+    row = {
+        "code": "A",
+        "day": 1,
+        "symbol": "S",
+        "name": "甲",
+        "label": None,
+        "net": None,
+    }
     result = profiles([row, dict(row, code=None)], 5)
     assert len(result) == 1
     assert result[0]["known"] == 0
@@ -247,26 +243,6 @@ def test_migration_round_trip(cfg):
         assert db.execute("SELECT version FROM score_rule WHERE active").fetchone()
 
 
-def test_basket_direction_and_coverage(monkeypatch):
-    """验证组合方向、交易所内排名、等权和缺失传播。"""
-    import pandas as pd
-    from guanlan.quant import basket
-
-    symbols = [f"SH.{n:06}" for n in range(31)]
-    flags = pd.DataFrame([[True] * 31], columns=symbols)
-    factors = {"a": {"direction": 1}, "b": {"direction": -1}}
-    monkeypatch.setattr(basket, "panel", lambda *args: ({}, None, flags))
-    frames = {
-        "a": pd.DataFrame([range(31)], columns=symbols),
-        "b": pd.DataFrame([[*range(30, 0, -1), None]], columns=symbols),
-    }
-    monkeypatch.setattr(basket, "compute", lambda key, fields: frames[key])
-    results = basket.values(None, None, True, factors)
-    assert symbols[-1] not in results
-    assert results[symbols[0]]["score"] == 0
-    assert results[symbols[29]]["parts"]["b"] == 100
-
-
 def test_duplicate_release(cfg):
     """旧版重复确认不恢复已经被替换的榜。"""
     from datetime import timedelta
@@ -299,8 +275,8 @@ def test_duplicate_release(cfg):
                 {
                     "day": day,
                     "id": i,
-                    "spec": {"validation": 1},
-                    "result": {"run": run},
+                    "spec": {"verify": True},
+                    "result": {"run": run, "verified": True},
                 },
             )
         assert db.execute("SELECT id FROM pick_release WHERE active").fetchall() == [

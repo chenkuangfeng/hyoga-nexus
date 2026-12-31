@@ -1,129 +1,19 @@
-"""单机量化队列。事务锁与结果条件写入防止多实例重复发布。"""
+"""研究目录、任务提交、模型审核和场景订阅。计算由独立队列执行。"""
 
-import logging
-from datetime import date, datetime
-from typing import Literal
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException
 from psycopg import Connection
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field
 
 from ..market.windows import ZONE, cutoff
-from ..selection.engine import Rules
-from ..selection.store import Gap
 from ..service import audit
-from .assistant import Idea, adopt, draft, explain
-from .factors import registry
+from .configuration import Experiment, Learning
+from .factors import BASE, registry
+from .signals import contract
 
 
-class Experiment(BaseModel, extra="forbid"):
-    """区间按所选市场共同交易日计，结束日不可超出已收盘范围。"""
-
-    kind: Literal["factor", "replay", "optimize", "market", "personal"]
-    symbol: str | None = Field(None, pattern=r"^(SH|SZ|BJ)\.[0-9]{6}$")
-    draft_rules: Rules | None = None
-    days: int = Field(120, ge=45, le=1260)
-    end: date | None = None
-    factor: str = Field("ROC20", max_length=80)
-    event_factor: str | None = Field(None, max_length=20)
-    event_market: Literal["SH", "SZ", "BJ"] = "SH"
-    cost: float = Field(10, ge=0, le=500)
-
-
-def calculate(db, req, rules, parent):
-    """历史任务与每日清单共享数据口径，独立保存结果。"""
-    from .data import panel
-    from .research import experiment, factor_report
-
-    if req.kind == "personal":
-        from .personal import fit_personal
-
-        return fit_personal(db, parent, req.symbol)
-    inputs = panel(db, req.end, rules, req.days)
-    if req.kind == "market":
-        from .training import market
-
-        return market(db, inputs, rules)
-    if req.kind == "factor":
-        if req.event_factor:
-            from .event_panel import report
-
-            return report(db, inputs, req)
-        return factor_report(inputs, req.factor)
-    return experiment(db, inputs, rules, req.kind == "optimize", req.cost)
-
-
-def tick(cfg):
-    """保持会话级互斥直至任务结束。重启优先恢复已领取且无持有者的任务。"""
-    with cfg.db() as guard:
-        if not guard.execute(
-            "SELECT pg_try_advisory_lock(7042,'quant_experiment'::regclass::int) ok"
-        ).fetchone()["ok"]:
-            return False
-        with cfg.db() as db:
-            row = db.execute("""UPDATE quant_experiment SET state='running' WHERE id=(
-                SELECT id FROM quant_experiment WHERE state IN ('queued','running') ORDER BY id LIMIT 1 FOR UPDATE)
-                RETURNING id,request""").fetchone()
-        if not row:
-            return False
-        error = None
-        result = None
-        try:
-            with cfg.db() as db:
-                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-                result = calculate(
-                    db,
-                    Experiment(**row["request"]["params"]),
-                    Rules(**row["request"]["rules"]),
-                    row["request"].get("parent"),
-                )
-        except Gap as exc:
-            error = str(exc)
-        except (ImportError, OSError):
-            error = "缺少研究依赖或运行环境不可用，请检查 prediction 依赖和日志"
-            logging.getLogger(__name__).exception("量化运行环境异常")
-        except Exception:
-            logging.getLogger(__name__).exception("量化任务失败 %s", row["id"])
-            error = "研究失败，请按任务编号检查服务日志"
-        if not guard.execute(
-            "SELECT id FROM quant_experiment WHERE id=%s AND state='running' FOR UPDATE",
-            (row["id"],),
-        ).fetchone():
-            return True
-        # 模型、逐股记录和报告一起提交。写入失败回滚到保存点，避免坏任务反复阻塞队列。
-        try:
-            with guard.transaction():
-                if isinstance(result, tuple):
-                    from .training import install
-
-                    result, artifact, history = result
-                    params = row["request"]["params"]
-                    install(
-                        guard,
-                        row["id"],
-                        params.get("symbol") or "market",
-                        date.fromisoformat(params["end"]),
-                        artifact,
-                        history,
-                        row["request"].get("parent"),
-                    )
-                guard.execute(
-                    """UPDATE quant_experiment SET state=%s,finished_at=clock_timestamp(),result=%s,error=%s
-                    WHERE id=%s AND state='running'""",
-                    ("error" if error else "done", Jsonb(result), error, row["id"]),
-                )
-        except Exception:
-            logging.getLogger(__name__).exception("研究结果保存失败 %s", row["id"])
-            guard.execute(
-                """UPDATE quant_experiment SET state='error',finished_at=clock_timestamp(),
-                error='研究结果保存失败，请检查服务日志' WHERE id=%s AND state='running'""",
-                (row["id"],),
-            )
-    return True
-
-
-def router(authenticated, cfg):
+def router(authenticated):
     """复用个人工作台会话，实验只读本地行情。"""
     api = APIRouter(prefix="/api/v1/quant")
 
@@ -132,17 +22,17 @@ def router(authenticated, cfg):
         rows = db.execute(
             "SELECT id,state,created_at,request,error FROM quant_experiment ORDER BY id DESC LIMIT 100"
         ).fetchall()
-        from .models import TASKS
 
         models = db.execute(
-            """SELECT id,scope,parent,through,active FROM quant_model ORDER BY active DESC,id DESC LIMIT 300"""
+            """SELECT id,scope,parent,through,active,artifact->'learning' learning FROM quant_model ORDER BY active DESC,id DESC LIMIT 300"""
         ).fetchall()
         return {
-            "ai": bool(cfg.dragon_model),
             "factors": registry(),
             "jobs": rows,
             "models": models,
-            "tasks": TASKS,
+            "base": BASE,
+            "plans": db.execute("SELECT * FROM quant_plan ORDER BY name").fetchall(),
+            "scenes": db.execute("SELECT * FROM quant_scene ORDER BY name").fetchall(),
         }
 
     @api.post("/runs", status_code=202)
@@ -166,24 +56,40 @@ def router(authenticated, cfg):
         ):
             raise HTTPException(422, "invalid_input")
         body.end = body.end or end
-        rules = Rules(
-            **db.execute("SELECT spec FROM selection_settings").fetchone()["spec"]
-        )
+        rules = body.rules.model_copy(update={"automatic": False})
         if body.event_factor and body.event_market == "BJ" and not rules.include_bj:
             raise HTTPException(422, "invalid_input")
-        if body.draft_rules:
-            if (
-                body.kind not in ("replay", "optimize")
-                or body.draft_rules.include_bj != rules.include_bj
-            ):
+        if body.kind in ("signal", "portfolio"):
+            source = db.execute(
+                """SELECT m.*,e.request FROM quant_model m JOIN quant_experiment e USING(id)
+            WHERE m.id=%s AND m.parent IS NULL AND m.artifact->>'contract'='signal-v1'""",
+                (body.version,),
+            ).fetchone()
+            if body.kind == "portfolio" and body.n_drop > rules.limit:
+                raise HTTPException(422, "invalid_input")
+            if not source or (body.kind == "signal" and not source["active"]):
                 raise HTTPException(409, "quant_review")
-            rules = body.draft_rules
+            body.learning = Learning(**source["artifact"]["learning"])
+            params = source["request"]["params"]
+            body.days = params["days"]
+            if body.kind == "portfolio":
+                body.end = source["through"]
+            rules = rules.model_copy(update=source["artifact"]["universe"])
+        body.rules = rules
         data = {"params": body.model_dump(mode="json"), "rules": rules.model_dump()}
         if body.kind == "personal":
             parent = db.execute(
-                "SELECT id,through FROM quant_model WHERE active AND scope='market' FOR SHARE"
+                """SELECT id,through,artifact FROM quant_model WHERE active AND parent IS NULL
+                AND id=%s FOR SHARE""",
+                (body.version,),
             ).fetchone()
-            if not body.symbol or not parent:
+            if (
+                not body.symbol
+                or not parent
+                or parent["artifact"].get("features") != list(BASE)
+                or contract(parent["artifact"])["horizon"] != 5
+                or contract(parent["artifact"])["target"] != "excess"
+            ):
                 raise HTTPException(409, "quant_parent")
             data["parent"] = parent["id"]
             data["params"]["end"] = str(parent["through"])
@@ -245,8 +151,12 @@ def router(authenticated, cfg):
         ):
             raise HTTPException(409, "quant_review")
         if row["active"] != enabled:
-            if row["scope"] == "market":
-                db.execute("UPDATE quant_model SET active=false WHERE active")
+            if row["parent"] is None:
+                db.execute(
+                    """UPDATE quant_model SET active=false WHERE active AND
+                (scope=%s OR parent IN (SELECT id FROM quant_model WHERE scope=%s))""",
+                    (row["scope"], row["scope"]),
+                )
             else:
                 db.execute(
                     "UPDATE quant_model SET active=false WHERE scope=%s AND active",
@@ -260,22 +170,87 @@ def router(authenticated, cfg):
             audit(db, "quant.release")
         return {"active": enabled}
 
-    @api.get("/stocks/{symbol}")
-    def stock(symbol: str, db: Connection = authenticated):
-        from .personal import profile
+    @api.post("/plans")
+    def save_plan(
+        body: Experiment, name: str, interval: int = 0, db: Connection = authenticated
+    ):
+        """显式保存可复用训练模板；零间隔关闭重训。"""
+        if (
+            body.kind != "market"
+            or not 0 < len(name.strip()) <= 48
+            or not 0 <= interval <= 365
+            or body.symbol
+            or (interval and body.learning.segments)
+        ):
+            raise HTTPException(422, "invalid_input")
+        day = cutoff(datetime.now(ZONE))
+        db.execute(
+            """INSERT INTO quant_plan(name,params,interval_days,next_run) VALUES(%s,%s,%s,%s)
+        ON CONFLICT(name) DO UPDATE SET params=excluded.params,interval_days=excluded.interval_days,
+        next_run=excluded.next_run,updated_at=now()""",
+            (
+                name.strip(),
+                Jsonb(body.model_dump(mode="json")),
+                interval,
+                day + timedelta(days=interval) if interval else None,
+            ),
+        )
+        audit(db, "quant.plan")
+        return {"saved": True}
 
-        return profile(db, symbol)
+    @api.post("/scenes")
+    def bind(
+        name: str,
+        version: int,
+        topk: int = 10,
+        automatic: bool = False,
+        db: Connection = authenticated,
+    ):
+        """绑定已审核系列和目标，配置只在研究区消费。"""
+        row = db.execute(
+            "SELECT * FROM quant_model WHERE active AND parent IS NULL AND id=%s FOR SHARE",
+            (version,),
+        ).fetchone()
+        if (
+            not row
+            or row["artifact"].get("contract") != "signal-v1"
+            or not 1 <= topk <= 500
+            or not 0 < len(name.strip()) <= 48
+        ):
+            raise HTTPException(409, "quant_review")
+        db.execute(
+            """INSERT INTO quant_scene(name,scope,contract,topk,automatic) VALUES(%s,%s,%s,%s,%s)
+        ON CONFLICT(name) DO UPDATE SET scope=excluded.scope,contract=excluded.contract,topk=excluded.topk,automatic=excluded.automatic,updated_at=now()""",
+            (
+                name.strip(),
+                row["scope"],
+                Jsonb(contract(row["artifact"])),
+                topk,
+                automatic,
+            ),
+        )
+        audit(db, "quant.scene")
+        return {"saved": True}
 
-    @api.post("/draft")
-    def propose(body: Idea, db: Connection = authenticated):
-        return draft(db, cfg.dragon_model, body)
-
-    @api.post("/explain/{run}")
-    def interpret(run: int, db: Connection = authenticated):
-        return explain(db, cfg.dragon_model, run)
-
-    @api.post("/runs/{job}/adopt")
-    def apply_rules(job: int, db: Connection = authenticated):
-        return adopt(db, job)
+    @api.get("/scenes")
+    def signals(name: str, db: Connection = authenticated):
+        """只展示匹配当前版本和口径的最近成功截面，避免回退到旧模型。"""
+        row = db.execute(
+            """SELECT e.id,e.finished_at,e.result,s.topk FROM quant_scene s
+        JOIN quant_model m ON s.scope=m.scope AND m.active
+        JOIN quant_experiment e ON e.result->>'version'=m.id::text AND e.result->'contract'=s.contract
+        WHERE s.name=%s AND e.state='done' AND e.request->'params'->>'kind'='signal'
+        ORDER BY e.result->>'day' DESC,e.id DESC LIMIT 1""",
+            (name,),
+        ).fetchone()
+        if not row:
+            return None
+        result = row["result"]
+        result["values"] = dict(
+            sorted(result["values"].items(), key=lambda item: -item[1]["total"])[
+                : row["topk"]
+            ]
+        )
+        return row
 
     return api

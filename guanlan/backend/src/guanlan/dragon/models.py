@@ -2,7 +2,7 @@
 
 import logging
 
-from ..quant.models import fit_model, infer, project, training_days
+from ..backtesting.estimators import fit_model, infer, project, training_days
 from .factors import NAMES
 from .lab import diagnostics
 

@@ -45,8 +45,6 @@ function getTabIcon(key: TabKey): ReactNode {
     case "/hot-money":
     case "/hot-money/boards":
     case "/hot-money/profiles":
-    case "/hot-money/history":
-    case "/hot-money/lab":
     case "/reviews":
     case "/sentiment":
       return <LineChartOutlined />;
@@ -93,8 +91,6 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
     case "/hot-money":
     case "/hot-money/boards":
     case "/hot-money/profiles":
-    case "/hot-money/history":
-    case "/hot-money/lab":
     case "/reviews":
     case "/sentiment":
     case "/quant":

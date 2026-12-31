@@ -1,4 +1,4 @@
-"""工作台流程、发布与批量评分。所有实验引用均在服务端核验。"""
+"""工作台流程、发布与批量评分。独立冻结选股规则。"""
 
 from datetime import date, datetime
 from typing import Literal
@@ -9,7 +9,6 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from ...market.windows import ZONE, cutoff
-from ...quant.basket import approved
 from ...service import audit
 from ...watchlist import SymbolStr
 from ..engine import Rules
@@ -24,10 +23,7 @@ class Config(BaseModel, extra="forbid"):
     mode: Literal["normal", "event", "joint"] = "normal"
     screens: list[int] = Field(default_factory=list, max_length=5)
     logic: Literal["any", "all"] = "any"
-    priority: Literal["event", "quant"] = "event"
-    minimum: float = Field(0, ge=0, le=100)
-    factors: list[int] = Field(default_factory=list, max_length=8)
-    validation: int | None = None
+    verify: bool = False
     at: str = Field("18:30", pattern=r"^(18|19|20|21):[0-5][0-9]$")
     automatic: bool = False
     publish: bool = False
@@ -37,14 +33,12 @@ class Batch(BaseModel, extra="forbid"):
     """手动评分范围，未指定代码则冻结当前全部自选。"""
 
     symbols: list[SymbolStr] | None = Field(None, min_length=1, max_length=10000)
-    factors: list[int] = Field(default_factory=list, max_length=8)
     day: date | None = None
     technical: str | None = None
-    bj: bool = True
 
 
 def freeze(db, body):
-    """评分和流程都只接受截止日已完成的实验。"""
+    """冻结评分输入或选股规则。"""
     today = cutoff(datetime.now(ZONE))
     if isinstance(body, Batch):
         day = body.day or today
@@ -74,30 +68,13 @@ def freeze(db, body):
         return day, {
             "symbols": sorted(symbols),
             "technical": version["version"],
-            "bj": body.bj,
-            "factors": approved(db, body.factors, day, body.bj),
         }
     rules = Rules(
         **db.execute("SELECT spec FROM selection_settings").fetchone()["spec"]
     )
-    if body.validation is not None:
-        record = db.execute(
-            """SELECT result FROM quant_experiment WHERE id=%s AND state='done'
-            AND request->'params'->>'kind' IN ('optimize','replay')""",
-            (body.validation,),
-        ).fetchone()
-        result = record["result"] if record else {}
-        best = result.get("trials", [{}])[result.get("best", 0)]
-        if not best.get("passed"):
-            raise Gap("策略未通过独立测试")
-        rules = Rules(**best["rules"])
-    elif body.automatic:
-        raise Gap("启用计划前请选择已验证策略")
+    if body.automatic and not body.verify:
+        raise Gap("定时流程必须开启历史验证")
     day = calendar(db, today, rules.include_bj, 1)[0]
-    if body.validation and result.get("end", "") >= str(day):
-        raise Gap("独立测试必须早于选股日")
-    if body.minimum and not body.factors:
-        raise Gap("请先选择因子组合")
     screens = db.execute(
         "SELECT id,name,spec FROM screen_strategy WHERE id=ANY(%s) ORDER BY id",
         (body.screens,),
@@ -108,7 +85,6 @@ def freeze(db, body):
         body.model_dump(),
         filters=screens,
         rules=rules.model_dump(),
-        factors=approved(db, body.factors, day, rules.include_bj),
     )
 
 
@@ -132,8 +108,8 @@ def router(authenticated):
         return {
             "runs": db.execute(
                 """SELECT id,day,state,problem,scheduled,created_at,
-            CASE WHEN state='done' THEN '已完成' WHEN result ? 'quant' THEN '最终风控'
-            WHEN result ? 'events' THEN '深度量化' WHEN result ? 'pool' THEN '龙虎榜量化'
+            CASE WHEN state='done' THEN '已完成' WHEN result ? 'events' THEN '最终风控'
+            WHEN result ? 'pool' THEN '龙虎榜量化'
             ELSE '数据检查与策略初筛' END AS stage FROM work_run
             WHERE kind=%s ORDER BY id DESC LIMIT 100""",
                 (kind,),
@@ -144,11 +120,6 @@ def router(authenticated):
             "plans": db.execute(
                 "SELECT * FROM pick_plan ORDER BY id DESC LIMIT 30"
             ).fetchall(),
-            "experiments": db.execute("""SELECT id,request->'params'->>'kind' kind,request->'params'->>'factor' factor,
-             request->'params'->>'end' AS through,request->'rules'->'include_bj' bj,
-             result->'trials'->((result->>'best')::int)->'passed' passed,CASE WHEN request->'params'->>'event_factor' IS NULL THEN result->'periods' END periods
-             FROM quant_experiment WHERE state='done' AND request->'params'->>'kind' IN ('factor','replay','optimize')
-             ORDER BY id DESC LIMIT 200""").fetchall(),
         }
 
     @api.get("/workbench/runs/{job}")
@@ -173,9 +144,9 @@ def router(authenticated):
         """主表仅展示同一评分日的最近版本，不跨日拼榜。"""
         return db.execute("""WITH current_scores AS (
               SELECT c.* FROM composite_score c JOIN watchlist_item USING(symbol)
-              WHERE version='v1')
+              WHERE version='v2')
             SELECT DISTINCT ON(symbol) symbol,day,detail->'total' AS total,
-              detail->'scores'->'量化' AS quant,detail->'coverage' AS coverage
+              detail->'coverage' AS coverage
             FROM current_scores WHERE day=(SELECT max(day) FROM current_scores)
             ORDER BY symbol,created_at DESC""").fetchall()
 

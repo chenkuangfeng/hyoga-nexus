@@ -1,15 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api";
 
-export type Experiment = {
-  id: number;
-  kind: string;
-  bj: boolean;
-  through: string;
-  passed: boolean;
-  factor: string;
-  periods: (number | null)[] | null;
-};
 export type Run = {
   id: number;
   state: string;
@@ -24,15 +15,12 @@ export type Plan = {
   spec: {
     at: string;
     mode: string;
-    minimum: number;
-    validation: number | null;
     publish: boolean;
-    factors: Record<string, { id: number }>;
+    verify?: boolean;
   };
 };
 type Directory = {
   screens: { id: number; name: string }[];
-  experiments: Experiment[];
   plans: Plan[];
   runs: Run[];
 };
@@ -66,32 +54,10 @@ export function useWork<T>(kind: "score" | "pick", id?: number) {
     list,
     run,
     details,
-    experiments: list.data?.experiments ?? [],
     options:
       list.data?.runs.map((x) => ({
         value: x.id,
         label: x.day + " · #" + x.id + " " + states[x.state],
       })) ?? [],
   };
-}
-export function factors(rows: Experiment[]) {
-  return rows
-    .filter(
-      (x) =>
-        x.kind === "factor" &&
-        x.periods?.length === 3 &&
-        (x.periods.every((n) => n != null && n > 0) ||
-          x.periods.every((n) => n != null && n < 0)),
-    )
-    .map((x) => ({
-      value: x.id,
-      label:
-        x.factor +
-        " · " +
-        (x.bj ? "沪深京" : "沪深") +
-        " #" +
-        x.id +
-        " · " +
-        x.through,
-    }));
 }

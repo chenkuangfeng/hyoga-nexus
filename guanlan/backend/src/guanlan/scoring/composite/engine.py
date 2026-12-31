@@ -4,7 +4,7 @@ from collections import defaultdict
 from math import isfinite
 from statistics import fmean
 
-WEIGHTS = {"技术": 20, "基本面": 20, "估值": 15, "资金": 15, "风险": 10, "量化": 20}
+WEIGHTS = {"技术": 25, "基本面": 25, "估值": 18.75, "资金": 18.75, "风险": 12.5}
 FIELDS = {
     "基本面": ("roe", "growth"),
     "估值": ("pe", "pb"),
@@ -41,9 +41,9 @@ def percentiles(rows):
     return out
 
 
-def combine(raw, ranks, technical, quant):
+def combine(raw, ranks, technical):
     """缺技术分或覆盖不足时不产生总分。AI 不属于权重体系。"""
-    scores = {"技术": technical, "量化": quant.get("score")}
+    scores = {"技术": technical}
     for name, keys in FIELDS.items():
         scores[name] = (
             round(fmean(ranks[k] for k in keys), 2)
@@ -60,7 +60,6 @@ def combine(raw, ranks, technical, quant):
         "scores": scores,
         "coverage": coverage,
         "raw": raw,
-        "parts": quant.get("parts", {}),
         "contributions": contributions,
         "total": round(sum(contributions.values()), 2)
         if technical is not None and coverage >= 70

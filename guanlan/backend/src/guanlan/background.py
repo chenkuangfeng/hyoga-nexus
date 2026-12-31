@@ -18,7 +18,7 @@ def _tick(cfg: Settings, role: str) -> float:
         from .selection.workflows.queue import tick as work_tick
 
         progressed = work_tick(cfg)
-        from .quant.api import tick
+        from .quant.queue import tick
 
         return 1 if tick(cfg) or progressed else 5
     if role == "selection":

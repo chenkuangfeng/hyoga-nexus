@@ -127,10 +127,10 @@ def panel(db, end, rules, size):
     return f, raw, eligible
 
 
-def target(fields, eligible):
-    """T+1 开至 T+5 收，仅连续有效窗口。返回价格标签与同池等权超额标签。"""
+def target(fields, eligible, horizon=5):
+    """T+1 开至 T+N 收，仅连续有效窗口。返回价格标签与同池等权超额标签。"""
     close = fields["close"]
-    observed = (close.shift(-5) / fields["open"].shift(-1) - 1).where(
-        eligible & (close.rolling(5).count().shift(-5) == 5)
+    observed = (close.shift(-horizon) / fields["open"].shift(-1) - 1).where(
+        eligible & (close.rolling(horizon).count().shift(-horizon) == horizon)
     )
     return observed, observed.sub(observed.mean(axis=1), axis=0)

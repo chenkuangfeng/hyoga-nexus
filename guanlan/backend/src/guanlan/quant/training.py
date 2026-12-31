@@ -2,18 +2,18 @@
 
 import hashlib
 import json
-from statistics import fmean
 
 import numpy as np
 import pandas as pd
 from psycopg.types.json import Jsonb
 
-from ..selection.engine import diversify
+from ..backtesting.data import target
+from ..backtesting.portfolio import number
 from ..selection.store import Gap
-from .data import target
+from .configuration import Learning
 from .factors import BASE, compute
-from .models import fit_model, infer, project, training_days
-from .research import number, replay
+from .learner import fit, score
+from .segments import splits
 
 
 def digest(value):
@@ -23,95 +23,118 @@ def digest(value):
     ).hexdigest()
 
 
-def features(fields):
-    """训练和收盘推理都只使用过去 21 日可得的相同比例特征。"""
-    return np.stack(
-        [compute(key, fields).to_numpy(dtype=np.float32) for key in BASE], axis=-1
-    )
+def features(fields, keys=BASE):
+    """训练和收盘推理都只使用历史窗口可得的相同比例特征。"""
+    shape = fields["close"].shape
+    if np.prod(shape) * len(keys) > 200_000_000:
+        raise Gap("特征矩阵过大，请缩短区间或减少特征")
+    matrix = np.empty((*shape, len(keys)), dtype=np.float32)
+    for index, key in enumerate(keys):
+        matrix[:, :, index] = compute(key, fields).to_numpy(dtype=np.float32)
+    return matrix
 
 
-def market(db, inputs, rules):
-    """向前滚动三折，分别统计规则、全市场及候选模型的同池超额。"""
+def market(db, inputs, rules, spec=None):
+    """按交易日扩展训练窗口，隔离跨段标签。验证过程不读取选股候选。"""
     import lightgbm
 
+    spec = spec or Learning()
     f, _, eligible = inputs
-    _, labels = target(f, eligible)
-    x = features(f)
+    raw, excess = target(f, eligible, spec.horizon)
+    labels = excess if spec.target == "excess" else raw
+    x = features(f, spec.features)
     y = labels.to_numpy()
     available = eligible.to_numpy() & np.isfinite(x).all(axis=2)
     good = np.isfinite(y) & available
     dates = list(labels.index)
     usable = np.flatnonzero(good.sum(axis=1) >= 30)
-    if len(usable) < 60 or np.nanstd(y) < 1e-9:
-        raise Gap("通用模型至少需要 60 个有效样本日、每日 30 只及非恒定标签")
-    pools = replay(db, inputs, rules)
+    if len(usable) < 60 or np.std(y[good]) < 1e-9:
+        raise Gap("训练至少需要 60 个有效样本日、每日 30 只及非恒定标签")
+    outcome = (y > 0).astype(float) if spec.target == "up" else y
     predictions = np.full(y.shape, np.nan)
     folds = []
-    for test in np.array_split(usable[len(usable) // 2 :], 3):
-        train = training_days(usable, int(np.searchsorted(usable, test[0])), "market")
+    if spec.segments:
+        start, end = spec.segments.train[0], spec.segments.test[1]
+        if start < dates[0] or end > dates[-1]:
+            raise Gap("训练与测试日期必须在历史数据范围内")
+        good &= np.array([start <= d <= end for d in dates])[:, None]
+        good &= np.array(
+            [
+                i + spec.horizon < len(dates) and dates[i + spec.horizon] <= end
+                for i in range(len(dates))
+            ]
+        )[:, None]
+        usable = np.flatnonzero(good.sum(axis=1) >= 30)
+        if len(usable) < 60:
+            raise Gap("指定区间内不足 60 个有效样本日")
+    good[good.sum(axis=1) < 30] = False
+    for segment_name, train, test in splits(usable, dates, spec):
         ix, jx = np.nonzero(good[train])
-        fit = fit_model(project(x[train[ix], jx]), y[train[ix], jx])
+        model = fit(x[train[ix], jx], outcome[train[ix], jx], spec)
         ix, jx = np.nonzero(available[test])
-        predictions[test[ix], jx] = infer(fit, project(x[test[ix], jx]))
+        predictions[test[ix], jx] = score(model, x[test[ix], jx])
         scores = pd.DataFrame(
-            predictions[test], columns=labels.columns, index=labels.index[test]
+            predictions[test], index=labels.index[test], columns=labels.columns
         )
         segment = labels.iloc[test]
-        corr = scores.rank(axis=1).corrwith(segment.rank(axis=1), axis=1)
-        returns = {"rule": [], "model": [], "market": []}
-        for d in scores.index:
-            row = scores.loc[d].dropna()
-            returns["market"].append(
-                segment.loc[d, row.nlargest(rules.limit).index].mean()
-            )
-            pool = pools[d]
-            if not pool or not all(r["symbol"] in row for r in pool):
-                continue
-            selected = [r["symbol"] for r in pool if not r["excluded"]]
-            ordered = diversify(
-                sorted([dict(r) for r in pool], key=lambda r: -row[r["symbol"]]), rules
-            )
-            predicted = [r["symbol"] for r in ordered if not r["excluded"]]
-            if selected and predicted:
-                returns["rule"].append(segment.loc[d, selected].mean())
-                returns["model"].append(segment.loc[d, predicted].mean())
-        folds.append(
-            dict(
-                start=str(dates[test[0]]),
-                end=str(dates[test[-1]]),
-                through=str(dates[train[-1]]),
-                rank_ic=number(corr.mean()),
-                signals=len(returns["rule"]),
-                **{k: number(fmean(v)) if v else None for k, v in returns.items()},
-            )
+        common = scores.notna() & segment.notna()
+        corr = (
+            scores.where(common)
+            .rank(axis=1)
+            .corrwith(segment.where(common).rank(axis=1), axis=1)
         )
+        returns = [
+            segment.loc[d, row.nlargest(rules.limit).dropna().index].mean()
+            for d, row in scores.iterrows()
+        ]
+        folds.append(
+            {
+                "segment": segment_name,
+                "start": str(dates[test[0]]),
+                "end": str(dates[test[-1]]),
+                "through": str(dates[train[-1]]),
+                "rank_ic": number(corr.mean()),
+                "signals": len(test),
+                "market": number(pd.Series(returns).mean()),
+            }
+        )
+        if segment_name == "valid":
+            predictions[test] = np.nan
     ix, jx = np.nonzero(good)
-    model = fit_model(project(x[ix, jx]), y[ix, jx])
+    model = fit(x[ix, jx], outcome[ix, jx], spec)
+    linear = isinstance(model, dict)
+    importance = np.abs(model["coef"]) if linear else model.feature_importance()
     artifact = {
-        "model": model.model_to_string(),
-        "features": list(BASE),
-        "version": lightgbm.__version__,
-        "contract": "excess-5-v1",
-        "rules": rules.model_dump(exclude={"automatic"}),
+        "model": model if linear else model.model_to_string(),
+        "features": spec.features,
+        "version": lightgbm.__version__ if not linear else "ridge-v1",
+        "contract": "signal-v1",
+        "learning": spec.model_dump(mode="json"),
+        "universe": {"include_bj": rules.include_bj, "amount": rules.amount},
     }
+    personal = (
+        spec.features == list(BASE) and spec.horizon == 5 and spec.target == "excess"
+    )
     # 冻结各股有效历史。早期没有样本外预测的日期只供个股拟合。
     history = {}
     for j, symbol in enumerate(labels.columns):
-        ids = np.flatnonzero(good[:, j])
+        ids = np.flatnonzero(good[:, j] | np.isfinite(predictions[:, j]))
         if len(ids):
             history[symbol] = [
                 [
                     int(i),
                     str(dates[i]),
                     number(predictions[i, j]),
-                    float(y[i, j]),
-                    x[i, j].tolist(),
+                    number(y[i, j]),
+                    x[i, j].tolist() if personal else [],
                 ]
                 for i in ids
+                if personal or np.isfinite(predictions[i, j])
             ]
     passed = (
         all(s["rank_ic"] is not None for s in folds)
         and sum(s["rank_ic"] for s in folds) > 0
+        and (not spec.segments or folds[-1]["rank_ic"] > 0)
     )
     result = {
         "task": "market",
@@ -119,11 +142,10 @@ def market(db, inputs, rules):
         "days": len(usable),
         "folds": folds,
         "passed": passed,
-        "target": "T+1 开至 T+5 收 · 同池等权超额",
-        "features": list(BASE),
-        "importance": dict(
-            zip(BASE, map(int, model.feature_importance()), strict=True)
-        ),
+        "target": f"T+1 开至 T+{spec.horizon} 收 · "
+        + {"up": "上涨概率", "return": "收益", "excess": "同池等权超额"}[spec.target],
+        "features": spec.features,
+        "importance": dict(zip(spec.features, map(float, importance), strict=True)),
     }
     return result, artifact, history
 

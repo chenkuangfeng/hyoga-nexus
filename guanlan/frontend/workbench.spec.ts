@@ -42,7 +42,7 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
   await page.getByText("只看收藏", { exact: true }).click();
   await menu("研究报告");
   await menu("因子实验室");
-  await expect(page.getByText("联合检验", { exact: true })).toBeVisible();
+  await expect(page.getByText("联合检验", { exact: false })).toBeVisible();
   await page.getByRole("tab", { name: "龙虎榜事件" }).click();
   await expect(page.getByText("选择已发布报告")).toBeVisible();
   await menu("龙虎榜总览");

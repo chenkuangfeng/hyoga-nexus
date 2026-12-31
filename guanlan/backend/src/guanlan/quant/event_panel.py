@@ -3,13 +3,13 @@
 import numpy as np
 import pandas as pd
 
+from ..backtesting.portfolio import number
 from ..dragon.data import load
 from ..dragon.factors import CATALOG
 from ..dragon.study import walk
 from ..review.source import Source
 from ..selection.store import Gap
 from .factors import compute
-from .research import number
 
 
 def report(db, inputs, req):

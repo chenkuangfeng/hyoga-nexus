@@ -1,12 +1,10 @@
 """从单股历史量价直接预测五日超额收益，通用分仅作验证对照与回退。"""
 
-from statistics import fmean
-
 import numpy as np
 
+from ..backtesting.estimators import fit_model, infer, project, training_days
 from ..selection.store import Gap
 from .factors import BASE
-from .models import fit_model, infer, project, training_days
 from .training import read_model
 
 CONTRACT = "personal-excess-5-v2"
@@ -14,7 +12,7 @@ CONTRACT = "personal-excess-5-v2"
 
 def train(rows):
     """按时间切分单股样本，隔离跨段标签，在非重叠窗口比较三种预测。"""
-    if any(len(r) != 5 or len(r[4]) != len(BASE) for r in rows):
+    if any(len(r) < 5 or len(r[4]) != len(BASE) for r in rows):
         raise Gap("缺少个股历史特征，请重新训练并启用通用模型")
     if len(rows) < 120:
         raise Gap(f"个股已结算 {len(rows)} 条，至少需要 120 条")
@@ -70,7 +68,7 @@ def fit_personal(db, parent, symbol):
     ).fetchone()
     if not row:
         raise Gap("该证券没有已结算的历史样本")
-    return train(row["samples"])
+    return train([r for r in row["samples"] if r[3] is not None])
 
 
 def apply(db, parent, values, features):
@@ -97,42 +95,3 @@ def apply(db, parent, values, features):
             )
         except (Gap, ValueError, KeyError, TypeError, lgb.basic.LightGBMError):
             item["warning"] = "修正不可用，保留通用预测"
-
-
-def profile(db, symbol):
-    """以每日首次发布为样本，避免同日重跑导致同一证券重复计数。"""
-    active = db.execute(
-        "SELECT id,scope,through FROM quant_model WHERE active AND scope=ANY(%s)",
-        (["market", symbol],),
-    ).fetchall()
-    latest = db.execute(
-        """SELECT id,state,error,result FROM quant_experiment WHERE request->'params'->>'symbol'=%s
-        AND request->'params'->>'kind'='personal' ORDER BY id DESC LIMIT 1""",
-        (symbol,),
-    ).fetchone()
-    records = db.execute(
-        """WITH first_run AS (
-        SELECT DISTINCT ON(day) id,day,report FROM selection_run ORDER BY day,id)
-        SELECT day,x AS item,report->'prediction'->'values'->%s AS prediction,
-            o.returns->%s AS realized FROM first_run r
-        CROSS JOIN LATERAL jsonb_array_elements(r.report->'pool') x
-        LEFT JOIN selection_outcome o ON o.run_id=r.id AND o.horizon=5
-        WHERE x->>'symbol'=%s ORDER BY day DESC LIMIT 250""",
-        (symbol, symbol, symbol),
-    ).fetchall()
-    strategies = {}
-    for name in ("放量突破", "缩量回调"):
-        matching = [r for r in records if name in r["item"]["ranks"]]
-        returns = [r["realized"] for r in matching if r["realized"] is not None]
-        strategies[name] = {
-            "count": len(matching),
-            "settled": len(returns),
-            "mean": fmean(returns) if returns else None,
-            "win": fmean(x > 0 for x in returns) if returns else None,
-        }
-    return {
-        "models": active,
-        "latest": latest,
-        "records": records,
-        "strategies": strategies,
-    }

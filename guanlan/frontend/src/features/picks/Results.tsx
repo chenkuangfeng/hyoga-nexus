@@ -7,7 +7,6 @@ export type Pick = {
   horizon: number;
   excluded: string;
   scores: Record<string, number>;
-  quant: { score: number; parts: Record<string, number> } | null;
   event: { edition: string; score: number; style: string } | null;
   day?: string;
   gain?: number | null;
@@ -34,14 +33,6 @@ export function Results({
             {Object.entries(r.scores)
               .map(([k, v]) => k + " " + v)
               .join(" · ")}
-            <p>
-              量化分位　
-              {r.quant
-                ? Object.entries(r.quant.parts)
-                    .map(([k, v]) => k + " " + v)
-                    .join(" · ")
-                : "无"}
-            </p>
             {r.event && (
               <p>
                 龙虎榜 {r.event.edition}　{r.event.style}　规则分{" "}
@@ -68,7 +59,6 @@ export function Results({
           render: (_, r) =>
             Object.keys(r.scores).map((k) => <Tag key={k}>{k}</Tag>),
         },
-        { title: "量化分", render: (_, r) => r.quant?.score ?? "—" },
         {
           title: "验证",
           render: (_, r) => (r.horizon === 3 ? "龙虎榜 T+3" : "普通 T+5"),

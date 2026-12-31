@@ -8,7 +8,6 @@ import {
   Flex,
   Form,
   Input,
-  InputNumber,
   Popconfirm,
   Select,
   Steps,
@@ -16,23 +15,20 @@ import {
 } from "antd";
 import { useMutation } from "@tanstack/react-query";
 import { request } from "../../api";
-import { useWork, factors } from "../shared/work";
+import { useWork } from "../shared/work";
 import { Results, type Pick } from "../picks/Results";
 
 type Spec = {
   mode: string;
   screens: number[];
   logic: string;
-  priority: string;
-  minimum: number;
-  validation?: number;
-  factors: number[];
+  verify?: boolean;
   at: string;
   automatic: boolean;
   publish: boolean;
 };
 const modes: Record<string, string> = {
-  normal: "普通量化",
+  normal: "普通选股",
   joint: "联合筛选",
   event: "龙虎榜专项",
 };
@@ -40,8 +36,9 @@ const modes: Record<string, string> = {
 export function Workflow({ history = false }: { history?: boolean }) {
   const [id, setId] = useState<number>(),
     [version, setVersion] = useState<number>();
-  const { list, details, experiments, options, run } = useWork<{
+  const { list, details, options, run } = useWork<{
     items: Pick[];
+    verified: boolean;
     total: number;
     counts: Record<string, number>;
   }>("pick", id);
@@ -54,9 +51,7 @@ export function Workflow({ history = false }: { history?: boolean }) {
     if (current)
       form.setFieldsValue({
         ...current.spec,
-        validation: current.spec.validation ?? undefined,
         automatic: current.active,
-        factors: Object.values(current.spec.factors).map((f) => f.id),
       });
   }, [current?.id, form]);
   const change = useMutation({
@@ -85,13 +80,9 @@ export function Workflow({ history = false }: { history?: boolean }) {
           <Steps
             size="small"
             current={-1}
-            items={[
-              "数据检查",
-              "策略初筛",
-              "龙虎榜量化",
-              "深度量化",
-              "最终风控",
-            ].map((title) => ({ title }))}
+            items={["数据检查", "策略初筛", "龙虎榜量化", "最终风控"].map(
+              (title) => ({ title }),
+            )}
           />
           <Form
             form={form}
@@ -99,8 +90,6 @@ export function Workflow({ history = false }: { history?: boolean }) {
             style={{ marginTop: 24 }}
             initialValues={{
               mode: "normal",
-              minimum: 0,
-              factors: [],
               at: "18:30",
               automatic: false,
               publish: false,
@@ -119,26 +108,11 @@ export function Workflow({ history = false }: { history?: boolean }) {
                   }))}
                 />
               </Form.Item>
-              <Form.Item
-                label="策略验证 · 未选时仅可试跑当前双策略"
-                name="validation"
-              >
-                <Select
-                  allowClear
-                  style={{ width: 300 }}
-                  placeholder="选择通过独立测试的版本"
-                  options={experiments
-                    .filter((x) => x.passed)
-                    .map((x) => ({
-                      value: x.id,
-                      label:
-                        "#" +
-                        x.id +
-                        " · " +
-                        x.through +
-                        (x.bj ? " 沪深京" : " 沪深"),
-                    }))}
-                />
+              <Form.Item name="verify" valuePropName="checked">
+                <Checkbox>
+                  独立验证当前双策略（前 250 个交易日，单边 10
+                  基点）。定时和正式发布均需验证
+                </Checkbox>
               </Form.Item>
               <Form.Item label="附加条件策略 · 保存时冻结规则" name="screens">
                 <Select
@@ -161,30 +135,6 @@ export function Workflow({ history = false }: { history?: boolean }) {
                   ]}
                 />
               </Form.Item>
-              <Form.Item label="联合排序优先级" name="priority">
-                <Select
-                  style={{ width: 190 }}
-                  options={[
-                    { value: "event", label: "龙虎榜 → 量化分" },
-                    { value: "quant", label: "量化分 → 龙虎榜" },
-                  ]}
-                />
-              </Form.Item>
-              <Form.Item
-                label="深度量化 · 同市场同方向检验通过的因子"
-                name="factors"
-              >
-                <Select
-                  mode="multiple"
-                  maxCount={8}
-                  style={{ minWidth: 280 }}
-                  options={factors(experiments)}
-                  placeholder="留空沿用规则排序"
-                />
-              </Form.Item>
-              <Form.Item label="最低量化分" name="minimum">
-                <InputNumber min={0} max={100} />
-              </Form.Item>
             </Flex>
             <Flex align="center" gap={16} wrap>
               <Form.Item name="automatic" valuePropName="checked">
@@ -200,7 +150,7 @@ export function Workflow({ history = false }: { history?: boolean }) {
                 />
               </Form.Item>
               <Form.Item name="publish" valuePropName="checked">
-                <Checkbox disabled={!auto}>通过风控后自动发布</Checkbox>
+                <Checkbox disabled={!auto}>验证和风控通过后自动发布</Checkbox>
               </Form.Item>
               <Form.Item>
                 <Popconfirm
@@ -222,9 +172,7 @@ export function Workflow({ history = false }: { history?: boolean }) {
                 const p = plans.find((x) => x.id === v)!;
                 form.setFieldsValue({
                   ...p.spec,
-                  validation: p.spec.validation ?? undefined,
                   automatic: p.active,
-                  factors: Object.values(p.spec.factors).map((x) => x.id),
                 });
               }}
               options={plans.map((p) => ({
@@ -273,7 +221,7 @@ export function Workflow({ history = false }: { history?: boolean }) {
               取消任务
             </Button>
           )}
-          {run?.state === "done" && !!details.data?.spec.validation && (
+          {run?.state === "done" && result?.verified && (
             <Popconfirm
               title="确认将这份名单发布到每日精选？"
               onConfirm={() =>

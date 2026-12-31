@@ -589,7 +589,7 @@ export function UnifiedPlans({
                     type="link"
                     size="small"
                     href={
-                      r.code === "daily" ? "#/hot-money" : "#/hot-money/lab"
+                      r.code === "daily" ? "#/hot-money" : "#/quant/event"
                     }
                   >
                     查看研究

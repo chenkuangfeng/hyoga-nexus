@@ -1,0 +1,211 @@
+import {
+  App,
+  Button,
+  Card,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Space,
+  Table,
+  Alert,
+  Checkbox,
+} from "antd";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { request } from "../../api";
+import { useState } from "react";
+
+export type Model = {
+  id: number;
+  scope: string;
+  active: boolean;
+  parent?: number;
+  through: string;
+  learning?: {
+    target: string;
+    horizon: number;
+    algorithm: string;
+    features: string[];
+  };
+};
+export type Scene = {
+  name: string;
+  scope: string;
+  topk: number;
+  automatic: boolean;
+  contract: { target: string; horizon: number };
+};
+export type Signal = {
+  version: number;
+  day: string;
+  contract: Scene["contract"];
+  values: Record<string, { base: number; total: number; personal?: number }>;
+};
+export const series = (s: string) => s.replace(/^market:/, "");
+export const target = (s: string) =>
+  ({ up: "上涨概率", excess: "超额收益", return: "收益率" })[s] ?? s;
+export const versions = (models: Model[]) =>
+  models
+    .filter((m) => m.learning)
+    .map((m) => ({
+      value: m.id,
+      label:
+        series(m.scope) +
+        " #" +
+        m.id +
+        " · T+" +
+        m.learning!.horizon +
+        " " +
+        target(m.learning!.target),
+    }));
+/** 基础预测与个股覆盖分列，数值以标签单位显示。 */
+export function SignalTable({ data }: { data: Signal }) {
+  const pct = (x: number) => (100 * x).toFixed(3) + "%";
+  return (
+    <Card
+      size="small"
+      title={
+        data.day +
+        " · 模型 #" +
+        data.version +
+        " · T+" +
+        data.contract.horizon +
+        " " +
+        target(data.contract.target)
+      }
+    >
+      <Table
+        size="small"
+        rowKey="symbol"
+        dataSource={Object.entries(data.values)
+          .map(([symbol, v]) => ({ symbol, ...v }))
+          .sort((a, b) => b.total - a.total)}
+        columns={[
+          { title: "排名", render: (_, r, i) => i + 1 },
+          { title: "证券", dataIndex: "symbol" },
+          { title: "基础预测", render: (_, r) => pct(r.base) },
+          { title: "个股版本", dataIndex: "personal" },
+          { title: "最终信号", render: (_, r) => pct(r.total) },
+        ]}
+      />
+    </Card>
+  );
+}
+/** 研究场景仅订阅同系列、同口径的已生成信号。 */
+export function Scenes({
+  items,
+  models,
+  refresh,
+}: {
+  items: Scene[];
+  models: Model[];
+  refresh: () => void;
+}) {
+  const [name, select] = useState("");
+  const { message } = App.useApp();
+  const result = useQuery({
+    queryKey: ["quant", "scene", name],
+    enabled: !!name,
+    queryFn: () =>
+      request<{ result: Signal } | null>(
+        "quant/scenes?name=" + encodeURIComponent(name),
+      ),
+    refetchInterval: 15000,
+  });
+  const save = useMutation({
+    mutationFn: (v: {
+      name: string;
+      version: number;
+      topk: number;
+      automatic?: boolean;
+    }) =>
+      request(
+        "quant/scenes?" +
+          new URLSearchParams({
+            name: v.name,
+            version: String(v.version),
+            topk: String(v.topk),
+            automatic: String(!!v.automatic),
+          }),
+        "POST",
+      ),
+    onError: (e) => message.error(e.message),
+    onSuccess: (_, v) => {
+      refresh();
+      if (name === v.name.trim()) result.refetch();
+      select(v.name.trim());
+    },
+  });
+  return (
+    <Space direction="vertical" style={{ width: "100%" }}>
+      <Alert message="场景仅在量化研究内使用。先审核模型并生成信号，再按系列订阅。目标或市场改变时需重新绑定。" />
+      <Form
+        layout="inline"
+        initialValues={{ topk: 10 }}
+        onFinish={(v) => save.mutate(v)}
+      >
+        <Form.Item
+          name="name"
+          label="场景"
+          rules={[{ required: true, whitespace: true }]}
+        >
+          <Input maxLength={48} placeholder="例如 短线观察" />
+        </Form.Item>
+        <Form.Item name="version" label="信号来源" rules={[{ required: true }]}>
+          <Select
+            style={{ width: 260 }}
+            options={versions(models.filter((m) => m.active))}
+          />
+        </Form.Item>
+        <Form.Item name="topk" label="前 K 名" rules={[{ required: true }]}>
+          <InputNumber min={1} max={500} precision={0} />
+        </Form.Item>
+        <Form.Item name="automatic" valuePropName="checked">
+          <Checkbox>交易日盘后自动生成</Checkbox>
+        </Form.Item>
+        <Button type="primary" htmlType="submit" loading={save.isPending}>
+          保存或更新同名场景
+        </Button>
+      </Form>
+      <Table
+        rowKey="name"
+        size="small"
+        dataSource={items}
+        columns={[
+          { title: "场景", dataIndex: "name" },
+          { title: "系列", render: (_, r) => series(r.scope) },
+          {
+            title: "目标",
+            render: (_, r) =>
+              "T+" + r.contract.horizon + " " + target(r.contract.target),
+          },
+          { title: "数量", dataIndex: "topk" },
+          {
+            title: "推理",
+            render: (_, r) => (r.automatic ? "盘后自动" : "手动"),
+          },
+          {
+            title: "操作",
+            render: (_, r) => (
+              <Button onClick={() => select(r.name)}>查看信号</Button>
+            ),
+          },
+        ]}
+      />
+      {name &&
+        (result.data ? (
+          <SignalTable data={result.data.result} />
+        ) : (
+          <Alert
+            message={
+              result.error
+                ? "读取失败"
+                : result.isLoading
+                  ? "正在读取"
+                  : "暂无匹配当前版本的信号"
+            }
+          />
+        ))}
+    </Space>
+  );
+}

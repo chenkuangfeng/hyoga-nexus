@@ -162,7 +162,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     app.include_router(selection_router(authenticated))
     app.include_router(workflow_router(authenticated))
     app.include_router(overview_router(authenticated))
-    app.include_router(quant_router(authenticated,cfg))
+    app.include_router(quant_router(authenticated))
     app.include_router(scoring_router(authenticated))
 
     @app.get("/api/v1/sentiment/{day}")

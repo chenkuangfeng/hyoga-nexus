@@ -1,7 +1,6 @@
 import { Tabs } from "antd";
 import { SelectionPage } from "../../pages/SelectionPage";
 import { ScreenerPage } from "../../screening/ScreenerPage";
-import { QuantPage } from "../../pages/QuantPage";
 import { Workflow } from "./Workflow";
 
 /** 双策略与条件策略沿用原编辑器，验证引用统一实验队列。 */
@@ -38,11 +37,6 @@ export function Smart({
               ]}
             />
           ),
-        },
-        {
-          key: "validate",
-          label: "策略验证",
-          children: <QuantPage page="strategies" />,
         },
         { key: "runs", label: "运行记录", children: <Workflow history /> },
       ]}

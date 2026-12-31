@@ -13,7 +13,7 @@ import {
 } from "antd";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { request, queryClient } from "../../api";
-import { useWork, factors } from "../shared/work";
+import { useWork } from "../shared/work";
 
 type Score = {
   symbol: string;
@@ -21,11 +21,9 @@ type Score = {
   total: number | null;
   coverage: number;
   scores: Record<string, number | null>;
-  parts: Record<string, number>;
   contributions: Record<string, number>;
   technical: string;
   missing?: string[];
-  factors: Record<string, { direction: number; id: number }>;
 };
 /** 手动批量评分。勾选范围与用于百分位的市场样本池分开。 */
 export function Composite({ symbols }: { symbols: string[] }) {
@@ -46,11 +44,10 @@ export function Composite({ symbols }: { symbols: string[] }) {
 }
 function Batch({ symbols }: { symbols: string[] }) {
   const [selected, setSelected] = useState<string[]>([]),
-    [ids, setIds] = useState<number[]>([]),
     [day, setDay] = useState(""),
     [id, setId] = useState<number>(),
     [version, setVersion] = useState<string>();
-  const { list, run, details, experiments, options } = useWork<{
+  const { list, run, details, options } = useWork<{
     items: Score[];
     warning: string | null;
   }>("score", id);
@@ -70,8 +67,6 @@ function Batch({ symbols }: { symbols: string[] }) {
             symbols: selected.length ? selected : null,
             day: day || null,
             technical: version,
-            factors: ids,
-            bj: experiments.find((x) => x.id === ids[0])?.bj ?? true,
           }),
     onSuccess: (r) => {
       setId(r?.id);
@@ -93,8 +88,8 @@ function Batch({ symbols }: { symbols: string[] }) {
   return (
     <Flex vertical gap={16}>
       <Typography.Text type="secondary">
-        技术 20% · 基本面 20% · 估值 15% · 资金 15% · 风险 10% · 量化
-        20%。技术分必需，覆盖不足 70% 暂不出总分。
+        技术 25% · 基本面 25% · 估值 18.75% · 资金 18.75% · 风险
+        12.5%。技术分必需，覆盖不足 70% 暂不出总分。
       </Typography.Text>
       <Flex gap={8} wrap>
         <Select
@@ -122,14 +117,6 @@ function Batch({ symbols }: { symbols: string[] }) {
           options={versions.data?.map((r) => ({ value: r.version }))}
         />
       </Flex>
-      <Select
-        mode="multiple"
-        maxCount={8}
-        value={ids}
-        onChange={setIds}
-        placeholder="启用已检验的量化因子（可选，最多 8 项）"
-        options={factors(experiments)}
-      />
       <Flex gap={10} wrap>
         <Button
           type="primary"
@@ -155,9 +142,6 @@ function Batch({ symbols }: { symbols: string[] }) {
               setSelected(incomplete.map((r) => r.symbol));
               setDay(run?.day ?? "");
               setVersion(result?.items[0]?.technical);
-              setIds(
-                Object.values(result?.items[0]?.factors ?? {}).map((x) => x.id),
-              );
             }}
           >
             选择未出分股票重试
@@ -186,21 +170,6 @@ function Batch({ symbols }: { symbols: string[] }) {
               {Object.entries(r.contributions)
                 .map(([k, v]) => k + " " + v)
                 .join(" · ")}
-              <p>
-                量化分位{" "}
-                {Object.entries(r.parts)
-                  .map(
-                    ([k, v]) =>
-                      k +
-                      " #" +
-                      r.factors[k].id +
-                      (r.factors[k].direction > 0 ? " 正向 " : " 反向 ") +
-                      v +
-                      " · 贡献 " +
-                      (v / Object.keys(r.parts).length).toFixed(2),
-                  )
-                  .join(" · ") || "无适用组合或样本不足"}
-              </p>
             </div>
           ),
         }}
@@ -208,7 +177,7 @@ function Batch({ symbols }: { symbols: string[] }) {
           { title: "证券", dataIndex: "symbol" },
           { title: "综合", render: (_, r) => r.error ?? r.total ?? "数据不足" },
           { title: "覆盖", render: (_, r) => r.coverage + "%" },
-          ...["技术", "基本面", "估值", "资金", "风险", "量化"].map((k) => ({
+          ...["技术", "基本面", "估值", "资金", "风险"].map((k) => ({
             title: k,
             render: (_: unknown, r: Score) => r.scores[k] ?? "—",
           })),

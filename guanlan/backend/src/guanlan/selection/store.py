@@ -163,10 +163,8 @@ def snapshot(db, days, rules):
 
 def publish(db, days, rules):
     """相同日期、规则与筛选结果复用原版，发生变化则保留新版本。"""
-    from ..quant.prediction import predict
 
     report = snapshot(db, days, rules)
-    report["prediction"] = predict(db, days, report)
     day = days[-1]
     digest = hashlib.sha256(
         json.dumps([str(day), report], sort_keys=True, allow_nan=False).encode()

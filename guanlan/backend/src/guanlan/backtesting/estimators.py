@@ -1,30 +1,11 @@
 """三类研究共用的时间边界、特征投影、学习器和预测适配。事件口径由调用方定义。"""
 
-from dataclasses import dataclass
-
 import numpy as np
-
-
-@dataclass(frozen=True)
-class Task:
-    """任务与算法分离。horizon 是进入独立验证前须清除的重叠标签天数。"""
-
-    title: str
-    horizon: int
-    target: str
-    algorithm: str
-
-
-TASKS = {
-    "dragon": Task("龙虎榜", 2, "盈利概率、收益及尾部风险", "LightGBM + CatBoost"),
-    "market": Task("通用模型", 5, "同池等权超额收益", "LightGBM"),
-    "personal": Task("个股模型", 5, "单股五日同池超额收益", "LightGBM"),
-}
 
 
 def training_days(days, start, task):
     """训练必须严格早于验证，剔除所有退出可能落入验证段的日期。"""
-    return days[: max(0, start - TASKS[task].horizon)]
+    return days[: max(0, start - {"dragon": 2, "personal": 5}[task])]
 
 
 def project(values, columns=None):
@@ -35,7 +16,17 @@ def project(values, columns=None):
     return data if columns is None else data[:, columns]
 
 
-def fit_model(x, y, *, algo="LightGBM", binary=False):
+def fit_model(
+    x,
+    y,
+    *,
+    algo="LightGBM",
+    binary=False,
+    trees=48,
+    depth=4,
+    learning_rate=0.1,
+    num_leaves=31,
+):
     """同一批次使用固定种子和单线程，避免多任务抢占本地资源。"""
     if len(x) != len(y) or not len(x) or not np.isfinite(y).all():
         raise ValueError("训练标签无效")
@@ -56,7 +47,15 @@ def fit_model(x, y, *, algo="LightGBM", binary=False):
 
     learner = LGBMClassifier if binary else LGBMRegressor
     return (
-        learner(n_estimators=48, max_depth=4, verbosity=-1, n_jobs=1, random_state=42)
+        learner(
+            n_estimators=trees,
+            learning_rate=learning_rate,
+            num_leaves=num_leaves,
+            max_depth=depth,
+            verbosity=-1,
+            n_jobs=1,
+            random_state=42,
+        )
         .fit(x, y)
         .booster_
     )

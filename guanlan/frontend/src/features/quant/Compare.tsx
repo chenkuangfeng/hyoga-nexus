@@ -3,24 +3,12 @@ import { Alert, Button, Flex, Select, Table } from "antd";
 import { useQueries } from "@tanstack/react-query";
 import { request } from "../../api";
 
-type Job = {
-  id: number;
-  state: string;
-  request: {
-    params: {
-      kind: string;
-      days: number;
-      end: string;
-      cost: number;
-      factor: string;
-      event_factor?: string;
-      event_market?: string;
-    };
-    rules: { include_bj: boolean };
-  };
-};
+import type { Job } from "./Output";
+import { types } from "./Experiment";
 type Report = Job & {
   result: {
+    metric?: { net: number; drawdown: number; excess?: number };
+    folds?: { rank_ic: number | null }[];
     trials?: {
       test?: { net: number; drawdown: number; excess: number };
       passed: boolean;
@@ -38,6 +26,17 @@ const scope = (r: Job) => {
     p.days,
     p.end,
     p.cost,
+    r.request.rules.amount,
+    p.kind === "market" || p.kind === "portfolio"
+      ? JSON.stringify([
+          p.learning.target,
+          p.learning.horizon,
+          p.learning.segments,
+          p.learning.train_pct,
+          p.learning.folds,
+        ])
+      : "",
+    p.kind === "portfolio" ? p.close_cost : "",
     r.request.rules.include_bj,
     p.event_factor ? p.event_market : "",
   ].join("/");
@@ -49,7 +48,9 @@ export function Compare({ jobs }: { jobs: Job[] }) {
   const available = jobs.filter(
     (j) =>
       j.state === "done" &&
-      ["replay", "factor", "optimize"].includes(j.request.params.kind),
+      ["replay", "factor", "optimize", "portfolio", "market"].includes(
+        j.request.params.kind,
+      ),
   );
   const first = available.find((x) => x.id === ids[0]);
   const rows = useQueries({
@@ -65,7 +66,7 @@ export function Compare({ jobs }: { jobs: Job[] }) {
         maxCount={4}
         value={ids}
         onChange={setIds}
-        placeholder="选择最多四份同口径因子或策略报告对比"
+        placeholder="选择最多四份同口径研究报告对比"
         options={available.map((j) => ({
           value: j.id,
           disabled: first && scope(j) !== scope(first),
@@ -77,7 +78,7 @@ export function Compare({ jobs }: { jobs: Job[] }) {
             " · " +
             (j.request.params.kind === "factor"
               ? j.request.params.factor
-              : "策略"),
+              : types[j.request.params.kind]),
         }))}
       />
       {rows.some((r) => r.error) && (
@@ -92,12 +93,25 @@ export function Compare({ jobs }: { jobs: Job[] }) {
           scroll={{ x: 650 }}
           columns={[
             { title: "报告", render: (_, r) => "#" + r.id },
-            { title: "Rank IC", render: (_, r) => number(r.result.rank_ic) },
+            {
+              title: "Rank IC",
+              render: (_, r) =>
+                number(
+                  r.result.folds?.length &&
+                    r.result.folds.every((x) => x.rank_ic != null)
+                    ? r.result.folds.reduce((a, b) => a + b.rank_ic!, 0) /
+                        r.result.folds.length
+                    : r.result.rank_ic,
+                ),
+            },
             { title: "ICIR", render: (_, r) => number(r.result.icir) },
             ...(["net", "excess", "drawdown"] as const).map((field, i) => ({
               title: ["净收益", "超额", "回撤"][i],
               render: (_: unknown, r: Report) =>
-                number(r.result.trials?.[r.result.best]?.test?.[field]),
+                number(
+                  r.result.metric?.[field] ??
+                    r.result.trials?.[r.result.best]?.test?.[field],
+                ),
             })),
             {
               title: "操作",
