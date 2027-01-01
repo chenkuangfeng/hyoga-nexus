@@ -1,13 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "../../api";
 import { Annotation, type Alias } from "./Annotation";
-import { Performance, fiveDay, percent } from "./Performance";
-import { useState } from "react";
+import { ListPage } from "../shared/ListPage";
+import { ProfileTable } from "./ProfileTable";
+import { SearchOutlined } from "@ant-design/icons";
+import { Performance } from "./Performance";
+import { useEffect, useState } from "react";
+import dayjs from "dayjs";
 import {
   Alert,
   Button,
   Card,
   Drawer,
+  DatePicker,
   Flex,
   Input,
   Select,
@@ -20,33 +25,11 @@ import { usePanel, type Seat, type RecordSeat } from "../overview/data";
 import { Bars, sums } from "../shared/Charts";
 
 import { returning, clearReturn, visitStock } from "../stock/origin";
-import { useEffect } from "react";
 import { amount, RecentBuys } from "./StockEvidence";
 /** 单一游资资料入口，切换市场时清空上一个市场的选中席位。 */
 export function ProfilesPage() {
   const [market, setMarket] = useState(returning?.market ?? "SH");
   useEffect(clearReturn, []);
-  return (
-    <Card
-      title="游资资料"
-      extra={
-        <Select
-          aria-label="市场"
-          value={market}
-          onChange={setMarket}
-          options={["SH", "SZ", "BJ"].map((value, i) => ({
-            value,
-            label: ["沪市", "深市", "北交所"][i],
-          }))}
-        />
-      }
-    >
-      <Directory key={market} market={market} />
-    </Card>
-  );
-}
-
-function Directory({ market }: { market: string }) {
   const [day, onDay] = useState(returning?.end ?? ""),
     [window, setWindow] = useState(returning?.window ?? 20),
     [code, setCode] = useState<string | undefined>(
@@ -280,44 +263,67 @@ function Directory({ market }: { market: string }) {
     </>
   );
   return (
-    <Flex vertical gap={12}>
-      <Flex align="center" wrap gap={12}>
-        <Input
-          aria-label="截至日期"
-          type="date"
-          style={{ width: 165 }}
-          value={day}
-          onChange={(e) => changeDay(e.target.value)}
-        />
-        <Button onClick={() => changeDay("")}>最新交易日</Button>
-        <Tag>{data ? data.start + " 至 " + data.day : stamp || "无披露"}</Tag>
-        <Segmented
-          value={window}
-          onChange={(v) => {
-            setWindow(v);
-            setRows(undefined);
-          }}
-          options={[5, 20, 60, 120, 250].map((value) => ({
-            label: value + " 日",
-            value,
-          }))}
-        />
-        <Button
-          type="primary"
-          loading={query.isFetching}
-          onClick={() => {
-            setRows(undefined);
-            void query.refetch();
-          }}
-        >
-          刷新资料
-        </Button>
-        {data && (
-          <small>
-            计算于 {new Date(query.dataUpdatedAt).toLocaleTimeString()}
-          </small>
-        )}
-      </Flex>
+    <ListPage
+      title="游资资料"
+      tabs={{
+        activeKey: mode,
+        onChange: modeChange,
+        items: ["全部席位", "我的关注"].map((key) => ({ key, label: key })),
+      }}
+      filters={
+        <>
+          <Input
+            className="gl-list-search"
+            prefix={<SearchOutlined />}
+            allowClear
+            aria-label="搜索席位"
+            placeholder="搜索网名、营业部或席位代码"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <Select
+            aria-label="市场"
+            className="gl-list-market"
+            value={market}
+            onChange={(value) => {
+              setMarket(value);
+              changeDay(day);
+            }}
+            options={["SH", "SZ", "BJ"].map((value, i) => ({
+              value,
+              label: ["沪市 SH", "深市 SZ", "北交所 BJ"][i],
+            }))}
+          />
+          <DatePicker
+            aria-label="截至日期"
+            placeholder="最新交易日"
+            format="YYYY-MM-DD"
+            style={{ width: 154 }}
+            value={day ? dayjs(day) : null}
+            onChange={(value) => changeDay(value?.format("YYYY-MM-DD") ?? "")}
+          />
+          <Select
+            aria-label="统计窗口"
+            style={{ width: 116 }}
+            value={window}
+            onChange={(value) => {
+              setWindow(value);
+              setRows(undefined);
+            }}
+            options={[5, 20, 60, 120, 250].map((value) => ({
+              label: "近 " + value + " 日",
+              value,
+            }))}
+          />
+        </>
+      }
+      onReset={() => {
+        setSearch("");
+        setMarket("SH");
+        setWindow(20);
+        changeDay("");
+      }}
+    >
       {(following.error || follow.error) && (
         <Alert type="error" message="关注操作失败" />
       )}
@@ -341,124 +347,43 @@ function Directory({ market }: { market: string }) {
           }
         />
       )}
-      <Card size="small" title="席位档案" loading={query.isLoading}>
-        <Flex wrap gap={12}>
-          <Segmented
-            options={["全部席位", "我的关注"]}
-            value={mode}
-            onChange={modeChange}
-          />
-          <Input
-            allowClear
-            placeholder="搜索网名、营业部或席位代码"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 250 }}
-          />
-        </Flex>
-        <p>
-          网名来自人工标注，营业部不等同于个人。胜率为净买后 5
-          个交易日股价上涨的样本比例。活跃分满分 100，活跃日占比 50 分，覆盖 10
-          股得满 30 分，20 条记录得满 20 分，均按比例计分。仅代表披露活跃程度。
-        </p>
-        <Table
-          key={mode + search}
-          size="small"
-          rowKey="code"
-          dataSource={listed}
-          pagination={{ pageSize: 10, showSizeChanger: false }}
-          scroll={{ x: 1210 }}
-          onRow={(r) => ({
-            onClick: () => {
-              setSide("全部");
-              setCode(r.code);
-            },
-            style: { cursor: "pointer" },
-          })}
-          columns={[
-            {
-              title: "游资网名",
-              fixed: "left",
-              width: 135,
-              render: (_, r) => (
-                <Button
-                  type="link"
-                  style={{
-                    padding: 0,
-                    maxWidth: "100%",
-                    whiteSpace: "normal",
-                    height: "auto",
-                  }}
-                >
-                  {r.label || "待标注"}
-                </Button>
-              ),
-            },
-            {
-              title: "所属营业部",
-              width: 215,
-              render: (_, r) => (
-                <div>
-                  {r.name}
-                  <br />
-                  <small>{r.code}</small>
-                </div>
-              ),
-            },
-            {
-              title: "5 日胜率",
-              sorter: (a, b) =>
-                (fiveDay(a)?.positive ?? -1) - (fiveDay(b)?.positive ?? -1),
-              render: (_, r) => (
-                <>
-                  {percent(fiveDay(r)?.positive)}
-                  <br />
-                  <small>{fiveDay(r)?.samples ?? 0} 个样本</small>
-                </>
-              ),
-            },
-            {
-              title: "游资评分",
-              sorter: (a, b) => a.score - b.score,
-              render: (_, r) => <b style={{ color: "#3375cc" }}>{r.score}</b>,
-            },
-            {
-              title: "游资风格",
-              render: (_, r) => (
-                <>
-                  <Tag>{r.direction}</Tag>
-                  {r.styles.map((t) => (
-                    <Tag color="blue" key={t}>
-                      {t}
-                    </Tag>
-                  ))}
-                </>
-              ),
-            },
-            { title: "活跃日", dataIndex: "active" },
-            { title: "股票", dataIndex: "stocks" },
-            { title: "记录", dataIndex: "count" },
-            {
-              title: "净买 / 可核验",
-              render: (_, r) => r.buys + " / " + r.known,
-            },
-            { title: "最近上榜", dataIndex: "day" },
-            { title: "关注", render: (_, r) => star(r.code) },
-          ]}
-        />
-        {mode === "我的关注" &&
-          favorites
-            .filter(
-              (k) => !profiles.some((r) => r.code === k) && k.includes(search),
-            )
-            .map((k) => (
-              <p key={k}>
-                {k} · 窗口无单日样本 {star(k)}
-              </p>
-            ))}
-      </Card>
+      <ProfileTable
+        key={JSON.stringify([mode, search, market, window, day])}
+        profiles={listed}
+        loading={query.isFetching}
+        range={
+          data?.start && data.day ? (
+            <span
+              title={
+                "读取于 " + new Date(query.dataUpdatedAt).toLocaleTimeString()
+              }
+            >
+              {data.start} 至 {data.day}
+            </span>
+          ) : null
+        }
+        select={(value) => {
+          setSide("全部");
+          setCode(value);
+        }}
+        follow={star}
+        refresh={() => {
+          setRows(undefined);
+          void query.refetch();
+        }}
+      />
+      {mode === "我的关注" &&
+        favorites
+          .filter(
+            (k) => !profiles.some((r) => r.code === k) && k.includes(search),
+          )
+          .map((k) => (
+            <p key={k}>
+              {k} · 窗口无单日样本 {star(k)}
+            </p>
+          ))}
       <Drawer
-        width={910}
+        width="min(910px, 100vw)"
         open={!!code}
         title={
           active
@@ -528,13 +453,13 @@ function Directory({ market }: { market: string }) {
         </Flex>
       </Drawer>
       <Drawer
-        width={850}
+        width="min(850px, 100vw)"
         open={!!rows}
         title="席位披露明细"
         onClose={() => setRows(undefined)}
       >
         {table(rows ?? [])}
       </Drawer>
-    </Flex>
+    </ListPage>
   );
 }

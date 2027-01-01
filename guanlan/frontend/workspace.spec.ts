@@ -893,6 +893,11 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   if(!stockOnly){
 
   await expectWatchlistLayout(page);
+  const search = page.getByLabel("筛选自选股");
+  await search.fill("不匹配的关键词");
+  await expect(page.getByText("当前筛选条件下暂无股票")).toBeVisible();
+  await page.getByRole("search", { name: "我的自选筛选" }).getByRole("button", { name: /重\s*置/ }).click();
+  await expect(search).toHaveValue("");
   const quote = page.getByRole("row").filter({hasText: "腾讯控股"});
   await expect(quote.locator(".gl-stock-link")).toHaveCSS("color", "rgb(121, 70, 187)");
   await expect(quote.getByRole("cell").nth(1)).toHaveText("82.00");

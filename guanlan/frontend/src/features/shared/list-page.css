@@ -1,0 +1,111 @@
+.gl-list-page {
+  margin-bottom: 16px;
+  padding: 16px;
+  min-width: 0;
+  background: var(--gl-surface);
+  border: 1px solid var(--gl-border);
+  border-radius: 12px;
+}
+.gl-list-heading h1 {
+  margin: 0;
+  color: var(--gl-text);
+  font-size: 20px;
+  line-height: 32px;
+  font-weight: 600;
+}
+.gl-list-tabs {
+  margin-top: 12px;
+}
+.gl-list-tabs > .ant-tabs-nav {
+  margin-bottom: 12px;
+}
+.gl-list-filters {
+  padding: 12px;
+  background: var(--gl-subtle-bg);
+  border-radius: 8px;
+}
+.gl-list-filters .gl-list-search {
+  width: 248px;
+  max-width: 100%;
+}
+.gl-list-filters .gl-list-market {
+  width: 116px;
+}
+.gl-list-summary,
+.gl-list-summary .ant-typography {
+  font-size: 13px;
+  font-weight: 400;
+}
+.gl-list-page .ant-pro-table-list-toolbar-container {
+  padding-block: 8px;
+}
+.gl-list-page .ant-table-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.gl-list-page .ant-table .ant-table-cell {
+  padding-inline: 6px;
+  font-size: 13px;
+}
+.gl-list-page .ant-table-cell .ant-btn {
+  padding-inline: 2px;
+  font-size: inherit;
+  gap: 3px;
+}
+.gl-list-page .ant-table-cell .ant-typography {
+  font-size: inherit;
+}
+@media (min-width: 768px) and (max-width: 1100px) {
+  .gl-list-filters .gl-list-search {
+    width: 192px;
+  }
+}
+@media (max-width: 767px) {
+  .gl-list-page {
+    padding: 12px;
+    margin-block: 0;
+  }
+  .gl-list-heading h1,
+  .gl-list-filters .gl-list-search {
+    width: 100%;
+  }
+  .gl-list-heading > .ant-flex {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gl-list-heading .ant-btn {
+    padding-inline: 6px;
+  }
+  .gl-list-filters {
+    padding: 8px;
+  }
+  /* 取消固定列时同时关闭边缘阴影，防止其延伸到卡片之外。 */
+  .gl-list-page .ant-table-cell-fix-left-last::after,
+  .gl-list-page .ant-table-cell-fix-right-first::after {
+    display: none;
+  }
+  .gl-list-page .ant-pro-table-list-toolbar-container {
+    flex-flow: row nowrap;
+    align-items: center;
+  }
+  .gl-list-page .ant-pro-table-list-toolbar-left {
+    min-width: 0;
+    margin-bottom: 0;
+    width: auto;
+  }
+  .gl-list-page .ant-pro-table-list-toolbar-right {
+    flex: none;
+    width: auto;
+  }
+  .gl-list-summary {
+    row-gap: 0 !important;
+  }
+  .gl-list-page .ant-table .ant-table-cell-fix-left,
+  .gl-list-page .ant-table .ant-table-cell-fix-right {
+    position: static !important;
+  }
+}
+.gl-list-page > .ant-alert {
+  margin-top: 12px;
+}

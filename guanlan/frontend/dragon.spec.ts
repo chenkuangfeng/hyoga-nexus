@@ -125,3 +125,74 @@ test("游资资料后续净卖不推断清仓", async ({ page }) => {
   await expect(detail.getByText(/无法确认清仓/)).toBeVisible();
   await expect(detail.getByText("50.0%", { exact: true })).toBeVisible();
 });
+
+/** 使用本地模拟响应验证资料列表，避免触及个人关注记录。 */
+test("游资资料筛选、关注与席位抽屉", async ({ page }) => {
+  const url = process.env.GUANLAN_PREVIEW_URL;
+  test.skip(!url, "需提供本地前端预览服务");
+  const following = new Set<string>();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const profiles = ["样本甲", "样本乙"].map((label, i) => ({
+    code: "S" + i,
+    label,
+    name: "样本营业部" + i,
+    score: 82,
+    direction: "偏净买",
+    styles: ["首板偏好"],
+    active: 10,
+    stocks: 8,
+    count: 15,
+    known: 14,
+    buys: 12,
+    day: "2026-12-25",
+    performance: [{ period: 5, positive: 0.6, samples: 10, eligible: 12 }],
+  }));
+  await page.route("**/api/v1/**", async (route) => {
+    const req = route.request();
+    const { pathname, searchParams } = new URL(req.url());
+    if (pathname.endsWith("/workspace"))
+      return route.fulfill({
+        json: { jobs: [], schedules: [], credentials: [], audit: [] },
+      });
+    if (pathname.endsWith("/dragon/following")) {
+      if (req.method() === "PUT") {
+        const { code, enabled } = req.postDataJSON();
+        if (enabled) following.add(code);
+        else following.delete(code);
+      }
+      return route.fulfill({ json: [...following] });
+    }
+    if (searchParams.get("section") === "profiles")
+      return route.fulfill({
+        json: { profiles, start: "2026-12-01", day: "2026-12-25", seats: [] },
+      });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(url! + "/#/hot-money/profiles");
+  await expect(page.getByRole("heading", { name: "游资资料" })).toBeVisible();
+  const row = page.getByRole("row").filter({ hasText: "样本甲" });
+  await row.getByRole("button", { name: "+ 关注" }).click();
+  await expect(row.getByText("取消关注")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("tab", { name: "我的关注" }).click();
+  await expect(page.getByText("样本乙")).toHaveCount(0);
+  await page.getByLabel("搜索席位").fill("样本乙");
+  await expect(row).toHaveCount(0);
+  await page.getByRole("button", { name: /重\s*置/ }).click();
+  await expect(page.getByRole("tab", { name: "我的关注" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(row).toContainText("60.0%");
+  await row.getByRole("button", { name: "样本甲" }).click();
+  await expect(page.getByRole("dialog")).toContainText("净买后表现");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByLabel("搜索席位")).toBeInViewport();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  expect(errors).toEqual([]);
+});

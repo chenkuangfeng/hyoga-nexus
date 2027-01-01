@@ -14,6 +14,7 @@
     "@ant-design/pro-components": "^2.8.10",
     "@tanstack/react-query": "^5.80.0",
     "antd": "^5.27.0",
+    "dayjs": "1.11.23",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "yaml": "^2.9.1"

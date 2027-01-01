@@ -1,10 +1,10 @@
+import { ListPage, ListSummary } from "../features/shared/ListPage";
 import { researchColumns, volumeRatio } from "../features/watchlist/metrics";
 import { Composite } from "../features/watchlist/Composite";
 import { useEffect, useMemo, useState } from "react";
 import {
   App,
   theme,
-  Tabs,
   Alert,
   Modal,
   Button,
@@ -29,11 +29,7 @@ import {
   SearchOutlined,
   SyncOutlined,
 } from "@ant-design/icons";
-import {
-  PageContainer,
-  ProTable,
-  type ProColumns,
-} from "@ant-design/pro-components";
+import { ProTable, type ProColumns } from "@ant-design/pro-components";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useProgress } from "../components/JobProgress";
 import { queryClient, request } from "../api";
@@ -341,15 +337,6 @@ export function WatchlistPage({
         ).map((r) => [r.symbol, r]),
       ),
   });
-  const groupMap = useMemo(
-    () =>
-      Object.fromEntries(groups.map((g) => [g.id, g])) as Record<
-        number,
-        WatchlistGroup
-      >,
-    [groups],
-  );
-
   const ungroupedCount = useMemo(
     () => items.filter((item) => item.group_ids.length === 0).length,
     [items],
@@ -421,7 +408,7 @@ export function WatchlistPage({
       title: "股票",
       key: "stock",
       fixed: "left",
-      width: 178,
+      width: 154,
       render: (_, item) => (
         <Space size={6}>
           <Button
@@ -575,12 +562,12 @@ export function WatchlistPage({
   ];
 
   return (
-    <PageContainer
+    <ListPage
       title="我的自选"
       className="gl-watchlist"
-      extra={
+      actions={
         archived
-          ? []
+          ? null
           : [
               <Composite
                 key="composite"
@@ -623,18 +610,47 @@ export function WatchlistPage({
               </Button>,
             ]
       }
-    >
-      <Tabs
-        size="small"
-        activeKey={String(selectedGroup)}
-        onChange={(key) =>
+      filters={
+        !archived && (
+          <>
+            <Input
+              allowClear
+              prefix={<SearchOutlined />}
+              placeholder="筛选代码 / 名称 / 备注"
+              aria-label="筛选自选股"
+              className="gl-list-search"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+            />
+            <Select
+              aria-label="按市场筛选"
+              className="gl-list-market"
+              value={marketFilter}
+              onChange={setMarketFilter}
+              options={[
+                { label: "全部市场", value: "all" },
+                { label: "沪市 SH", value: "SH" },
+                { label: "深市 SZ", value: "SZ" },
+                { label: "北交 BJ", value: "BJ" },
+                { label: "港股 HK", value: "HK" },
+              ]}
+            />
+          </>
+        )
+      }
+      onReset={() => {
+        setKeyword("");
+        setMarketFilter("all");
+      }}
+      tabs={{
+        activeKey: String(selectedGroup),
+        onChange: (key) =>
           setSelectedGroup(
             key === "all" || key === "archived" || key === "ungrouped"
               ? key
               : Number(key),
-          )
-        }
-        items={[
+          ),
+        items: [
           { key: "all", label: "全部 (" + items.length + ")" },
           { key: "ungrouped", label: "未分组 (" + ungroupedCount + ")" },
           { key: "archived", label: "已归档" },
@@ -709,8 +725,9 @@ export function WatchlistPage({
               </span>
             ),
           })),
-        ]}
-      />
+        ],
+      }}
+    >
       {archived ? (
         archive.isError ? (
           <Alert
@@ -724,9 +741,17 @@ export function WatchlistPage({
           <ProTable<ArchivedStock>
             size="small"
             key="archive"
+            cardProps={false}
+            headerTitle={
+              <ListSummary count={archive.data?.length ?? 0} unit="只股票" />
+            }
             rowKey="symbol"
             search={false}
-            options={false}
+            options={{
+              reload: () => void archive.refetch(),
+              density: true,
+              setting: true,
+            }}
             loading={archive.isLoading}
             dataSource={archive.data ?? []}
             scroll={{ x: "max-content" }}
@@ -788,89 +813,46 @@ export function WatchlistPage({
           />
         )
       ) : (
-        <>
-          <ProTable<WatchlistItem>
-            className="gl-watchlist-quotes"
-            size="small"
-            headerTitle={
-              selectedGroup === "all"
-                ? "自选行情列表"
-                : selectedGroup === "ungrouped"
-                  ? "未分组自选股"
-                  : `分组 · ${groupMap[selectedGroup]?.name ?? ""}`
-            }
-            rowKey="symbol"
-            search={false}
-            loading={isFetching && !data}
-            dataSource={filteredItems}
-            columns={columns}
-            scroll={{ x: "max-content" }}
-            pagination={
-              filteredItems.length > 20
-                ? { pageSize: 20, showSizeChanger: true }
-                : false
-            }
-            toolBarRender={() => [
-              <Input
-                key="search"
-                allowClear
-                size="small"
-                prefix={<SearchOutlined />}
-                placeholder="筛选代码 / 名称 / 备注"
-                aria-label="筛选自选股"
-                style={{ width: 200 }}
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-              />,
-              <Select
-                key="market"
-                size="small"
-                aria-label="按市场筛选"
-                style={{ width: 110 }}
-                value={marketFilter}
-                onChange={setMarketFilter}
-                options={[
-                  { label: "全部市场", value: "all" },
-                  { label: "沪市 SH", value: "SH" },
-                  { label: "深市 SZ", value: "SZ" },
-                  { label: "北交 BJ", value: "BJ" },
-                  { label: "港股 HK", value: "HK" },
-                ]}
-              />,
-            ]}
-            options={{
-              reload: () => {
-                void refetch();
-                void composite.refetch();
-              },
-              density: true,
-              setting: true,
-            }}
-            locale={{
-              emptyText: (
-                <Empty
-                  description={
-                    items.length === 0
-                      ? isError
-                        ? "自选列表读取失败，请刷新重试"
-                        : "还没有自选股，添加后将自动加入数据获取范围"
-                      : "当前筛选条件下暂无股票"
-                  }
-                >
-                  {items.length === 0 && (
-                    <Button
-                      type="primary"
-                      icon={<PlusOutlined />}
-                      onClick={() => setAddOpen(true)}
-                    >
-                      添加第一只自选股
-                    </Button>
-                  )}
-                </Empty>
-              ),
-            }}
-          />
-        </>
+        <ProTable<WatchlistItem>
+          className="gl-watchlist-quotes"
+          size="small"
+          cardProps={false}
+          headerTitle={
+            <ListSummary count={filteredItems.length} unit="只股票" />
+          }
+          rowKey="symbol"
+          search={false}
+          loading={isFetching && !data}
+          dataSource={filteredItems}
+          columns={columns}
+          scroll={{ x: "max-content" }}
+          pagination={
+            filteredItems.length > 20
+              ? { pageSize: 20, showSizeChanger: true }
+              : false
+          }
+          options={{
+            reload: () => {
+              void refetch();
+              void composite.refetch();
+            },
+            density: true,
+            setting: true,
+          }}
+          locale={{
+            emptyText: (
+              <Empty
+                description={
+                  items.length === 0
+                    ? isError
+                      ? "自选列表读取失败，请刷新重试"
+                      : "还没有自选股，添加后将自动加入数据获取范围"
+                    : "当前筛选条件下暂无股票"
+                }
+              />
+            ),
+          }}
+        />
       )}
 
       {/* 添加自选股右侧抽屉 */}
@@ -1117,6 +1099,6 @@ export function WatchlistPage({
           description="将清除归档、备注、个人分组和专属采集数据。已纳入全市场计划的共享行情、股本、估值、财务指标和资金数据会保留。"
         />
       </Modal>
-    </PageContainer>
+    </ListPage>
   );
 }

@@ -1,0 +1,8 @@
+.gl-seat-link > span,
+.gl-seat-name {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
