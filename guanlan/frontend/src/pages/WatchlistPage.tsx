@@ -3,7 +3,6 @@ import { Composite } from "../features/watchlist/Composite";
 import { useEffect, useMemo, useState } from "react";
 import {
   App,
-  Grid,
   theme,
   Tabs,
   Alert,
@@ -80,7 +79,6 @@ export function WatchlistPage({
   onPurged,
 }: WatchlistPageProps) {
   const { token } = theme.useToken();
-  const wide = Grid.useBreakpoint().md;
   const { message, modal } = App.useApp();
   const [menuGroup, setMenuGroup] = useState<number | null>(null);
   const [selectedGroup, setSelectedGroup] = useState<
@@ -422,8 +420,8 @@ export function WatchlistPage({
     {
       title: "股票",
       key: "stock",
-      fixed: wide ? "left" : undefined,
-      width: 280,
+      fixed: "left",
+      width: 178,
       render: (_, item) => (
         <Space size={6}>
           <Button
@@ -443,10 +441,31 @@ export function WatchlistPage({
       ),
     },
     {
+      title: "评分",
+      key: "compositeScore",
+      defaultSortOrder: "descend",
+      sorter: (a, b) =>
+        (composite.data?.get(a.symbol)?.total ?? -1) -
+        (composite.data?.get(b.symbol)?.total ?? -1),
+      width: 76,
+      align: "right",
+      tooltip: "同一最近评分日 · 点击上方综合评分批量计算。AI 评分待接入。",
+      render: (_, item) => {
+        const score = composite.data?.get(item.symbol);
+        return score ? (
+          <span title={score.day + " · 覆盖 " + score.coverage + "%"}>
+            {score.total?.toFixed(2) ?? "—"}
+          </span>
+        ) : (
+          "—"
+        );
+      },
+    },
+    {
       title: "最新价格",
       key: "price",
       align: "right",
-      width: 120,
+      width: 88,
       sorter: (a, b) =>
         (a.latest_close ?? -Infinity) - (b.latest_close ?? -Infinity),
 
@@ -463,7 +482,7 @@ export function WatchlistPage({
       title: "涨幅",
       key: "change",
       align: "right",
-      width: 118,
+      width: 76,
       sorter: (a, b) =>
         (a.change_pct ?? -Infinity) - (b.change_pct ?? -Infinity),
       render: (_, item) => {
@@ -479,7 +498,7 @@ export function WatchlistPage({
     {
       title: "成交量",
       dataIndex: "volume",
-      width: 110,
+      width: 82,
       align: "right",
       sorter: (a, b) => (a.volume ?? -1) - (b.volume ?? -1),
       render: (_, item) => (
@@ -497,7 +516,7 @@ export function WatchlistPage({
     {
       title: "成交额",
       dataIndex: "amount",
-      width: 110,
+      width: 82,
       align: "right",
       sorter: (a, b) => (a.amount ?? -1) - (b.amount ?? -1),
       render: (_, item) => (
@@ -505,7 +524,8 @@ export function WatchlistPage({
           title={
             item.amount == null
               ? undefined
-              : item.amount.toLocaleString() + " " + item.currency
+              : item.amount.toLocaleString() +
+                (item.currency === "CNY" ? "" : " " + item.currency)
           }
         >
           {formatCompactNumber(item.amount)}
@@ -516,38 +536,17 @@ export function WatchlistPage({
     {
       title: "换手",
       dataIndex: "turnover",
-      width: 100,
+      width: 68,
       align: "right",
       sorter: (a, b) => (a.turnover ?? -1) - (b.turnover ?? -1),
       render: (_, item) => formatRatioPct(item.turnover),
     },
     ...researchColumns,
     {
-      title: "综合评分",
-      key: "compositeScore",
-      defaultSortOrder: "descend",
-      sorter: (a, b) =>
-        (composite.data?.get(a.symbol)?.total ?? -1) -
-        (composite.data?.get(b.symbol)?.total ?? -1),
-      width: 144,
-      align: "right",
-      tooltip: "同一最近评分日 · 点击上方综合评分批量计算。AI 评分待接入。",
-      render: (_, item) => {
-        const score = composite.data?.get(item.symbol);
-        return score ? (
-          <span title={score.day + " · 覆盖 " + score.coverage + "%"}>
-            {score.total?.toFixed(2) ?? "—"}
-          </span>
-        ) : (
-          "—"
-        );
-      },
-    },
-    {
       title: "操作",
       key: "actions",
       fixed: "right",
-      width: 160,
+      width: 112,
       align: "right",
       render: (_, item) => (
         <Space size={4}>
@@ -671,7 +670,7 @@ export function WatchlistPage({
                       },
                     ],
                     onClick: ({ key, domEvent }) => {
-                        domEvent.stopPropagation();
+                      domEvent.stopPropagation();
                       setMenuGroup(null);
                       if (key === "rename") openGroupDrawer(g);
                       if (key === "delete") {
@@ -791,6 +790,7 @@ export function WatchlistPage({
       ) : (
         <>
           <ProTable<WatchlistItem>
+            className="gl-watchlist-quotes"
             size="small"
             headerTitle={
               selectedGroup === "all"

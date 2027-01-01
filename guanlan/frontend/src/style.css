@@ -228,6 +228,25 @@ body {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* 窄屏让首尾列随表格滚动，避免固定列遮住评分和行情。 */
+@media (max-width: 767px) {
+  .gl-watchlist-quotes .ant-table .ant-table-cell-fix-left,
+  .gl-watchlist-quotes .ant-table .ant-table-cell-fix-right {
+    position: static !important;
+  }
+}
+.gl-watchlist-quotes .ant-table .ant-table-cell {
+  padding-inline: 6px;
+  font-size: 13px;
+}
+.gl-watchlist-quotes .ant-table-cell .ant-btn {
+  padding-inline: 2px;
+  font-size: inherit;
+  gap: 3px;
+}
+.gl-watchlist-quotes .ant-table-cell .ant-typography {
+  font-size: inherit;
+}
 .gl-watchlist .gl-stock-link {
   max-width: 145px;
   padding: 0;
@@ -235,7 +254,7 @@ body {
 }
 .gl-watchlist-board {
   display: inline-block;
-  max-width: 160px;
+  max-width: 104px;
   vertical-align: middle;
   cursor: help;
 }

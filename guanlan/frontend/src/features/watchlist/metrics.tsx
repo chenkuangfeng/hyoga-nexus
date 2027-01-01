@@ -20,7 +20,7 @@ function metric(key: Metric, title: string): ProColumns<WatchlistItem> {
     title,
     dataIndex: key,
     align: "right",
-    width: report ? 158 : amount ? 128 : 104,
+    width: amount ? 90 : key === "pe_ttm" ? 88 : 70,
     tooltip: key === "pe_ttm" ? "滚动市盈率（TTM）" : undefined,
     sorter: (a, b) => Number(a[key] ?? -Infinity) - Number(b[key] ?? -Infinity),
     render: (_, item) => {
@@ -33,13 +33,13 @@ function metric(key: Metric, title: string): ProColumns<WatchlistItem> {
       const detail = [
         ...period,
         value.toLocaleString(),
-        currency || "币种未知",
+        currency === "CNY" ? "人民币" : currency || "币种未知",
       ].join(" · ");
       return (
         <Tooltip title={detail}>
           <span>
             {formatCompactNumber(value)}
-            {report && currency ? " " + currency : ""}
+            {report && currency && currency !== "CNY" ? " " + currency : ""}
           </span>
         </Tooltip>
       );
@@ -55,7 +55,7 @@ function boards(
   return {
     title,
     key,
-    width: 180,
+    width: 108,
     render: (_, item) => {
       const names = item[key] ?? [];
       if (!names.length) return "—";

@@ -3,9 +3,9 @@ import { test, expect, type Page } from "@playwright/test";
 /** 核对行情列顺序、股票代码位置和行内操作。 */
 async function expectWatchlistLayout(page: Page) {
   await expect(page.getByRole("columnheader")).toHaveText([
-    "股票", "最新价格", "涨幅", "成交量", "成交额", "量比", "换手",
+    "股票", "评分", "最新价格", "涨幅", "成交量", "成交额", "量比", "换手",
     "总市值", "流通市值", "市盈率", "市净率", "营收", "净利润",
-    "行业板块", "概念板块", "综合评分", "操作",
+    "行业板块", "概念板块", "操作",
   ]);
   const row = page.getByRole("row").filter({ hasText: "腾讯控股" });
   const stock = row.getByRole("cell").first();
@@ -895,8 +895,10 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expectWatchlistLayout(page);
   const quote = page.getByRole("row").filter({hasText: "腾讯控股"});
   await expect(quote.locator(".gl-stock-link")).toHaveCSS("color", "rgb(121, 70, 187)");
+  await expect(quote.getByRole("cell").nth(1)).toHaveText("82.00");
+  await expect(quote).not.toContainText("CNY");
   await expect(quote.getByRole("cell")).toContainText([
-    "1.28", "31.00亿", "22.00亿", "18.50", "3.90", "5.50亿 CNY", "-4000.00万 CNY", "互联网", "游戏 +1",
+    "1.28", "31.00亿", "22.00亿", "18.50", "3.90", "5.50亿", "-4000.00万", "互联网", "游戏 +1",
   ]);
   await page.getByRole("button", { name: /同步最新行情/ }).click();
 
