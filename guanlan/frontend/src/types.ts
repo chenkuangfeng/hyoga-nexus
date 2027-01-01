@@ -150,6 +150,15 @@ export interface WatchlistItem {
   currency: string;
   provider: string | null;
   checked_at: string | null;
+  volume_ratio?: number | null;
+  market_cap?: number | null;
+  float_cap?: number | null;
+  revenue?: number | null;
+  net_income?: number | null;
+  report_period?: string | null;
+  report_currency?: string | null;
+  industries?: string[];
+  concepts?: string[];
   pe_ttm?: string | number | null;
   pb?: string | number | null;
 }

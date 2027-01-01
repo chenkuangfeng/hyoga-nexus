@@ -3,7 +3,9 @@ import { test, expect, type Page } from "@playwright/test";
 /** 核对行情列顺序、股票代码位置和行内操作。 */
 async function expectWatchlistLayout(page: Page) {
   await expect(page.getByRole("columnheader")).toHaveText([
-    "股票", "最新价格", "涨幅", "成交量", "成交额", "换手", "综合评分", "操作",
+    "股票", "最新价格", "涨幅", "成交量", "成交额", "量比", "换手",
+    "总市值", "流通市值", "市盈率", "市净率", "营收", "净利润",
+    "行业板块", "概念板块", "综合评分", "操作",
   ]);
   const row = page.getByRole("row").filter({ hasText: "腾讯控股" });
   const stock = row.getByRole("cell").first();
@@ -124,6 +126,9 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
       volume: 18500000,
       amount: 7650000000,
       turnover: 0.002,
+      volume_ratio: 1.28, market_cap: 3100000000, float_cap: 2200000000,
+      revenue: 550000000, net_income: -40000000, report_currency: "CNY",
+      report_period: "2026-09-30", industries: ["互联网"], concepts: ["游戏", "云计算"],
       pe_ttm: 18.5,
       pb: 3.9,
       price_source: "snapshot",
@@ -793,6 +798,9 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     return route.fulfill({ json: { ok: true } });
   });
 
+  await page.addInitScript(() => localStorage.setItem(
+    "guanlan:theme-settings:v1", JSON.stringify({primaryColor: "#7946bb", mode: "light"}),
+  ));
   await page.goto(previewUrl!);
   await page.getByLabel("工作台密码").fill("test-password-123");
   await page.keyboard.press("Enter");
@@ -885,6 +893,11 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   if(!stockOnly){
 
   await expectWatchlistLayout(page);
+  const quote = page.getByRole("row").filter({hasText: "腾讯控股"});
+  await expect(quote.locator(".gl-stock-link")).toHaveCSS("color", "rgb(121, 70, 187)");
+  await expect(quote.getByRole("cell")).toContainText([
+    "1.28", "31.00亿", "22.00亿", "18.50", "3.90", "5.50亿 CNY", "-4000.00万 CNY", "互联网", "游戏 +1",
+  ]);
   await page.getByRole("button", { name: /同步最新行情/ }).click();
 
   await expect(page.getByText("自选股最新行情已同步")).toBeVisible();

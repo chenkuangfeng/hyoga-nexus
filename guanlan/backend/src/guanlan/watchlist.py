@@ -141,7 +141,7 @@ def _latest_collected_names(db: Connection, symbols: list[str]) -> dict[str, str
 
 
 def list_watchlist(db: Connection) -> dict:
-    """读取自选基本信息与唯一快照。无报价时保留证券，行情和估值缺值保持为空。"""
+    """批量读取自选、唯一快照、利润表和板块成员，缺报价仍保留证券。"""
     groups = list_groups(db)
     items = db.execute(
         """SELECT w.symbol, w.market, w.note, w.added_at,
@@ -154,12 +154,21 @@ def list_watchlist(db: Connection) -> dict:
                   CASE WHEN w.market = 'HK' THEN 'HKD' ELSE 'CNY' END AS currency,
                   q.last AS latest_close, q.prev_close, q.open, q.high, q.low, q.change,
                   q.change_pct * 100 AS change_pct, q.amplitude, q.turnover,
-                  q.cum_volume AS volume, q.cum_amount AS amount, q.pe_ttm, q.pb
+                  q.cum_volume AS volume, q.cum_amount AS amount, q.pe_ttm, q.pb,
+                  q.volume_ratio,
+                  CASE WHEN q.extra->>'market_cap' ~ '^[0-9]+([.][0-9]+)?$'
+                       THEN (q.extra->>'market_cap')::numeric END AS market_cap,
+                  CASE WHEN q.extra->>'float_cap' ~ '^[0-9]+([.][0-9]+)?$'
+                       THEN (q.extra->>'float_cap')::numeric END AS float_cap
            FROM watchlist_item w
            LEFT JOIN security_directory m ON m.symbol=w.symbol
            LEFT JOIN quote_snapshot q ON q.market = w.market AND q.symbol = w.symbol
            ORDER BY w.added_at DESC, w.symbol ASC"""
     ).fetchall()
+    if items:
+        from .research.watchlist_metrics import enrich_watchlist
+
+        enrich_watchlist(db, items, datetime.now(ZONE).date())
     for item in items:
         for key, value in item.items():
             if isinstance(value, Decimal):

@@ -256,6 +256,10 @@ def _quote_row(parts, symbol, market, ds):
             "cum_amount": amt_yuan,
             "turnover": ratio(_opt(38)),
             "pe_ttm": _opt(39),
+            # 沪深京第 49 号字段为量比，港股布局不同。可选字段异常不丢弃整条行情。
+            "volume_ratio": _opt(49) if not is_hk and re.fullmatch(
+                r"[0-9]+(?:[.][0-9]+)?", _opt(49) or ""
+            ) else None,
             "amplitude": ratio(_opt(43)),
             # 港股第 46 号字段为英文名称，不能作为数值写入。
             "pb": None if is_hk else _opt(46),

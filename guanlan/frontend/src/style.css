@@ -233,6 +233,13 @@ body {
   padding: 0;
   font-weight: 600;
 }
+.gl-watchlist-board {
+  display: inline-block;
+  max-width: 160px;
+  vertical-align: middle;
+  cursor: help;
+}
+.gl-watchlist-board,
 .gl-stock-link > span {
   overflow: hidden;
   text-overflow: ellipsis;

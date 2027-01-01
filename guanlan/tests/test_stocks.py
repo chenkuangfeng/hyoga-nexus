@@ -31,6 +31,7 @@ def quote(code):
         44: "20",
         45: "30",
         46: "1.5",
+        49: "1.24",
     }.items():
         fields[i] = v
     return f'v_sh{code}="' + "~".join(fields) + '";'
@@ -119,6 +120,19 @@ def test_quotes(cfg, monkeypatch):
             watchlist.add_items(
                 db, watchlist.WatchlistAddRequest(symbols=["SH.600004"])
             )
+            db.execute("""
+                INSERT INTO income_statement
+                  (market,symbol,business_date,provider,identity_key,job_id,revenue,net_income,extra)
+                VALUES ('SH','SH.600004','2025-09-30','csv','r1',1,120000,-500,'{"currency":"人民币"}'),
+                       ('SH','SH.600004','2025-12-31','csv','r2',1,300000,100,'{"filing_date":"2099-01-01"}')
+            """)
+            item = watchlist.list_watchlist(db)["items"][0]
+            assert (item["industries"], item["concepts"]) == (["零售"], ["消费"])
+            assert (item["volume_ratio"], item["pe_ttm"], item["pb"]) == (1.24, 12, 1.5)
+            assert (item["market_cap"], item["float_cap"]) == (3000000000, 2000000000)
+            assert (item["revenue"], item["net_income"]) == (120000, -500)
+            assert str(item["report_period"]) == "2025-09-30"
+            assert item["report_currency"] == "CNY"
             watchlist.remove_item(db, "SH.600004")
             stamp = db.execute("SELECT archived_at FROM watchlist_archive").fetchone()[
                 "archived_at"

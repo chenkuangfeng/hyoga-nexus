@@ -1,7 +1,10 @@
+import { researchColumns, volumeRatio } from "../features/watchlist/metrics";
 import { Composite } from "../features/watchlist/Composite";
 import { useEffect, useMemo, useState } from "react";
 import {
   App,
+  Grid,
+  theme,
   Tabs,
   Alert,
   Modal,
@@ -76,6 +79,8 @@ export function WatchlistPage({
   onWatchlistMutated,
   onPurged,
 }: WatchlistPageProps) {
+  const { token } = theme.useToken();
+  const wide = Grid.useBreakpoint().md;
   const { message, modal } = App.useApp();
   const [menuGroup, setMenuGroup] = useState<number | null>(null);
   const [selectedGroup, setSelectedGroup] = useState<
@@ -417,12 +422,14 @@ export function WatchlistPage({
     {
       title: "股票",
       key: "stock",
+      fixed: wide ? "left" : undefined,
       width: 280,
       render: (_, item) => (
         <Space size={6}>
           <Button
             type="link"
             className="gl-stock-link"
+            style={{ color: token.colorPrimary }}
             title={item.name}
             onClick={() => onOpenStock({ ...item, day: item.latest_day })}
           >
@@ -505,6 +512,7 @@ export function WatchlistPage({
         </span>
       ),
     },
+    volumeRatio,
     {
       title: "换手",
       dataIndex: "turnover",
@@ -513,6 +521,7 @@ export function WatchlistPage({
       sorter: (a, b) => (a.turnover ?? -1) - (b.turnover ?? -1),
       render: (_, item) => formatRatioPct(item.turnover),
     },
+    ...researchColumns,
     {
       title: "综合评分",
       key: "compositeScore",
@@ -729,6 +738,7 @@ export function WatchlistPage({
                 render: (_, row) => (
                   <Button
                     type="link"
+                    style={{ color: token.colorPrimary }}
                     onClick={() => onOpenStock({ ...row, day: row.latest_day })}
                   >
                     {row.name} {row.symbol}
