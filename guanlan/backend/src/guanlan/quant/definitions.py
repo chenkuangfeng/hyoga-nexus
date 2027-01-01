@@ -90,6 +90,12 @@ def register(api, authenticated):
           e.error,e.created_at,e.finished_at,m.active,
           e.result->'progress' progress,e.result->'completed' completed,e.result->'passed' passed,
           e.result->'rank_ic' rank_ic,e.result->'icir' icir,e.result->'accuracy' accuracy,e.result->'mae' mae,
+          e.result#>>'{evaluation,identity}' evaluation_id,
+          e.result#>'{evaluation,ic}' ic,e.result#>'{evaluation,icir}' pearson_ir,
+          e.result#>'{evaluation,positive}' positive,e.result#>'{evaluation,baskets,1,win}' top10,
+          e.result#>'{evaluation,portfolio,annual}' annual,e.result#>'{evaluation,portfolio,annual_excess}' annual_excess,
+          e.result#>'{evaluation,portfolio,turnover}' turnover,
+          e.result#>'{evaluation,portfolio,drawdown}' drawdown,e.result#>'{evaluation,portfolio,sharpe}' sharpe,
           e.result->'seconds' seconds,e.result->>'fingerprint' fingerprint,jsonb_array_length(e.result->'groups') total
           FROM quant_experiment e LEFT JOIN quant_model m USING(id)
           WHERE e.request->'params'->>'kind'='market' AND e.request->'params'->'learning'->>'batch' IS NOT NULL ORDER BY e.id DESC""").fetchall(),

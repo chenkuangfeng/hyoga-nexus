@@ -42,6 +42,7 @@ type Run = Pick<Job, "id" | "state"> & {
   mae?: number;
   accuracy?: number;
   seconds?: number;
+  evaluation_id?: string;
   fingerprint?: string;
   progress?: { done: number; total: number };
   created_at: string;
@@ -56,13 +57,39 @@ const status = (r: Run) =>
     : r.total
       ? r.completed + "/" + r.total
       : states[r.state];
-const metrics = ["rank_ic", "icir", "mae", "accuracy", "seconds"].map(
-  (key, i) => ({
-    title: ["Rank IC", "ICIR", "MAE", "方向准确率", "耗时（秒）"][i],
-    dataIndex: key,
-    render: value,
-  }),
-);
+const metrics = Object.entries({
+  ic: "IC",
+  pearson_ir: "ICIR",
+  rank_ic: "Rank IC",
+  icir: "Rank ICIR",
+  positive: "正排名相关占比",
+  mae: "MAE",
+  accuracy: "方向准确率",
+  top10: "前十胜率",
+  annual: "年化收益",
+  annual_excess: "年化超额",
+  drawdown: "最大回撤幅度",
+  sharpe: "夏普比率",
+  turnover: "日均单边换手",
+  seconds: "耗时（秒）",
+}).map(([dataIndex, title]) => ({
+  dataIndex,
+  title,
+  align: "right" as const,
+  render: (v?: number) =>
+    v != null &&
+    [
+      "positive",
+      "accuracy",
+      "top10",
+      "annual",
+      "annual_excess",
+      "drawdown",
+      "turnover",
+    ].includes(dataIndex)
+      ? (100 * v).toFixed(2) + "%"
+      : value(v),
+}));
 /** 训练版本保留冻结参数。只允许比较相同样本、分段及训练范围的已完成版本。 */
 function Comparison({ runs }: { runs: Run[] }) {
   const [ids, set] = useState<number[]>([]);
@@ -70,6 +97,7 @@ function Comparison({ runs }: { runs: Run[] }) {
   const identity = (r: Run) =>
     JSON.stringify([
       r.fingerprint,
+      r.evaluation_id,
       mode(r),
       r.request.params.learning.batch?.dataset_id,
       r.request.params.end,
@@ -97,9 +125,15 @@ function Comparison({ runs }: { runs: Run[] }) {
       />
       <Table
         rowKey="id"
+        scroll={{ x: 1900 }}
         dataSource={runs.filter((r) => ids.includes(r.id))}
         columns={[
-          { title: "模型版本", render: (_, r) => name(r) + " #" + r.id },
+          {
+            title: "模型版本",
+            fixed: "left",
+            width: 145,
+            render: (_, r) => name(r) + " #" + r.id,
+          },
           {
             title: "算法",
             render: (_, r) => r.request.params.learning.algorithm,
@@ -197,7 +231,9 @@ export function ModelList({
           title: "操作",
           render: (_, r) => (
             <Space>
-              <Button onClick={() => show(r.id)}>详情</Button>
+              <Button onClick={() => show(r.id)}>
+                {r.evaluation_id ? "评测详情" : "详情"}
+              </Button>
               {r.state === "done" && r.passed && (
                 <Button
                   disabled={busy}

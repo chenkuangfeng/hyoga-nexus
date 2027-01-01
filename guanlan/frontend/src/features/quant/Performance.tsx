@@ -30,7 +30,7 @@ const pct = (n: number | null) =>
 const amount = (n: number) =>
   n.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 /** 两条图共享日期轴。首尾标签和每日明细均取实际执行日。 */
-function Curve({ rows, field }: { rows: Daily[]; field: "nav" | "drawdown" }) {
+export function Curve({ rows, field }: { rows: Daily[]; field: "nav" | "drawdown" }) {
   const values = rows.map((r) => r[field]),
     base = field === "nav" ? 1 : 0;
   const low = Math.min(base, ...values),

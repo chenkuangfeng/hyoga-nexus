@@ -1,3 +1,4 @@
+import { Evaluation, type EvaluationData } from "./Evaluation";
 import { GroupTable, type GroupReport } from "./ModelList";
 import type { Definition } from "./ModelEditor";
 import { StudyReport, type StudyData } from "./FactorStudy";
@@ -83,6 +84,7 @@ export type Result = Diagnosis &
   PersonalResult &
   Signal & {
     metric: PerformanceData;
+    evaluation?: EvaluationData;
     groups?: GroupReport[];
     criterion?: string;
     progress?: { done: number; total: number; key: string };
@@ -197,10 +199,13 @@ export function Output({ job }: { job: Job & { result: Result } }) {
           <>
             <span>
               成功 {r.completed}/{r.groups.length} · Rank IC{" "}
-              {fmt(r.rank_ic, false)} · ICIR {fmt(r.icir, false)} · MAE{" "}
+              {fmt(r.rank_ic, false)} · Rank ICIR {fmt(r.icir, false)} · MAE{" "}
               {fmt(r.mae ?? null, false)} · 方向准确率 {fmt(r.accuracy ?? null)}{" "}
               · {r.seconds} 秒
             </span>
+            {r.evaluation && (
+              <Evaluation key={job.id} data={r.evaluation} passed={r.passed} />
+            )}
             <GroupTable groups={r.groups} id={job.id} />
           </>
         ) : (

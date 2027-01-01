@@ -59,7 +59,14 @@ def test_batch(cfg, monkeypatch, mode):
         assert result["completed"] == {"stock": 4, "industry": 2, "unified": 1}[mode], (
             result
         )
-        assert c.get("quant/definitions").json()["runs"][0]["id"] == job
+        evaluation = result["evaluation"]
+        assert evaluation["rank_ic"] == result["rank_ic"]
+        assert evaluation["rank_icir"] == result["icir"]
+        assert evaluation["portfolio"]["blocked"] > 0
+        run = c.get("quant/definitions").json()["runs"][0]
+        assert run["id"] == job
+        assert run["evaluation_id"] == evaluation["identity"]
+        assert run["ic"] == evaluation["ic"]
         with cfg.db() as db:
             db.execute("UPDATE quant_model SET active=true WHERE id=%s", (job,))
             values = generate(db, sample_panel(241), job)["values"]
@@ -93,6 +100,9 @@ def test_batch(cfg, monkeypatch, mode):
             c.get(f"quant/runs/{new}").json()["result"]["completed"]
             == result["completed"]
         )
+        retrained = c.get(f"quant/runs/{new}").json()["result"]["evaluation"]
+        assert retrained["identity"] == evaluation["identity"]
+        assert retrained["decay"] == evaluation["decay"]
         assert c.post(f"quant/datasets/{dataset}/preview").status_code == 202
         assert tick(cfg)
         record = c.get("quant").json()["datasets"][0]

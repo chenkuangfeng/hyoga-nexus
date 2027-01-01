@@ -9,6 +9,8 @@ import pandas as pd
 from ..backtesting.data import target
 from ..backtesting.portfolio import number
 from ..selection.store import Gap
+from .evaluation import diagnose
+from .evaluation_portfolio import evaluate_portfolio
 from .learner import export_model, fit, score
 from .segments import splits
 from .supplement import members
@@ -110,6 +112,7 @@ def train_group(x, y, i, j, dates, spec):
         return fit(x[i[ids], j[ids]], y[i[ids], j[ids]], spec)
 
     pred = np.full(len(i), np.nan)
+    starts = []
     for name, train, test in splits(usable, dates, spec):
         model = build(np.isin(i, train))
         mask = np.isin(i, test)
@@ -117,6 +120,7 @@ def train_group(x, y, i, j, dates, spec):
         if not np.isfinite(estimates).all():
             raise Gap("分组预测存在非有限值")
         if name != "valid":
+            starts.append(int(test[0]))
             pred[mask] = estimates
     ids = valid & np.isfinite(pred)
     if ids.sum() < 5:
@@ -126,6 +130,7 @@ def train_group(x, y, i, j, dates, spec):
     threshold = 0.5 if spec.target == "up" else 0
     delta = estimate - actual
     metrics = {
+        "starts": starts,
         "samples": int(valid.sum()),
         "tested": int(ids.sum()),
         "mae": number(np.abs(delta).mean()),
@@ -219,16 +224,33 @@ def train(db, inputs, spec, request, progress):
             }
     active = [r for r in details.values() if r["state"] == "完成"]
     scores = pd.DataFrame(predictions, index=base.index, columns=base.columns)
-    common = scores.notna() & labels.notna()
-    common.loc[common.sum(axis=1) < 3] = False
-    ic = (
-        scores.where(common)
-        .rank(axis=1)
-        .corrwith(labels.where(common).rank(axis=1), axis=1)
-        .dropna()
-    )
-    rank = number(ic.mean())
-    icir = number(ic.mean() / ic.std()) if ic.std() > 0 else None
+    rank = icir = report = None
+    if active:
+        ages = np.zeros(y.shape, dtype=np.int16)
+        ages[np.isfinite(predictions)] = -1  # 补训旧版本无折起点，仍区分未覆盖样本。
+        for key, i, j in groups:
+            starts = np.asarray(details[key].get("starts", []), dtype=int)
+            if starts.size:
+                selected = np.isfinite(predictions[i, j])
+                rows = i[selected]
+                ages[rows, j[selected]] = (
+                    rows - starts[np.searchsorted(starts, rows, side="right") - 1] + 1
+                )
+        report, daily = diagnose(
+            scores,
+            pd.DataFrame(y, index=base.index, columns=base.columns),
+            raw,
+            excess,
+            ages,
+            spec.horizon,
+            spec.target == "up",
+        )
+        rank, icir = report["rank_ic"], report["rank_icir"]
+        report["portfolio"], report["identity"] = evaluate_portfolio(
+            db, inputs, base, daily, ages, spec
+        )
+
+        del daily, ages
 
     def mean(field):
         return (
@@ -260,6 +282,7 @@ def train(db, inputs, spec, request, progress):
         else np.zeros(len(spec.features))
     )
     result = {
+        "evaluation": report,
         "task": "market",
         "count": sum(g["samples"] for g in active),
         "days": len(dates),

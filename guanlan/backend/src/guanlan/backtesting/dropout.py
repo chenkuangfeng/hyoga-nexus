@@ -12,11 +12,21 @@ def orders(held, scores, topk, n_drop):
 
     today = sorted(scores.keys() - held, key=key)[: n_drop + topk - len(held)]
     combined = sorted(set(held).union(today), key=key)
-    sell = set(held).intersection(combined[-n_drop:]) if n_drop else set()
+    # 候选不足时仍在目标内的持仓不应被强制卖出；离开评分池的持仓可退出。
+    outside = set(combined[topk:])
+    sell = (
+        {
+            s
+            for s in combined[-n_drop:]
+            if s in held and (s in outside or s not in scores)
+        }
+        if n_drop
+        else set()
+    )
     return sorted(sell), today[: len(sell) + topk - len(held)]
 
 
-def backtest(db, inputs, daily, request, topk):
+def backtest(db, inputs, daily, request, topk, *, digest=None):
     """每日收盘观察，下一交易日开盘先卖后买。可比价格记账，原价判断涨跌停。"""
     fields, raw, _ = inputs
     days = list(fields["close"].index)
@@ -39,6 +49,9 @@ def backtest(db, inputs, daily, request, topk):
             hi=days[last + 1],
         )
     }
+    if digest is not None:
+        for key in sorted(bounds):
+            digest.update(str((key, bounds[key]["up"], bounds[key]["down"])).encode())
     # 网格共用同一组样本外分数与交易状态，避免重新训练或重复读取行情。
     pairs = [(topk, request.n_drop)] + [
         tuple(map(int, item.split("/"))) for item in request.grid
