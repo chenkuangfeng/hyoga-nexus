@@ -15,7 +15,7 @@
   gap: 8px;
   padding: 12px 16px;
   font-size: 13px;
-  background: color-mix(in srgb, var(--gl-surface) 90%, #69b9c2);
+  background: var(--gl-surface);
   border: 1px solid var(--gl-border);
   color: var(--gl-text);
 }
@@ -122,7 +122,7 @@
 }
 .stock-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2.25fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 2.45fr) minmax(300px, 1fr);
   gap: 10px;
 }
 .stock-stack {
