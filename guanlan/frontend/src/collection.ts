@@ -90,5 +90,6 @@ export function hasExecutableTarget(
 
 /** 保留接口数据集键，区分财务指标和本地技术指标。 */
 export function datasetLabel(dataset: string): string {
-  return dataset === "指标" ? "财务指标" : dataset;
+  if (dataset === "指标") return "财务指标";
+  return dataset.replace(/^同花顺/, "").replace(/^个股(行业|概念)$/, "$1成员（个股反查）");
 }

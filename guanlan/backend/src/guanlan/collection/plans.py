@@ -38,10 +38,10 @@ DEFAULT = {
     "funds": "other",
 }
 MOVES = {
-    "base": "同花顺行业成员 同花顺概念成员 指数成分权重 中证调样公告",
+    "base": "同花顺行业成员 同花顺概念成员 同花顺个股行业 同花顺个股概念 指数成分权重 中证调样公告",
     "live": "分钟 港股分钟",
     "close": "交易状态 估值 指数估值 筹码分布",
-    "capital": "同花顺个股行业 同花顺个股概念 同花顺行业快照 同花顺概念快照 个股投票 机构参与度",
+    "capital": "个股投票 机构参与度",
 }
 DESTINATION = {name: code for code, names in MOVES.items() for name in names.split()}
 

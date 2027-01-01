@@ -787,7 +787,7 @@ function IndicatorValues({
   );
 }
 
-/** 基本信息只占一行，展开核对人气榜与概念涨幅榜各自的观测日期。 */
+/** 基本信息只占一行，展开核对人气榜与概念日线各自的观测日期。 */
 function StockHeat({ data }: { data: StockOverview }) {
   const [open, setOpen] = useState(false);
   const { item, heat } = data;
@@ -802,7 +802,7 @@ function StockHeat({ data }: { data: StockOverview }) {
         : "暂无数据";
   const summary = concepts
     .slice(0, 3)
-    .map((c) => c.name + (c.rank == null ? "" : " #" + c.rank))
+    .map((c) => c.name)
     .join("　");
   return (
     <>
@@ -810,7 +810,7 @@ function StockHeat({ data }: { data: StockOverview }) {
         type="button"
         className="gl-heat"
         onClick={() => setOpen(true)}
-        aria-label="查看个股人气与概念涨幅排行"
+        aria-label="查看个股人气与概念日线"
       >
         <span>
           个股人气 <b>{position}</b>
@@ -850,21 +850,21 @@ function StockHeat({ data }: { data: StockOverview }) {
         ) : (
           <>
             <div className="gl-line">
-              <strong>所属概念 · 涨幅排行</strong>
-              <small>{heat?.theme_day ?? "暂无同花顺概念快照"}</small>
+              <strong>所属概念 · 日线</strong>
+              <small>{heat?.theme_day ?? "暂无概念日线"}</small>
             </div>
             <p>
-              排名取自同花顺概念快照，仅展示已采集的概念成员。
+              仅展示已采集的概念成员。
               {!heat?.theme_day &&
-                "请在「资金流向与市场情绪」同步同花顺概念快照。"}
+                "请在「收盘行情」同步概念日线。"}
             </p>
             {concepts.length ? (
               <table className="gl-heat-list">
                 <thead>
                   <tr>
                     <th>概念</th>
-                    <th>排名</th>
-                    <th>涨跌幅</th>
+                    <th>收盘</th>
+                    <th>成交额</th>
                     <th>成分日期</th>
                   </tr>
                 </thead>
@@ -872,10 +872,8 @@ function StockHeat({ data }: { data: StockOverview }) {
                   {concepts.map((c) => (
                     <tr key={c.name}>
                       <td>{c.name}</td>
-                      <td>{c.rank ?? "—"}</td>
-                      <td style={{ color: tone(c.change_ratio) }}>
-                        {formatRatioPct(c.change_ratio, true)}
-                      </td>
+                      <td>{c.closing ?? "—"}</td>
+                      <td>{c.amount ?? "—"}</td>
                       <td>{c.member_day}</td>
                     </tr>
                   ))}

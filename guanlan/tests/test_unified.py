@@ -11,6 +11,17 @@ from guanlan.market.windows import ZONE
 
 
 def test_directory():
+    assert set(members("base")["boards"]) >= {
+        "同花顺行业成员",
+        "同花顺概念成员",
+        "同花顺个股行业",
+        "同花顺个股概念",
+    }
+    assert not any(
+        "同花顺" in ds and ds.endswith("快照")
+        for group in GROUPS.values()
+        for ds in group.split()
+    )
     for owner, ds in GROUPS.items():
         assert sorted(
             d for group in NAMES for d in members(group).get(owner, [])
@@ -55,7 +66,14 @@ def test_plan_api(cfg):
             == 422
         )
         assert save(
-            "capital", {"flows": part("六类池"), "boards": part("同花顺行业快照")}
+            "capital",
+            {
+                "flows": part("六类池"),
+                "media": {
+                    **part("个股投票"),
+                    "rules": {"个股投票": {"scope": "stocks", "stocks": ["SH.600519"]}},
+                },
+            },
         ).is_success
         assert save("capital", {}).status_code == 409
         assert (
@@ -84,9 +102,9 @@ def test_plan_api(cfg):
             ]
             assert [p["selection"]["datasets"] for p in payloads] == [
                 ["六类池"],
-                ["同花顺行业快照"],
+                ["个股投票"],
             ]
-            assert "同花顺行业成员" in payloads[-1]["authorization"]["datasets"]
+            assert "同花顺行业成员" not in payloads[-1]["authorization"]["datasets"]
         logs = c.get("plans/capital/logs").json()
         assert [r["id"] for r in logs] == sorted(result.json()["ids"], reverse=True)
         assert all(r["plan_codes"] == ["capital"] for r in logs)
@@ -128,12 +146,12 @@ def test_plan_api(cfg):
                 ]
                 db.execute("UPDATE job SET state='cancelled' WHERE state='queued'")
 
-        # 原板块任务同时采集成员与资金，归入两个计划，全部日志仅出现一次。
+        # 原板块任务同时采集成员与日线，归入两个计划，全部日志仅出现一次。
         with cfg.db() as db:
             db.execute(
-                """UPDATE job SET payload=jsonb_set(payload-'plan_code',
-                '{selection,datasets}', '["同花顺行业成员","同花顺行业快照"]')
-                WHERE schedule_code='boards' AND id=%s""",
+                """UPDATE job SET schedule_code='boards',payload=jsonb_set(payload-'plan_code',
+                '{selection,datasets}', '["同花顺行业成员","同花顺行业日线"]')
+                WHERE id=%s""",
                 (logs[0]["id"],),
             )
         records = c.get("plans/base/logs").json()
@@ -142,8 +160,8 @@ def test_plan_api(cfg):
         assert records[0]["dataset_plans"] == {"同花顺行业成员": "base"}
         workspace = c.get("workspace").json()["jobs"]
         record, = [r for r in workspace if r["id"] == logs[0]["id"]]
-        assert record["plan_codes"] == ["base", "capital"]
-        assert c.get("plans/close/logs").json() == []
+        assert record["plan_codes"] == ["base", "close"]
+        assert c.get("plans/close/logs").json()
 
 
 def test_legacy_and_auction(cfg):

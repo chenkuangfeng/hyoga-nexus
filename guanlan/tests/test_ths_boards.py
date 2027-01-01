@@ -136,7 +136,7 @@ def test_fund_incomplete():
 
 
 def test_ths_pipeline(cfg, monkeypatch):
-    """真实任务、迁移与 API。隔离数据，快照绝不向过去填充，重采替换退榜成员。"""
+    """真实任务、迁移与 API。隔离数据，成员绝不向过去填充，重采替换退榜成员。"""
     from datetime import timedelta
 
     from fastapi.testclient import TestClient
@@ -166,11 +166,14 @@ def test_ths_pipeline(cfg, monkeypatch):
             content = page_html(
                 "绿色电力", "885936", "gn", [("308760", "绿色电力")], count
             )
-            content += (
-                "<dl><dt>涨幅排名</dt><dd>20/390</dd><dt>资金净流入(亿)</dt><dd>0</dd>"
-                "<dt>板块涨幅</dt><dd>-2.1%</dd><dt>涨跌家数</dt><dd>"
-                '<span class="arr-rise-s">13</span><span class="arr-fall-s">20</span></dd></dl>'
-            ).encode("gb18030")
+        elif "/bk_885936/01/" in url:
+            year = int(url.rsplit("/", 1)[1][:4])
+            data = f"{year}0101,10,12,9,11,100,1200"
+            if year == now.year:
+                data = f"{now:%Y%m%d},10,12,9,11,100,1200"
+            content = (
+                f'quotebridge_v4_line_bk_885936_01_{year}({{"data":"{data}"}})'.encode()
+            )
         else:
             raise AssertionError(url)
         return httpx.Response(200, request=httpx.Request(method, url), content=content)
@@ -196,12 +199,12 @@ def test_ths_pipeline(cfg, monkeypatch):
             collection=Selection(
                 source="auto",
                 years=1,
-                datasets=["同花顺行业成员", "同花顺概念快照", "同花顺个股概念"],
-                all_boards=["同花顺行业成员", "同花顺概念快照"],
+                datasets=["同花顺行业成员", "同花顺概念日线", "同花顺个股概念"],
+                all_boards=["同花顺行业成员", "同花顺概念日线"],
                 rules={"同花顺个股概念": {"scope": "stocks", "stocks": ["SH.600519"]}},
             ),
         )
-    for key, plan in [("a", "base"), ("b", "capital"), ("c", "base")]:
+    for key, plan in [("a", "base"), ("b", "capital"), ("c", "base"), ("d", "close")]:
         with cfg.db() as db:
             ids = dispatch(db, plan, key, now, manual=True)
             assert ids
@@ -234,18 +237,15 @@ def test_ths_pipeline(cfg, monkeypatch):
             float(rows[0]["flow_net_yi"]) == 107.10 and rows[1]["flow_net_yi"] is None
         )
         assert rows[0]["flow_leader"] == "测试"
-        assert rows[0]["gain_rank"] == "20/390" and rows[0]["net_yi"] == 0
-        assert (
-            rows[0]["rising"] == 13
-            and rows[0]["falling"] == 20
-            and rows[0]["change_pct"] == -2.1
-        )
+        assert float(rows[0]["closing"]) == 11
+        assert float(rows[0]["amount"]) == 1200
+        assert "gain_rank" not in rows[0]
         assert rows[1]["name"] == "未收录" and rows[1]["code"] == "300888"
         industry = client.get(
             "dragon/boards?symbol=SH.600001&day=" + str(now.date())
         ).json()
         assert [(r["kind"], r["name"]) for r in industry] == [("行业", "半导体")]
-        assert industry[0]["gain_rank"] is None
+        assert industry[0]["closing"] is None
 
 
 def test_concept_pagination_and_missing_page():
@@ -327,3 +327,44 @@ def test_f10_concept_incomplete(fault):
         stock_concepts(
             lambda *a, **kw: httpx.Response(200, content=html.encode()), "SH.600519"
         )
+
+
+def test_retire_snapshots(cfg):
+    """从旧计划升级时仅取消快照任务，保留成员、日线与配置范围。"""
+    from alembic import command
+    from alembic.config import Config
+    from psycopg.types.json import Jsonb
+
+    command.downgrade(Config("alembic.ini"), "050")
+    retired = "同花顺行业快照"
+    kept = ["同花顺个股行业", "同花顺行业日线"]
+    old = {
+        "source": "auto",
+        "years": 1,
+        "datasets": kept + [retired],
+        "all_boards": [retired, kept[1]],
+        "rules": {retired: {"source": "ths"}},
+    }
+    with cfg.db() as db:
+        db.execute(
+            "UPDATE schedule_task SET schedule_config=%s WHERE code='boards'",
+            (Jsonb({"collection": old}),),
+        )
+        for ds in (retired, kept[1]):
+            db.execute(
+                """INSERT INTO job(kind,request_key,payload,state)
+                    VALUES ('collection',%s,%s,'queued')""",
+                (ds, Jsonb({"selection": {"datasets": [ds]}})),
+            )
+    command.upgrade(Config("alembic.ini"), "head")
+    with cfg.db() as db:
+        result = db.execute(
+            "SELECT schedule_config FROM schedule_task WHERE code='boards'"
+        ).fetchone()["schedule_config"]["collection"]
+        assert result["datasets"] == kept
+        assert result["all_boards"] == [kept[1]]
+        assert result["rules"] == {}
+        assert {
+            r["request_key"]: r["state"]
+            for r in db.execute("SELECT request_key,state FROM job")
+        } == {retired: "cancelled", kept[1]: "queued"}

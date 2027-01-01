@@ -204,6 +204,16 @@ export function Configure({
   const rows = groups
     .filter((g) => !extras.includes(g[0]))
     .map((g) => g.find((i) => i.enabled) ?? g.find((i) => !i.wide) ?? g[0]);
+  // 两个方向共享成员名称，独立保留板块范围与股票池授权。
+  const memberName = (r: Draft) => datasetLabel(r.ds).replace("（个股反查）", "");
+  const paired = new Map<string, Draft[]>();
+  for (const r of rows) {
+    const key = memberName(r);
+    paired.set(key, [...(paired.get(key) ?? []), r]);
+  }
+  const visible = [...paired.values()].filter(group =>
+    group.some(r => datasetLabel(r.ds).includes(search))
+  ).flat();
   function scopePicker(r: Draft) {
     const group = variants.get(r.ds)!;
     const wide = group.find((i) => i.wide);
@@ -230,7 +240,7 @@ export function Configure({
         {" "}
         <Select<string[]>
           mode="multiple"
-          aria-label={r.ds + "范围"}
+          aria-label={datasetLabel(r.ds) + "范围"}
           placeholder="选择股票池"
           style={{ width: "100%" }}
           disabled={!r.enabled && !wide}
@@ -271,7 +281,7 @@ export function Configure({
         />
         {r.enabled && value.includes("dragon") && (
           <InputNumber
-            aria-label={r.ds + "龙虎榜交易日数"}
+            aria-label={datasetLabel(r.ds) + "龙虎榜交易日数"}
             prefix="龙虎榜近"
             suffix="个交易日"
             min={1}
@@ -335,7 +345,7 @@ export function Configure({
     if (["ths_industry", "ths_concept"].includes(k))
       return (
         <BoardTargets
-          dataset={r.ds}
+          dataset={datasetLabel(r.ds)}
           label={k.endsWith("industry") ? "行业" : "概念板块"}
           disabled={!r.enabled}
           all={expanded(r)}
@@ -691,14 +701,14 @@ export function Configure({
         pagination={false}
         scroll={{ x: 765, y: 410 }}
         rowKey={(r) => r.owner + r.ds}
-        dataSource={rows.filter((r) => datasetLabel(r.ds).includes(search))}
+        dataSource={visible}
         columns={[
           {
             title: "启用",
             width: 60,
             render: (_, r) => (
               <Checkbox
-                aria-label={r.ds}
+                aria-label={datasetLabel(r.ds)}
                 checked={selected.includes(r)}
                 disabled={needsDirectory(r) || (!r.enabled && !selectable(r))}
                 onChange={(e) => change(r, { enabled: e.target.checked })}
@@ -708,9 +718,13 @@ export function Configure({
           {
             title: "数据集",
             width: 158,
+            onCell: r => {
+              const group = paired.get(memberName(r))!;
+              return { rowSpan: group[0] === r ? group.length : 0 };
+            },
             render: (_, r) => (
               <>
-                {datasetLabel(r.ds)}{" "}
+                {memberName(r)}{" "}
                 {!r.legacy && !catalog.options[r.ds]?.auto?.length && (
                   <Tag>暂不支持联网</Tag>
                 )}
@@ -725,7 +739,8 @@ export function Configure({
               r.wide || r.legacy ? (
                 scopePicker(r)
               ) : catalog.target_kinds?.[r.ds] ? (
-                targetPicker(r, catalog.target_kinds[r.ds])
+                <>{paired.get(memberName(r))!.length > 1 && <div>按板块采集</div>}
+                {targetPicker(r, catalog.target_kinds[r.ds])}</>
               ) : catalog.public.includes(r.ds) ? (
                 base ? (
                   "公共数据 · 全量"
@@ -734,6 +749,7 @@ export function Configure({
                 )
               ) : (
                 <Space direction="vertical" style={{ width: "100%" }}>
+                  {paired.get(memberName(r))!.length > 1 && <span>按个股反查</span>}
                   {scopePicker(r)}
                   {r.enabled && r.pools?.includes("rotation") && (
                     <Typography.Text type="secondary">
@@ -778,7 +794,7 @@ export function Configure({
                 <span>同花顺（固定）</span>
               ) : catalog.eastmoney_routes?.[r.ds] && !r.legacy ? (
                 <Select
-                  aria-label={r.ds + "来源"}
+                  aria-label={datasetLabel(r.ds) + "来源"}
                   style={{ width: "100%" }}
                   disabled={
                     !selected.includes(r) ||
@@ -797,7 +813,7 @@ export function Configure({
                 <Select
                   style={{ width: "100%" }}
                   disabled={!selected.includes(r) || r.legacy}
-                  aria-label={r.ds + "来源"}
+                  aria-label={datasetLabel(r.ds) + "来源"}
                   value={r.source}
                   options={Object.keys(catalog.options[r.ds] ?? {})
                     .filter(

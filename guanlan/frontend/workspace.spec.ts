@@ -1117,7 +1117,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(indicators).toContainText("日K · 2026-12-24");
   await expect(page.getByText(/数据日期 2026-12-25 · 快照/)).toBeVisible();
   await expect(page.locator(".gl-price strong")).toHaveText("421.800");
-  const heat = page.getByRole("button", { name: "查看个股人气与概念涨幅排行" });
+  const heat = page.getByRole("button", { name: "查看个股人气与概念日线" });
   await expect(heat).toContainText("第 7 名");
   await heat.click();
   await expect(page.getByRole("dialog")).toContainText("港股人气榜");

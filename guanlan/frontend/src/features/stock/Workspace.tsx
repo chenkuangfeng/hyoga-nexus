@@ -29,7 +29,6 @@ import {
   seatLabels,
   seatStudy,
   seatWeights,
-  mean,
 } from "./decision";
 import { Quant, Validation } from "./Validation";
 import "./workspace.css";
@@ -427,17 +426,11 @@ export function Workspace({
       >
         {data.heat?.concepts.map((c) => (
           <Tag key={c.name}>
-            {c.name} · {c.rank ?? "—"} 名
+            {c.name} · 收盘 {c.closing ?? "—"}
           </Tag>
         ))}
         <p>
-          行业 {industry ?? "未识别"}　同业涨幅均值{" "}
-          {fmt(
-            mean(
-              (peers.data?.members ?? []).flatMap((r) => r.change_pct ?? []),
-            ),
-          )}
-          %
+          行业 {industry ?? "未识别"}　已观测成员 {peers.data?.members?.length ?? "—"}
         </p>
         <Table
           size="small"
@@ -446,10 +439,10 @@ export function Workspace({
           columns={[
             { title: "行业", dataIndex: "subject" },
             {
-              title: "涨跌幅",
-              dataIndex: "change_pct",
+              title: "成交额",
+              dataIndex: "amount",
               defaultSortOrder: "descend",
-              sorter: (a, b) => a.change_pct - b.change_pct,
+              sorter: (a, b) => a.amount - b.amount,
             },
           ]}
         />

@@ -109,7 +109,7 @@ def test_protocols():
         row = next(func(lambda *a, data=data, **k: response(data), "利润表", *args))
         assert row["revenue"] == 100 and row["report_id"] == "SH.600519/2025-12-31"
 
-    assert len(OWNER) == 105
+    assert len(OWNER) == 103
     for ds in OWNER:
         assert set(SCHEMA[ds]["keys"]) <= set(SCHEMA[ds]["fields"]) | {"adjust"}
 
@@ -804,7 +804,7 @@ def test_adjust_factor_catalog_and_prices():
     choices = query.catalog()
     assert "日历" in choices["online_groups"]["reference"]
     assert "复权因子" in choices["online_groups"]["prices"]
-    assert len(set().union(*choices["online_groups"].values())) == 95
+    assert len(set().union(*choices["online_groups"].values())) == 93
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]

@@ -51,7 +51,7 @@ def router(authenticated):
             data["breadth"] = read(
                 "市场汇总", "universe_id,up,down,amount,limit_up,limit_down"
             )
-            data["boards"] = read("同花顺行业快照", "subject,amount_yi AS amount,change_pct", source.day)
+            data["boards"] = read("同花顺行业日线", "subject,amount,closing", source.day)
             data["hot"] = [
                 {**{k:r[k] for k in ("business_date","provider","security_id","pool","industry","streak")},
                  "stamp":r["business_date"], "reason":r["theme"]}

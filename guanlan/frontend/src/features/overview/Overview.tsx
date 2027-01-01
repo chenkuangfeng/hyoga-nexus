@@ -16,7 +16,7 @@ import { Bars, sums } from "../shared/Charts";
 import { usePanel } from "./data";
 import { Activity } from "./Activity";
 
-/** 总览日期与市场显式传入每个卡片，历史板块只查同日成员。 */
+/** 总览日期与市场显式传入每个卡片，历史板块只查截至选中日的成员。 */
 export function Overview({ active }: { active: boolean }) {
   const [market, setMarket] = useState("SH"),
     [date, setDate] = useState(""),
@@ -38,7 +38,7 @@ export function Overview({ active }: { active: boolean }) {
   const d = marketData.data;
   const summary = d?.breadth?.filter((r) => r.stamp === d.day).at(-1);
   const boards = (d?.boards ?? [])
-    .filter((r) => r.change_pct != null)
+    .filter((r) => r.amount != null)
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 12);
   const capital = (flows.data?.flows ?? []).filter((x) => x.net != null);
@@ -126,7 +126,7 @@ export function Overview({ active }: { active: boolean }) {
                     flex:
                       Math.max(0.3, b.amount / (boards[0].amount || 1)) +
                       " 1 22%",
-                    background: b.change_pct < 0 ? "#15978030" : "#db625730",
+                    background: "#478bd520",
                   }}
                   onClick={() =>
                     setDrawer({ title: b.subject, board: b.subject })
@@ -134,8 +134,7 @@ export function Overview({ active }: { active: boolean }) {
                 >
                   {b.subject}
                   <br />
-                  {b.change_pct > 0 ? "+" : ""}
-                  {b.change_pct}%
+                  收盘 {b.closing ?? "—"}
                 </button>
               ))}
             </div>
@@ -212,7 +211,7 @@ export function Overview({ active }: { active: boolean }) {
         {drawer?.board && members.data?.member_coverage === "partial" && (
           <Alert
             type="info"
-            message="仅列出同日已观测的个股，未覆盖完整行业。"
+            message="仅列出截至该日已观测的个股，未覆盖完整行业。"
           />
         )}
         {drawer?.board && members.data?.member_coverage === "conflict" && (
@@ -224,13 +223,13 @@ export function Overview({ active }: { active: boolean }) {
         {drawer?.board &&
           !members.isLoading &&
           !members.data?.members?.length && (
-            <Empty description="暂无同日成分记录" />
+            <Empty description="暂无成分记录" />
           )}
         {drawer?.board &&
           members.data?.members?.map((r) => (
             <p key={r.record_id + (r.board_code ?? "")}>
               {r.record_id}　{r.name ?? "—"}{"　"}
-              {r.change_pct == null ? "—" : r.change_pct + "%"}
+              {r.business_date}
               {r.method === "reverse" && <Tag>个股反查</Tag>}
             </p>
           ))}

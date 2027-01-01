@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api";
 
 type Member = {
+  business_date: string;
   stock_code: string;
   name: string | null;
   board_code: string | null;
@@ -10,13 +11,13 @@ type Member = {
 };
 const labels = { direct: "整板正查", reverse: "个股反查", both: "双向确认" };
 const messages = {
-  partial: "只覆盖当日已采集的股票，无法确定完整板块名单。",
+  partial: "只覆盖截至该日已采集的股票，无法确定完整板块名单。",
   conflict: "正反查结果或板块代码存在差异，按来源列出，未确认完整性。",
-  complete: "当日有整板正查名单。",
-  empty: "当日授权范围内暂无成员。",
+  complete: "截至该日有整板正查名单。",
+  empty: "授权范围内暂无成员。",
 };
 
-/** 只读当天的同花顺观测。区分个股反查与完整名单。 */
+/** 只读截至该日的同花顺观测。区分个股反查与完整名单。 */
 export function BoardMembers({
   board,
   day,
@@ -69,6 +70,7 @@ export function BoardMembers({
                 hideOnSinglePage: true,
               }}
               columns={[
+                { title: "观测日期", dataIndex: "business_date" },
                 { title: "股票代码", dataIndex: "stock_code" },
                 { title: "名称", render: (_, r) => r.name ?? "—" },
                 {
@@ -79,7 +81,7 @@ export function BoardMembers({
               ]}
             />
           ) : (
-            <Empty description="没有同日记录" />
+            <Empty description="暂无成员记录" />
           )}
         </>
       )}

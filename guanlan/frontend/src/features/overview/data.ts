@@ -90,7 +90,7 @@ export type Data = {
     security_id: string;
     streak: number;
   }[];
-  boards?: { subject: string; amount: number; change_pct: number }[];
+  boards?: { subject: string; amount: number; closing: number | null }[];
   flows?: { security_id: string; bucket: string; net: number }[];
   indexes?: {
     stamp: string;
@@ -112,7 +112,7 @@ export type Data = {
   members?: {
     name: string | null;
     record_id: string;
-    change_pct: number | null;
+    business_date: string;
     method?: string;
     board_code?: string;
   }[];

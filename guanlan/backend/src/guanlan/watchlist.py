@@ -518,24 +518,32 @@ def _stock_heat(db: Connection, symbol: str) -> dict:
         (f"eastmoney_hot_{market}", today, symbol),
     ).fetchone()
     day = db.execute(
-        """SELECT max(business_date) AS day FROM public_ths_concept_snapshot
-           WHERE provider='ths' AND business_date <= %s""", (today,),
+        """SELECT max(business_date) AS day FROM public_ths_concept_daily
+           WHERE provider='ths' AND business_date <= %s""",
+        (today,),
     ).fetchone()["day"]
     from .collection.relations import relations
 
-    observed = relations(db,"概念",date.min,today,latest=True,local=True,stock_code=code)
-    quotes = {(row["subject"],row["board_code"]):row for row in db.execute(
-        """SELECT subject,board_code,
-                  CASE WHEN gain_rank ~ '^[0-9]+/[0-9]+$'
-                       THEN split_part(gain_rank,'/',1)::integer END AS rank,
-                  change_pct / 100 AS change_ratio
-           FROM public_ths_concept_snapshot WHERE provider='ths' AND business_date=%s""",(day,)
-    )}
-    concepts=[]
+    observed = relations(
+        db, "概念", date.min, today, latest=True, local=True, stock_code=code
+    )
+    quotes = {
+        (row["subject"], row["board_code"]): row
+        for row in db.execute(
+            """SELECT subject,board_code,closing,amount
+           FROM public_ths_concept_daily WHERE provider='ths' AND business_date=%s""",
+            (day,),
+        )
+    }
+    concepts = []
     for row in observed:
-        quote = quotes.get((row["subject"],row["board_code"]),{}) if row["board_code"] else {}
-        concepts.append({"name": row["subject"],"member_day": row["business_date"],"rank": quote.get("rank"),"change_ratio": quote.get("change_ratio")})
-    concepts.sort(key=lambda r:(r["rank"] is None,r["rank"],r["name"]))
+        quote = (
+            quotes.get((row["subject"], row["board_code"]), {})
+            if row["board_code"]
+            else {}
+        )
+        concepts.append({"name": row["subject"],"member_day": row["business_date"],"closing": quote.get("closing"),"amount": quote.get("amount")})
+    concepts.sort(key=lambda r:r["name"])
     return {"popularity": rank, "theme_day": day, "concepts": concepts}
 
 

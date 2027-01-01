@@ -62,7 +62,17 @@ def test_bidirectional(cfg):
             _concept(db, s, old, "绿色电力", "308760")
         assert len(member_snapshot(db, "概念", "绿色电力", old)["members"]) == 2
         _concept(db, "SH.600001", day, "其他", None)
-        assert member_snapshot(db, "概念", "绿色电力", day)["coverage"] == "empty"
+        recent = member_snapshot(db, "概念", "绿色电力", day)
+        from guanlan.dragon.boards import board_evidence
+
+        (evidence,) = board_evidence(db, "SH.600002", day)
+        assert evidence["member_day"] == old
+        assert evidence["closing"] is None
+        assert "gain_rank" not in evidence
+        assert recent["coverage"] == "partial"
+        assert [(r["symbol"], r["business_date"]) for r in recent["members"]] == [
+            ("SH.600002", old)
+        ]
         assert board_members(db, day)["概念成员 · 绿色电力"] == {"SH.600002"}
         assert board_members(db, old)["概念成员 · 绿色电力"] == {
             "SH.600001",

@@ -231,19 +231,6 @@ def extract(call, ds, start, end, cache, symbols=()):
     for name in cache.get("targets", {}).get(scope, DEFAULTS[scope]):
         if ds.endswith("成员"):
             rows = _members(call, kind, name, cache)
-        elif ds.endswith("快照"):
-            page, code, quote = _detail(call, kind, name, cache)
-            if kind == "industry" and "ths_leaders" not in cache:
-                try:
-                    cache["ths_leaders"] = ths_observations.industry_leaders(
-                        _html(call, "thshy/", "thshy/")
-                    )
-                except httpx.NetworkError:
-                    cache["ths_leaders"] = {}
-            leader = (
-                cache.get("ths_leaders", {}).get(code) if kind == "industry" else None
-            )
-            rows = [ths_observations.snapshot(page, code, quote, leader)]
         else:
             rows = _history(call, kind, name, start, end, cache)
         for row in rows:

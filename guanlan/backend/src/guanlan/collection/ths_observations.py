@@ -69,58 +69,6 @@ def stock_concepts(call, symbol: str) -> dict:
     }
 
 
-def industry_leaders(page: BeautifulSoup) -> dict[str, str]:
-    """首页可能只列部分行业。按表头及行业代码提取明确标注的领涨股。"""
-    result = {}
-    for table in page.select("table"):
-        fields = [x.get_text(strip=True) for x in table.select("thead th")]
-        if "板块" not in fields or "领涨股" not in fields:
-            continue
-        for row in table.select("tbody tr"):
-            cells = row.select("td")
-            if len(cells) != len(fields):
-                continue
-            board = cells[fields.index("板块")].select_one("a[href]")
-            match = (
-                re.search(r"/thshy/detail/code/(\d{6})/", board["href"])
-                if board
-                else None
-            )
-            if match:
-                result[match[1]] = cells[fields.index("领涨股")].get_text(strip=True)
-    return result
-
-
-def snapshot(page: BeautifulSoup, code: str, quote: str, leader: str | None) -> dict:
-    """只投影详情页原值。涨幅排名保存分母，不当作热度，净额使用亿元。"""
-    result = {"详情代码": code, "指数代码": quote, "领涨股": leader}
-    for label in page.select("dt"):
-        name = label.get_text(strip=True)
-        dd = label.find_next_sibling("dd")
-        if not dd:
-            continue
-        if name == "涨跌家数":
-            for selector, key in (
-                (".arr-rise-s", "上涨家数"),
-                (".arr-fall-s", "下跌家数"),
-            ):
-                cell = dd.select_one(selector)
-                if cell and cell.get_text(strip=True).isdigit():
-                    result[key] = cell.get_text(strip=True)
-        elif name in (
-            "板块涨幅",
-            "涨幅排名",
-            "资金净流入(亿)",
-            "成交额(亿)",
-            "成交量(万手)",
-        ):
-            result[name] = dd.get_text(strip=True)
-    rank = re.fullmatch(r"(\d+)/(\d+)", result.get("涨幅排名", ""))
-    if not rank or not 0 < int(rank[1]) <= int(rank[2]):
-        raise ValueError("incomplete")
-    return result
-
-
 def stock_industry(call, symbol: str) -> dict:
     """从 F10 行业对比页读取原始层级。二级行可缺失，路径冲突时拒收。"""
     page = _f10(call, symbol, "field")

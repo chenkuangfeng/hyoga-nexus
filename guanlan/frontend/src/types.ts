@@ -205,8 +205,8 @@ export interface StockOverview {
     concepts: {
       name: string;
       member_day: string;
-      rank: number | null;
-      change_ratio: number | null;
+      closing: number | null;
+      amount: number | null;
     }[];
   };
   minutes?: CollectedFact[];

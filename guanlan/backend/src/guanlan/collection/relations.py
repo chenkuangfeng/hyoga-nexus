@@ -75,7 +75,7 @@ def relations(
         ), whole AS (
             SELECT * FROM raw_full WHERE NOT %(latest)s OR business_date=newest
         ), raw_stock AS (
-            SELECT *,max(business_date) OVER (PARTITION BY symbol) AS newest
+            SELECT symbol,business_date,{"sector_l2" if kind=="行业" else "extra"},max(business_date) OVER (PARTITION BY symbol) AS newest
             FROM {table_name(reverse)}
             WHERE provider='ths' AND symbol=ANY(%(symbols)s::text[])
               AND business_date BETWEEN %(from)s AND %(to)s
@@ -121,8 +121,8 @@ def relations(
 def member_snapshot(
     db: Connection, kind: Kind, subject: str, day: date, code: str | None = None
 ) -> dict:
-    """同日同板的可见成员。明示局部覆盖，不把无法映射的名称强配给指定代码。"""
-    rows = relations(db, kind, day, day, subject=subject)
+    """截至指定日的可见成员。明示局部覆盖，不把无法映射的名称强配给指定代码。"""
+    rows = relations(db, kind, date.min, day, latest=True, subject=subject)
     if code:
         rows = [r for r in rows if r["board_code"] == code]
     methods = {r["method"] for r in rows}

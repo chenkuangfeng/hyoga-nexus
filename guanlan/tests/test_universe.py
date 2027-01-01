@@ -533,9 +533,8 @@ def test_board_plans_keep_independent_directory_scopes(cfg):
     with cfg.db() as db:
         update("base", ["同花顺行业成员", "同花顺概念成员"], ["同花顺行业成员"])
         update("close", ["同花顺概念日线"], ["同花顺概念日线"])
-        update("capital", ["同花顺行业快照"], ["同花顺行业快照"])
         update("close", ["同花顺概念日线"], [])
         saved = db.execute("SELECT schedule_config FROM schedule_task WHERE code='boards'").fetchone()
         plan = saved["schedule_config"]["collection"]
-        assert universe.full_boards(plan) == {"同花顺行业成员", "同花顺行业快照"}
+        assert universe.full_boards(plan) == {"同花顺行业成员"}
         assert plan["targets"]["ths_concept"] == ["人工智能"]
