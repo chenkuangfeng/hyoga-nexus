@@ -39,6 +39,7 @@ from . import (
     universe,
 )
 from .catalog import (
+    EASTMONEY_ROUTES,
     DERIVED,
     OWNER,
     OWNERS,
@@ -1771,7 +1772,7 @@ def run(cfg, task):
             windowed = recurring and ds in scheduled_days
             api = tushare.interface(ds, market)
             prefer = (
-                configured and plan["source"] == "auto" and api
+                configured and ds not in EASTMONEY_ROUTES and plan["source"] == "auto" and api
                 and market in tushare.MARKETS[ds].split() and time.monotonic() >= ts_unavailable.get(api, 0)
             )
             bulk = (

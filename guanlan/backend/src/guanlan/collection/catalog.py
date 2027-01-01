@@ -15,6 +15,12 @@ from .public_catalog import DATASETS, DEFAULTS
 
 BOARD_KINDS = {n: d.scope for n, d in DATASETS.items() if d.scope in {"industry", "concept"}}
 
+# 线上固定上游。AKShare 仅作为东方财富成员、日线和资金接口的调用适配器。
+EASTMONEY_ROUTES = {
+    **dict.fromkeys(BOARD_KINDS, "akshare"),
+    **dict.fromkeys(("板块目录", "热门题材榜", "题材龙头", "六类池", "龙虎榜", "席位"), "eastmoney"),
+}
+
 GROUPS = {
     # 保留各数据集原本的主计划，扩展授权仅由全市场计划显式选择。
     "universe": "日线 复权因子 交易状态 估值 股本 指标 资金分档",
@@ -100,9 +106,8 @@ FEEDS = {
         "利率曲线": STOCK,
         "宏观发布": STOCK,
     },
-    "sina": {"行业成员": "SH", "概念成员": "SH", "盘口快照": STOCK, "行情快照": STOCK, "日线": STOCK, "分钟": STOCK, **dict.fromkeys(STATEMENTS, STOCK)},
+    "sina": {"盘口快照": STOCK, "行情快照": STOCK, "日线": STOCK, "分钟": STOCK, **dict.fromkeys(STATEMENTS, STOCK)},
     "ths": {
-        **dict.fromkeys(("板块目录", "行业成员", "概念成员", "行业日线", "概念日线"), "SH"),
         **dict.fromkeys(STATEMENTS, STOCK),
     },
     "baostock": dict.fromkeys(
@@ -261,6 +266,8 @@ class Selection(TaskScope, extra="forbid"):
 
 def markets(provider: str, ds: str) -> list[str]:
     """本地文件也按数据字典区分 A 股和港股特有项目。"""
+    if ds in EASTMONEY_ROUTES and provider not in ("auto", "csv", EASTMONEY_ROUTES[ds]):
+        return []
     if ds in DERIVED and provider == "local":
         return ALL.split()
     if ds in DERIVED and provider in FEEDS:
@@ -359,11 +366,9 @@ def candidates(source: str, ds: str, market: str, *, prefer_tushare=False) -> li
     """按供应商优先级返回该市场可执行的来源。"""
     if ds in DERIVED and source != "csv":
         return ["local"] if market in available_markets(source, ds) else []
-    if source == "auto" and ds == "板块目录":
-        return ["eastmoney"] if market in available_markets("eastmoney", ds) else []
-    if source == "auto" and ds in BOARD_KINDS:
-        # 目录与分析都按东财分类。其他来源只在用户显式指定时使用。
-        return ["akshare"] if market in available_markets("akshare", ds) else []
+    if ds in EASTMONEY_ROUTES and source != "csv":
+        route = EASTMONEY_ROUTES[ds]
+        return [route] if market in available_markets(source, ds) else []
     # 东财日线包含成交额、换手率、振幅与涨跌幅，优先于基础价格源。
     providers = [p for p in FEEDS if p not in licensed.NAMES] if source == "auto" else [source]
     if source == "auto" and ds == "日线":

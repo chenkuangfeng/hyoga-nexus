@@ -9,6 +9,7 @@ from .. import warehouse
 from ..market.windows import ZONE, start_date
 from .boards import subjects
 from .catalog import (
+    EASTMONEY_ROUTES,
     GROUPS,
     OWNER,
     OWNERS,
@@ -45,18 +46,11 @@ def catalog(db=None):
         end = datetime.now(ZONE).date()
         for name, kind in universe.MEMBERS.items():
             choices[kind] = universe.directory(db, {"datasets": [name]}, end).get(name, [])
-            choices["ths_" + kind] = [
-                r["name"] for r in db.execute(
-                    """SELECT DISTINCT name FROM board_catalog WHERE taxonomy='ths' AND group_type=%s
-                       AND business_date=(SELECT max(business_date) FROM board_catalog
-                           WHERE taxonomy='ths' AND group_type=%s AND business_date<=%s)
-                       AND nullif(trim(name),'') IS NOT NULL ORDER BY name""", (kind, kind, end)
-                )
-            ]
 
     return {
         "layers": {ds: layer(ds) for ds in OWNER},
         "names": SOURCES,
+        "eastmoney_routes": EASTMONEY_ROUTES,
         "auto_routes": {
             ds: {m: candidates("auto", ds, m, prefer_tushare=preferred) for m in available_markets("auto", ds)}
             for ds in OWNER

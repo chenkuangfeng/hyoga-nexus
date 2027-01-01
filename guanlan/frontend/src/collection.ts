@@ -17,6 +17,7 @@ export interface Selection extends TaskScope {
 
 export interface Catalog {
   layers?: Record<string,number>;
+  eastmoney_routes?: Record<string, string>;
   auto_routes?: Record<string, Record<string, string[]>>;
   target_choices?: Record<string, string[]>;
   target_defaults?: Record<string, string[]>;

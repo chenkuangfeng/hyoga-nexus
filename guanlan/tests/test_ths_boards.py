@@ -4,8 +4,7 @@ from datetime import date, datetime
 
 import httpx
 import pytest
-from guanlan import jobs, schedules
-from guanlan.collection import engine, query, ths_boards
+from guanlan.collection import query, ths_boards
 from guanlan.collection.catalog import Selection, candidates
 from guanlan.market.windows import ZONE
 
@@ -49,61 +48,21 @@ def test_concept_line():
     assert candidates("auto", "板块目录", "SH") == ["eastmoney"]
 
 
-def test_qualified_members(cfg, monkeypatch):
-    """同花顺成员只落完整名单；分页被拒的板块不覆盖其他股票。"""
-    codes = [("881121", "半导体"), ("881169", "贵金属")]
-
-    def request(self, method, url, **kwargs):
-        req = httpx.Request(method, url)
-        if "/page/2/" in url:
-            return httpx.Response(401, request=req)
-        if url.endswith("/881121/"):
-            data = page_html(
-                "半导体",
-                "881121",
-                "thshy",
-                codes,
-                20,
-                '<span class="page_info">1/2</span>',
-            )
-        elif url.endswith("/881169/"):
-            data = page_html("贵金属", "881169", "thshy", codes)
-        else:
-            assert url.endswith("/308760/")
-            data = page_html("绿色电力", "885936", "gn", [("308760", "绿色电力")])
-        return httpx.Response(200, request=req, content=data)
-
-    monkeypatch.setattr(engine.CollectionClient, "request", request)
-    monkeypatch.setattr(engine, "reserve", lambda *_: True)
-    for owner, ds in [("reference", "板块目录"), ("boards", "行业成员")]:
-        with cfg.db() as db:
-            schedules.update_task(
-                db,
-                owner,
-                collection=Selection(
-                    source="ths",
-                    years=1,
-                    datasets=[ds],
-                    targets={"industry": ["贵金属", "半导体"]},
-                ),
-            )
-            job = engine.enqueue(
-                db, owner, ds, "manual", operation="history", now=datetime.now(ZONE)
-            )
-        assert jobs.run_one(cfg)
-        with cfg.db() as db:
-            state = db.execute(
-                "SELECT state,result FROM job WHERE id=%s", (job,)
-            ).fetchone()
-            if ds == "板块目录":
-                assert state["state"] == "succeeded", state
-                options = query.catalog(db)["target_choices"]
-                assert set(options["ths_industry"]) == {"贵金属", "半导体"}
-                assert options["industry"] == []
-            else:
-                assert state["state"] == "partial", state
-                assert state["result"][1]["error"] == "source_rejected"
-                assert query.records(db, ds, "", None, None, 1)["total"] == 2
+@pytest.mark.parametrize("ds", "板块目录 行业成员 概念成员 行业日线 概念日线 行业资金历史 概念资金历史 热门题材榜 题材龙头 六类池 龙虎榜 席位".split())
+def test_fixed_eastmoney(ds):
+    """自动和手选共用东财路由，旧计划及逐项覆盖都不能切换分类。"""
+    route = "akshare" if ds.startswith(("行业", "概念")) else "eastmoney"
+    catalog = query.catalog()
+    assert catalog["eastmoney_routes"][ds] == route
+    assert set(catalog["options"][ds]) - {"csv"} == {"auto", route}
+    for source in ("auto", route):
+        assert candidates(source, ds, "SH", prefer_tushare=True) == [route]
+    for source in ("ths", "sina", "tushare_pro"):
+        assert not candidates(source, ds, "SH")
+        with pytest.raises(ValueError, match="invalid_input"):
+            Selection(source=source, years=1, datasets=[ds])
+        with pytest.raises(ValueError, match="invalid_input"):
+            Selection(source="auto", years=1, datasets=[ds], rules={ds: {"source": source, "years": 1}})
 
 
 def test_bad_page():

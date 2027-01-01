@@ -345,11 +345,8 @@ export function Configure({
           disabled={!r.enabled}
           all={expanded(r)}
           canUseDirectory={canExpand(r)}
-          ths={r.source === "ths"}
-          directory={
-            catalog.target_choices?.[r.source === "ths" ? "ths_" + k : k]
-          }
-          examples={r.source === "ths" ? [] : examples[k]}
+          directory={catalog.target_choices?.[k]}
+          examples={examples[k]}
           selected={values(k)}
           onAll={(value) =>
             setFull((prev) =>
@@ -775,31 +772,50 @@ export function Configure({
           {
             title: "数据来源",
             width: 185,
-            render: (_, r) => (
-              <Select
-                style={{ width: "100%" }}
-                disabled={!selected.includes(r) || r.legacy}
-                aria-label={r.ds + "来源"}
-                value={r.source}
-                options={Object.keys(catalog.options[r.ds] ?? {})
-                  .filter(
-                    (v) =>
-                      v !== "csv" &&
-                      (r.owner !== "quotes" || ["auto", "tencent"].includes(v)),
-                  )
-                  .map((value) => ({
-                    value,
-                    label: catalog.names[value],
-                    disabled:
-                      sources?.options.disabled.includes(value) ||
-                      !!(
-                        sources?.licensed?.[value] &&
-                        !sources.licensed[value].configured
-                      ),
-                  }))}
-                onChange={(source) => change(r, { source })}
-              />
-            ),
+            render: (_, r) =>
+              catalog.eastmoney_routes?.[r.ds] && !r.legacy ? (
+                <Select
+                  aria-label={r.ds + "来源"}
+                  style={{ width: "100%" }}
+                  disabled={
+                    !selected.includes(r) ||
+                    !!catalog.options[r.ds]?.[r.source!]?.length
+                  }
+                  value={
+                    catalog.options[r.ds]?.[r.source!]?.length
+                      ? "auto"
+                      : undefined
+                  }
+                  placeholder="旧来源已停用，请重选"
+                  options={[{ value: "auto", label: "东方财富（固定）" }]}
+                  onChange={(source) => change(r, { source })}
+                />
+              ) : (
+                <Select
+                  style={{ width: "100%" }}
+                  disabled={!selected.includes(r) || r.legacy}
+                  aria-label={r.ds + "来源"}
+                  value={r.source}
+                  options={Object.keys(catalog.options[r.ds] ?? {})
+                    .filter(
+                      (v) =>
+                        v !== "csv" &&
+                        (r.owner !== "quotes" ||
+                          ["auto", "tencent"].includes(v)),
+                    )
+                    .map((value) => ({
+                      value,
+                      label: catalog.names[value],
+                      disabled:
+                        sources?.options.disabled.includes(value) ||
+                        !!(
+                          sources?.licensed?.[value] &&
+                          !sources.licensed[value].configured
+                        ),
+                    }))}
+                  onChange={(source) => change(r, { source })}
+                />
+              ),
           },
           {
             title: "年限",
@@ -880,7 +896,11 @@ export function Configure({
                   ([market, providers]) =>
                     market +
                     " " +
-                    providers.map((k) => catalog.names[k] ?? k).join(" → "),
+                    (catalog.eastmoney_routes?.[r.ds]
+                      ? "东方财富"
+                      : providers
+                          .map((k) => catalog.names[k] ?? k)
+                          .join(" → ")),
                 )
                 .join(" / ")}
             </div>
