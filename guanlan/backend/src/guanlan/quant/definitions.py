@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..market.windows import ZONE, cutoff
 from ..service import audit
 from .configuration import Dataset, Experiment, Learning, ModelOptions
+from .failed_runs import mark_deletable
 from .preference import RUBRIC, prioritize
 from .universe import freeze_pool
 
@@ -87,19 +88,21 @@ def register(api, authenticated):
                 "SELECT * FROM quant_plan WHERE params->'learning'->>'batch' IS NOT NULL ORDER BY updated_at DESC"
             ).fetchall(),
             "rubric": RUBRIC,
-            "runs": prioritize(
-                db.execute("""SELECT e.id,e.state,jsonb_build_object('params',jsonb_build_object(
-          'end',e.request->'params'->'end','learning',jsonb_build_object(
+            "runs": mark_deletable(
+                db,
+                prioritize(
+                    db.execute("""SELECT e.id,e.state,jsonb_build_object('params',jsonb_build_object(
+          'kind','market','end',e.request->'params'->'end','learning',jsonb_build_object(
           'series',e.request->'params'->'learning'->'series','algorithm',e.request->'params'->'learning'->'algorithm',
           'batch',(e.request->'params'->'learning'->'batch')-'values'-'pool'))) request,
-          e.error,e.created_at,e.finished_at,m.active,live.id live_id,
+          e.error,e.created_at,e.finished_at,m.id model_id,m.active,live.id live_id,
           e.result->'progress' progress,e.result->'completed' completed,e.result->'passed' passed,
           e.result->'rank_ic' rank_ic,e.result->'icir' icir,e.result->'accuracy' accuracy,e.result->'mae' mae,
           e.result#>'{evaluation,periods}' periods,e.result#>'{evaluation,portfolio,monthly}' months,
           e.result#>'{evaluation,portfolio,blocked}' blocked,
           jsonb_array_length(e.result#>'{evaluation,portfolio,curve}') trade_days,
           e.result#>>'{evaluation,identity}' evaluation_id,
-          e.result->>'target' target,e.result#>'{evaluation,auc}' auc,
+          e.request#>>'{params,learning,target}' target,e.result#>'{evaluation,auc}' auc,
           e.result#>'{evaluation,brier}' brier,e.result#>'{evaluation,multi_brier}' multi_brier,
           e.result#>'{evaluation,mae_skill}' mae_skill,e.result#>'{evaluation,hit_rate}' hit_rate,
           e.result#>'{evaluation,ic}' ic,e.result#>'{evaluation,icir}' pearson_ir,
@@ -111,7 +114,8 @@ def register(api, authenticated):
           FROM quant_experiment e LEFT JOIN quant_model m USING(id)
           LEFT JOIN quant_model live ON live.active AND live.scope=m.scope
           WHERE e.request->'params'->>'kind'='market' AND e.request->'params'->'learning'->>'batch' IS NOT NULL ORDER BY e.id DESC""").fetchall(),
-                max_drawdown / 100,
+                    max_drawdown / 100,
+                ),
             ),
         }
 
@@ -187,7 +191,7 @@ def register(api, authenticated):
     def retry(job: int, groups: list[str], db: Connection = authenticated):
         """补训复用原快照，未选择的组从该版本继承，禁止混合不同样本区间。"""
         row = db.execute(
-            """SELECT request,result FROM quant_experiment WHERE id=%s AND state='done' AND request->'params'->>'kind'='market'""",
+            """SELECT request,result FROM quant_experiment WHERE id=%s AND state='done' AND request->'params'->>'kind'='market' FOR SHARE""",
             (job,),
         ).fetchone()
         if (

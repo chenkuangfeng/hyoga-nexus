@@ -10,6 +10,7 @@ from ..market.windows import ZONE, cutoff
 from ..service import audit
 from .configuration import Dataset, Experiment, Learning
 from .factors import BASE, known, registry
+from .failed_runs import delete_failed, mark_deletable
 from .signals import contract
 from .templates import TEMPLATES
 from .universe import freeze_pool
@@ -30,7 +31,7 @@ def router(authenticated):
     @api.get("")
     def directory(db: Connection = authenticated):
         rows = db.execute(
-            """SELECT id,state,created_at,request,error, result->'progress' progress FROM quant_experiment ORDER BY id DESC LIMIT 100"""
+            """SELECT id,state,created_at,request,error, result->'progress' progress,result->'completed' completed FROM quant_experiment ORDER BY id DESC LIMIT 100"""
         ).fetchall()
 
         models = db.execute(
@@ -62,7 +63,7 @@ def router(authenticated):
                   WHERE request->>'dataset'=d.id::text ORDER BY id DESC LIMIT 1
                 ) p ON true WHERE d.kind='数据集' ORDER BY d.id DESC"""
             ).fetchall(),
-            "jobs": rows,
+            "jobs": mark_deletable(db, rows),
             "models": models,
             "base": BASE,
             "plans": db.execute("SELECT * FROM quant_plan ORDER BY name").fetchall(),
@@ -216,6 +217,11 @@ def router(authenticated):
         if not row:
             raise HTTPException(404, "quant_missing")
         return row
+
+    @api.delete("/runs/{job}")
+    def remove(job: int, db: Connection = authenticated):
+        """仅清理用户确认的单条失败记录。"""
+        return delete_failed(db, job)
 
     @api.post("/runs/{job}/cancel")
     def cancel(job: int, db: Connection = authenticated):

@@ -1,4 +1,5 @@
-import { App, Button, Table, Tag } from "antd";
+import { DeleteFailedRun } from "./DeleteFailedRun";
+import { App, Button, Table, Tag, Space } from "antd";
 import { request } from "../../api";
 import { poolLabel } from "./UniverseFields";
 import { states, type Job } from "./Output";
@@ -101,7 +102,15 @@ export function JobList({
                 取消
               </Button>
             ) : (
-              <Button onClick={() => setSelected(x.id)}>查看</Button>
+              <Space>
+                <Button onClick={() => setSelected(x.id)}>查看</Button>
+                {x.can_delete && (
+                  <DeleteFailedRun
+                    id={x.id}
+                    label={types[x.request.params.kind] + "记录"}
+                  />
+                )}
+              </Space>
             ),
         },
       ]}

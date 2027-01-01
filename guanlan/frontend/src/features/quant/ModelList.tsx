@@ -1,3 +1,5 @@
+import { DeleteFailedRun } from "./DeleteFailedRun";
+import { ModelEvaluations } from "./ModelEvaluations";
 import { target } from "./targets";
 import {
   VersionRanking,
@@ -28,6 +30,8 @@ import type { Dataset } from "./Datasets";
 
 export type Run = Pick<Job, "id" | "state"> &
   Measures & {
+    model_id?: number | null;
+    can_delete?: boolean;
     preference?: Preference;
     target?: string;
     request: {
@@ -226,7 +230,7 @@ export function ModelList({
       dataSource={rows}
       columns={[
         {
-          title: "版本",
+          title: "训练任务",
           render: (_, r) => (
             <Button type="link" onClick={() => show(r.id)}>
               {name(r)} #{r.id}
@@ -253,6 +257,8 @@ export function ModelList({
           render: (_, r) =>
             r.state !== "done" ? (
               states[r.state]
+            ) : r.completed === 0 ? (
+              "未生成模型"
             ) : r.active ? (
               <Tag color="green">已启用</Tag>
             ) : r.passed ? (
@@ -267,9 +273,10 @@ export function ModelList({
           title: "操作",
           render: (_, r) => (
             <Space>
-              <Button onClick={() => show(r.id)}>
-                {r.evaluation_id ? "评测详情" : "详情"}
-              </Button>
+              <Button onClick={() => show(r.id)}>详情</Button>
+              {r.can_delete && (
+                <DeleteFailedRun id={r.id} label={name(r) + " 训练记录"} />
+              )}
               {r.state === "done" && r.passed && (
                 <Button
                   disabled={busy}
@@ -300,6 +307,7 @@ export function ModelList({
         labels={{
           模型列表: "模型列表",
           训练记录: "训练记录",
+          模型评测: "模型评测",
           版本优选: "版本优选",
           模型对比: "模型对比",
         }}
@@ -315,7 +323,9 @@ export function ModelList({
         }
       >
         {query.error && <Alert type="error" message="读取模型失败" />}
-        {view === "版本优选" ? (
+        {view === "模型评测" ? (
+          <ModelEvaluations runs={runs} loading={query.isLoading} show={show} />
+        ) : view === "版本优选" ? (
           <VersionRanking
             runs={runs}
             rubric={query.data?.rubric ?? []}

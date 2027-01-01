@@ -54,11 +54,15 @@ def register(api, authenticated):
     @api.get("/sets/{version}/runs")
     def history(version: int, db: Connection = authenticated):
         """按冻结版本查找任务，避免全局最近一百条记录挤掉历史分析。"""
-        return db.execute(
+        from .failed_runs import mark_deletable
+
+        rows = db.execute(
             """SELECT id,state,created_at,request,error FROM quant_experiment
             WHERE request->'params'->>'set_id'=%s ORDER BY id DESC""",
             (str(version),),
         ).fetchall()
+
+        return mark_deletable(db, rows)
 
     @api.post("/recipes")
     def save(body: Recipe, db: Connection = authenticated):

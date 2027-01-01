@@ -11,6 +11,7 @@ import { Performance, type PerformanceData } from "./Performance";
 import { SignalTable, type Signal } from "./Signals";
 import type { Kind } from "./Experiment";
 export type Job = {
+  can_delete?: boolean;
   id: number;
   state: "running" | "queued" | "done" | "cancelled" | "error";
   error: string;
