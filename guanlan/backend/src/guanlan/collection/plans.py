@@ -211,7 +211,9 @@ def dispatch(
     ids = []
     directory_job = None
     for o in sorted(
-        parts, key=lambda o: (o not in ("universe", "flows", "reference"), o)
+        parts, key=lambda o: (
+            0 if "日线" in parts[o] else 1 if o in ("flows", "reference") else 2, o
+        )
     ):
         old = previous_jobs.get(o)
         mode = None if initialize else "history"

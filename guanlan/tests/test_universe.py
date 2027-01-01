@@ -491,7 +491,7 @@ def test_board_scope_per_dataset(cfg, monkeypatch):
     from guanlan import schedules
     from guanlan.collection import public, ths_boards
     from guanlan.collection.catalog import THS_KINDS, Selection, candidates
-    assert len(THS_KINDS) == 6
+    assert set(THS_KINDS) == {"同花顺行业日线", "同花顺概念日线", "同花顺行业成员", "同花顺概念成员"}
     assert all(candidates("auto", ds, "SH") == ["ths"] for ds in THS_KINDS)
     calls = []
     def extract(call, ds, start, end, cache, symbols=()):

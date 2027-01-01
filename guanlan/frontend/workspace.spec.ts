@@ -845,6 +845,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
     await expect(priceLogs.getByRole("cell", {name:"日线", exact:true})).toHaveCount(1);
     await expect(priceLogs.getByText(/网络异常 × 1/)).toBeVisible();
+    await expect(priceLogs.getByTitle("已有覆盖 1")).toBeVisible();
     await expect(priceLogs.getByRole("cell", {name:"同花顺行业日线",exact:true})).toBeVisible();
     const oldMetric = priceLogs.getByRole("cell", {name:"指数", exact:true});
     await expect(oldMetric).toHaveCount(0);

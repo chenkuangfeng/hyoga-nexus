@@ -38,8 +38,17 @@ export const JOB_STATE_META: Record<
   cancelled: { text: "已取消", color: "default" },
 };
 
+const skipLabels: Record<string, string> = {
+  missing_daily: "缺少日线，未计算",
+  no_new_bars: "日线及计算依据未变化",
+  covered: "已有覆盖",
+  resumed: "断点恢复",
+  market_closed: "市场休市",
+};
+
 export const ITEM_ERROR_LABELS: Record<string, string> = {
   circuit_open: "连续网络故障，入口暂时停用",
+  status_memory_limit: "交易状态写入内存不足",
   capacity: "仓库剩余空间不足",
   invalid_response: "来源返回格式异常",
   incomplete: "数据不完整",
@@ -148,6 +157,8 @@ function stepLabel(state: string, row?: DatasetProgress) {
   if (row?.written) return "新增或修订 " + row.written.toLocaleString() + " 条";
   if (state === "cancelled") return "已停止";
   if (row?.failed) return "失败 " + row.failed + " " + row.unit;
+  if (row?.total && row.skip_reasons?.missing_daily === row.total)
+    return "缺少日线，未计算";
   if (row?.skipped && row.skipped === row.total) return "全部跳过";
   return row?.written === 0
     ? "无新增或修订"
@@ -364,7 +375,17 @@ export function IndicatorLogs({
           title: ["成功", "跳过", "失败"][index],
           width: 65,
           render: (_: unknown, { metric }: { metric?: DatasetProgress }) =>
-            metric?.[field] ?? "—",
+            field === "skipped" && metric?.skipped && metric.skip_reasons ? (
+              <span
+                title={Object.entries(metric.skip_reasons)
+                  .map(([key, count]) => `${skipLabels[key] ?? key} ${count}`)
+                  .join("，")}
+              >
+                {metric.skipped}
+              </span>
+            ) : (
+              (metric?.[field] ?? "—")
+            ),
         })),
         {
           title: "操作",

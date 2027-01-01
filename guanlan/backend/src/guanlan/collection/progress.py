@@ -51,8 +51,12 @@ class DatasetProgress:
             spans = seeds[key].get("completed_spans", [])
             positions[key] = {i for lo, hi in spans for i in range(lo, hi)}
             if positions[key]:
-                row.update(restored=len(positions[key]), skipped=len(positions[key]),
-                           completed_spans=spans)
+                row.update(
+                    restored=len(positions[key]),
+                    skipped=len(positions[key]),
+                    skip_reasons={"resumed": len(positions[key])},
+                    completed_spans=spans,
+                )
         self.carried = {i for i, k in enumerate(self.keys) if self.offsets[i] in positions[k]}
 
     def _completed(self, row):
@@ -91,9 +95,10 @@ class DatasetProgress:
             else "success"
         )
         # 只跨过连续完成的单元，失败或中断后依靠实收再查缺。
-        if status != "failed" and self.index == self.checkpoint:
+        completed = status != "failed" and item.get("skipped") != "missing_daily"
+        if completed and self.index == self.checkpoint:
             self.checkpoint += 1
-        if status != "failed":
+        if completed:
             spans = self.pending[self.keys[self.index]]
             offset = self.offsets[self.index]
             if spans and spans[-1][1] == offset:
@@ -101,7 +106,7 @@ class DatasetProgress:
             else:
                 spans.append([offset, offset + 1])
         row[status] += 1
-        if status == "skipped" and item["skipped"] in ("suspended", "delisted", "not_listed"):
+        if status == "skipped":
             reasons = row.setdefault("skip_reasons", {})
             reasons[item["skipped"]] = reasons.get(item["skipped"], 0) + 1
         if item.get("error") == "no_data":

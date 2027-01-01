@@ -145,7 +145,7 @@ def claim(db: Connection) -> dict | None:
             AND (prior.state='running' OR (prior.id<q.id AND q.state='queued'))
             AND (prior.payload #> '{selection,datasets}' ?|
                  ARRAY(SELECT jsonb_array_elements_text(q.payload #> '{selection,datasets}'))
-              OR (prior.schedule_code='universe'
+              OR ((prior.schedule_code='universe' OR prior.payload #> '{selection,datasets}' ? '日线')
                   AND q.payload #> '{selection,datasets}' ?| ARRAY['技术指标','筹码分布'])))
         ORDER BY CASE WHEN q.schedule_code='flows'
             AND q.payload #> '{selection,datasets}' ?| ARRAY['龙虎榜','席位']

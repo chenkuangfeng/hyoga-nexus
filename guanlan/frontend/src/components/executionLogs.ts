@@ -10,6 +10,7 @@ function datasetRows(rows?: DatasetProgress[] | null): DatasetProgress[] {
     if (!current) {
       result.set(row.dataset, {
         ...row,
+        skip_reasons: { ...row.skip_reasons },
         issues: (row.issues ?? []).map((issue) => ({ ...issue })),
       });
       continue;
@@ -29,6 +30,9 @@ function datasetRows(rows?: DatasetProgress[] | null): DatasetProgress[] {
     current.success += row.success;
     current.failed += row.failed;
     current.skipped += row.skipped;
+    const reasons = (current.skip_reasons ??= {});
+    for (const [key, count] of Object.entries(row.skip_reasons ?? {}))
+      reasons[key] = (reasons[key] ?? 0) + count;
     current.restored = (current.restored ?? 0) + (row.restored ?? 0);
     current.seconds = Math.round((current.seconds + row.seconds) * 100) / 100;
     for (const issue of row.issues ?? []) {
@@ -82,8 +86,11 @@ function legacyMetrics(job: Job) {
       const issue = row.issues.find((i) => i.reason === item.error);
       if (issue) issue.count++;
       else row.issues.push({ reason: item.error, provider: null, count: 1 });
-    } else if (item.skipped) row.skipped++;
-    else row.success++;
+    } else if (item.skipped) {
+      row.skipped++;
+      const reasons = (row.skip_reasons ??= {});
+      reasons[item.skipped] = (reasons[item.skipped] ?? 0) + 1;
+    } else row.success++;
   }
   return [...metrics.values()];
 }

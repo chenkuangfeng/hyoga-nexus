@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 
+import duckdb
 import httpx
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -32,9 +33,11 @@ from . import (
     licensed,
     modes,
     pools,
+    preflight,
     query,
     recovery,
     reliability,
+    status_history,
     tushare,
     universe,
 )
@@ -1075,6 +1078,27 @@ def _tushare_indices(cfg, task, progress, call, market, start, end, item, auth):
         guard(db, task, progress)
         bounds = {} if task["payload"].get("force") else _read_cursors(db, cursor, market, codes)
         missing = modes.missing(db, cursor, market, codes, start, end) if task.get("window_mode") == "history" else {}
+        if task.get("window_mode") in ("incremental", "history") and not task[
+            "payload"
+        ].get("force"):
+            # 仅扣除日历明确休市的尾段，未知日期保留，不伪造指数实收水位。
+            closed = {
+                r["business_date"]
+                for r in db.execute(
+                    """SELECT business_date FROM trade_calendar WHERE market=%s
+                   AND business_date BETWEEN %s AND %s AND NOT is_open""",
+                    (market, start, end),
+                )
+            }
+            while end in closed:
+                end -= timedelta(days=1)
+            if end < start:
+                item["skipped"] = "market_closed"
+                return
+            missing = {
+                code: [(lo, min(hi, end)) for lo, hi in gaps if lo <= end]
+                for code, gaps in missing.items()
+            }
     codes.sort(key=lambda code: bounds.get(code, (None, None))[1] or date.min)
     windows = []
     mode = task.get("window_mode")
@@ -1384,8 +1408,8 @@ def _prepare_status(cfg, task, parts, source, start, end):
             # 每股一个整数，避免五年全市场计划在内存展开数百万个证券日期对。
             open_mask = sum(1 << (d - start).days for d in days)
             all_days |= open_mask
-        for pos in range(0, len(block), 500):
-            group = block[pos:pos + 500]
+        for pos in range(0, len(block), status_history.MAX_SYMBOLS):
+            group = block[pos:pos + status_history.MAX_SYMBOLS]
             symbols = [p[3] for p in group]
             row.update(checking=offset + pos, restored=prior + len(covered), skipped=prior + len(covered))
             with cfg.db() as db:
@@ -1431,30 +1455,66 @@ def _prepare_status(cfg, task, parts, source, start, end):
 
 
 def _status_history(cfg, task, progress, masks, start):
-    """每个缺失开市日只请求一次全市场，按日提交。中断后根据实收跳过已提交日期。"""
+    """每个缺失开市日只请求一次全市场，限量合并同一年度的写入，中断后只跳过已提交日期。"""
     source, ds = "baostock", "交易状态"
-    outcomes = {s: {"received": 0, "written": 0, "attempts": [
-        {"provider": source, "batch": True, "error": None}
-    ]} for s in masks}
+    outcomes = {
+        s: {
+            "received": 0,
+            "written": 0,
+            "attempts": [{"provider": source, "batch": True, "error": None}],
+        }
+        for s in masks
+    }
     remaining = 0
     for mask in masks.values():
         remaining |= mask
     tracker = task["dataset_tracker"]
     total = tracker.row["days_total"]
     completed = total - remaining.bit_count()
+    pending = {}
+    buffered = rows = ready = 0
+
+    def flush():
+        try:
+            status_history.commit_rows(
+                cfg,
+                task,
+                progress,
+                pending,
+                outcomes,
+                guard=guard,
+                store=store,
+                advance=_advance_cursors,
+            )
+        except duckdb.OutOfMemoryException:
+            # 单只仍无法写入，保留已提交分片的计数，停止继续申请内存。
+            for symbol, mask in masks.items():
+                if symbol in pending or mask & remaining:
+                    outcomes[symbol]["error"] = "status_memory_limit"
+            pending.clear()
+            return False
+        return True
+
     while remaining:
         bit = remaining & -remaining
         day = start + timedelta(days=bit.bit_length() - 1)
         wanted = {s for s, mask in masks.items() if mask & bit}
-        tracker.row.update(batch_size=len(wanted), status_day=str(day),
-                           days_done=completed, days_total=total)
+        tracker.row.update(
+            batch_size=len(wanted),
+            status_day=str(day),
+            days_done=completed,
+            days_total=total,
+        )
         tracker.next_update = 0
         records = {}
         try:
+
             def authorize(_):
                 gate(cfg, task, progress, source)
 
-            for row in feeds.baostock(authorize, "全市场交易状态", "", [], day, day, {}):
+            for row in feeds.baostock(
+                authorize, "全市场交易状态", "", [], day, day, {}
+            ):
                 symbol = row["security_id"]
                 if symbol not in wanted:
                     continue
@@ -1474,24 +1534,34 @@ def _status_history(cfg, task, progress, masks, start):
                 if mask & remaining:
                     outcomes[symbol]["error"] = "no_data"
             break
-        changes = {}
-        with cfg.db() as db:
-            guard(db, task, progress)
-            for market in ("SH", "SZ"):
-                batch = [r for s, r in records.items() if s.startswith(market + ".")]
-                if batch:
-                    store(db, task, ds, market, source, batch, changes=changes)
-                    _advance_cursors(db, "交易状态:baostock", market, [r["s"] for r in batch], day, day)
-            guard(db, task, progress)
         for symbol in wanted:
             if symbol in records:
-                outcomes[symbol]["received"] += 1
-                outcomes[symbol]["written"] += changes.get(symbol, 0)
+                pending.setdefault(symbol, []).append((day, records[symbol]))
             else:
                 outcomes[symbol]["error"] = "incomplete"
+        buffered += 1
+        rows += len(records)
         if len(records) == len(wanted):
-            completed += 1
+            ready += 1
         remaining ^= bit
+        # 小范围仍逐日落盘。大范围将同年度连续日期写入同一文件，防止每天重写几千个分区。
+        next_year = (
+            remaining
+            and (start + timedelta(days=(remaining & -remaining).bit_length() - 1)).year
+            != day.year
+        )
+        if (
+            len(masks) <= status_history.MAX_SYMBOLS
+            or next_year
+            or buffered >= status_history.MAX_DAYS
+            or rows >= status_history.MAX_ROWS
+        ):
+            if not flush():
+                break
+            completed += ready
+            buffered = rows = ready = 0
+    if pending:
+        flush()
     for result in outcomes.values():
         result["attempts"][0]["error"] = result.get("error")
     return outcomes
@@ -1674,6 +1744,7 @@ def run(cfg, task):
 
     exclusions = None
     policies = task["payload"].get("stock_policies", {})
+    checks = preflight.Preflight(parts, ths_names)
     tracker = task["dataset_tracker"] = DatasetProgress(parts)
     tracker.restore(task.get("resume_progress"))
     carried = tracker.carried
@@ -1689,6 +1760,13 @@ def run(cfg, task):
             restored, status_batches, status_masks, status_errors = _prepare_status(
                 cfg, task, parts, plan["source"], start, end,
             )
+        except duckdb.OutOfMemoryException:
+            row = tracker.rows["交易状态", None]
+            row.pop("checking", None)
+            row.update(restored=0, skipped=0)
+            status_errors = {
+                s: "status_memory_limit" for ds, _, _, s in parts if ds == "交易状态"
+            }
         except Stopped:
             return
     batches = {}
@@ -1822,6 +1900,36 @@ def run(cfg, task):
             if index < max(restored, checkpoint):
                 item["skipped"] = "covered"
                 continue
+            if (
+                not force
+                and not single
+                and not repair
+                and not batch_repairs
+                and not snapshot
+                and not revision
+                and not task["payload"].get("rebuild_technical")
+            ):
+                check_end = (
+                    date.fromisoformat(task["payload"].get("daily_end") or str(end))
+                    if ds in DERIVED
+                    else end
+                )
+                try:
+                    reason = checks.check(
+                        cfg,
+                        task,
+                        index,
+                        start,
+                        check_end,
+                        plan["source"],
+                        guard,
+                        progress,
+                    )
+                except Stopped:
+                    return
+                if reason:
+                    item["skipped"] = reason
+                    continue
             if restoring and index == restored:
                 tracker.next_update = 0
                 try:
@@ -1846,6 +1954,12 @@ def run(cfg, task):
                         for stock, error in errors.items():
                             completed[stock] = {"error": error, "attempts": [{"provider": "baostock", "error": error}]}
                         status_outcomes = completed
+                    except duckdb.OutOfMemoryException:
+                        tracker.row.pop("checking", None)
+                        tracker.row.update(restored=0, skipped=0)
+                        status_outcomes = {
+                            p[3]: {"error": "status_memory_limit"} for p in group
+                        }
                     except Stopped:
                         return
                     finally:
@@ -1962,6 +2076,10 @@ def run(cfg, task):
                 task["vendor"] = "baostock"
                 try:
                     outcomes.update(_status_history(cfg, task, progress, status_masks, start))
+                except duckdb.OutOfMemoryException:
+                    outcomes.update(
+                        {s: {"error": "status_memory_limit"} for s in status_masks}
+                    )
                 except Stopped:
                     item["error"] = "scope_changed"
                     break
@@ -2206,7 +2324,7 @@ def run(cfg, task):
                             db,
                             active["version"],
                             Rules.model_validate(active["config"]),
-                            date.fromisoformat(task["payload"]["daily_end"]),
+                            date.fromisoformat(task["payload"].get("daily_end") or str(end)),
                             [symbol],
                             rebuild=force or task["payload"].get("rebuild_technical", False),
                             technical_counts=item,
@@ -2401,24 +2519,14 @@ def run(cfg, task):
                         cache["public_starts"] = {}
                         cache["requested"] = {}
                         cache.pop("ths_years", None)
-                        if index in ths_names and ds in feeds.public.RANGED and not force:
-                            from . import ths_boards
-
-                            subject = ths_names[index]
-                            observed = feeds.public.observed_days(
-                                db, ds, market, [], start, window_end,
-                                {universe.THS_KINDS[ds]: [subject]},
-                            )
-                            calendar = {
-                                row["business_date"]: row["is_open"] for row in db.execute(
-                                    """SELECT business_date,is_open FROM trade_calendar
-                                       WHERE market=%s AND business_date BETWEEN %s AND %s""",
-                                    (market, start, window_end),
-                                )
-                            }
-                            cache["ths_years"] = ths_boards.missing_years(
-                                start, window_end, observed.get(subject, set()), calendar
-                            )
+                        if (
+                            index in ths_names
+                            and ds in feeds.public.RANGED
+                            and ths_names[index] in checks.years
+                            and not force
+                            and not revision
+                        ):
+                            cache["ths_years"] = checks.years[ths_names[index]]
                         if ds in DATASETS and source == "akshare" and not force:
                             cache["observed"] = feeds.public.observed_days(
                                 db, ds, market, symbols, start, window_end, cache["targets"]
@@ -2645,6 +2753,16 @@ def run(cfg, task):
                                 _advance_cursors(
                                     db, cursor_dataset, market, win_symbols, end if latest_only else win_start, win_end
                                 )
+                        if index in ths_names and ds in feeds.public.RANGED and batch:
+                            preflight.record_prefix(
+                                db,
+                                ds,
+                                market,
+                                ths_names[index],
+                                start,
+                                batch,
+                                cache.get("ths_years"),
+                            )
                         if cache["public_starts"]:
                             feeds.public.record_starts(db, ds, market, cache["public_starts"])
                         guard(db, task, progress)
