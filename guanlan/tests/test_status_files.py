@@ -16,15 +16,19 @@ def seed(db):
     )
 
 
-def put(db, symbols, days=1, suspended=True):
+def put(db, symbols, days=1, suspended=True, *, day=DAY):
     rows = []
     for s in symbols:
         for i in range(days):
-            day = DAY + timedelta(days=i)
+            trade_day = day + timedelta(days=i)
             k, d, sid, body = engine.normalize(
                 "交易状态",
                 s[:2],
-                {"security_id": s, "trade_date": str(day), "suspended": suspended},
+                {
+                    "security_id": s,
+                    "trade_date": str(trade_day),
+                    "suspended": suspended,
+                },
             )
             rows.append({"k": k, "d": d, "s": sid, "b": body})
     return engine.store(db, {"id": 1}, "交易状态", "SH", "baostock", rows)
@@ -52,11 +56,11 @@ def test_bulk_files(cfg, monkeypatch):
         ).fetchone()
         print(result, "syncs", len(calls), "seconds", monotonic() - start)
         assert result["n"] == 1792
-        assert result["files"] == 4 and len(calls) == 8
+        assert result["files"] == 128 and len(calls) == 256
 
 
-def test_shared_visibility(cfg):
-    """共享分区限制读取范围，单股修改和删除保留其余证券，可回退至旧版。"""
+def test_single_visibility(cfg):
+    """不同股票可独立提交，同股同年并发修改仍须检测版本冲突。"""
     import pytest
     from alembic import command
     from alembic.config import Config
@@ -82,21 +86,19 @@ def test_shared_visibility(cfg):
         assert put(db, [a], suspended=False) == 1
         assert read(db, [b]) == {b: True}
         assert read(db) == {a: False, b: True, c: True}
+    with cfg.db() as outer:
+        put(outer, [a])
+        with cfg.db() as db:
+            db.remove("security_status", b)
     with (
         pytest.raises(RuntimeError, match="parquet_partition_changed"),
         cfg.db() as stale,
     ):
-        put(stale, [a])
+        put(stale, [a], suspended=False)
         with cfg.db() as db:
-            db.remove("security_status", b)
+            put(db, [a], days=2, suspended=False)
     with cfg.db() as db:
         assert read(db) == {a: False, c: True}
-        assert (
-            db.execute("select count(distinct file_id) n from parquet_file").fetchone()[
-                "n"
-            ]
-            == 1
-        )
     command.downgrade(Config("alembic.ini"), "051")
     with cfg.db() as db:
         assert (
@@ -166,7 +168,7 @@ def test_lease_progress_and_cancel(cfg, monkeypatch):
                         break
             else:
                 pytest.fail("写盘时未独立续租")
-        else:
+        elif len(seen) == 33:
             with cfg.db() as db:
                 db.execute("SET LOCAL lock_timeout='1s'")
                 db.execute("UPDATE job SET state='cancelled',lease_until=null")
@@ -178,7 +180,7 @@ def test_lease_progress_and_cancel(cfg, monkeypatch):
     monkeypatch.setattr(warehouse, "write_file", slow)
     with pytest.raises(engine.Stopped):
         engine._status_history(cfg, task, 10, dict.fromkeys(symbols, 1), DAY)
-    assert [r["batch_done"] for r in seen] == [0, 32]
+    assert [r["batch_done"] for r in seen] == [0] * 32 + [32]
     assert seen[-1]["step"] == "write" and seen[-1]["written"] == 32
     with cfg.db() as db:
         assert (
@@ -255,3 +257,65 @@ def test_shared_backup(tmp_path, monkeypatch):
     monkeypatch.setenv("GUANLAN_WAREHOUSE_DIR", str(tmp_path / "invalid"))
     with pytest.raises(ValueError, match="checksum"):
         parquet_backup.copy_files("restore", dump)
+
+
+def test_split_legacy_status(cfg):
+    """模拟 052 的共享文件，升级后每股每年独占，原单股文件不改写。"""
+    from alembic import command
+    from alembic.config import Config
+
+    a, b, c = SYMBOLS[:3]
+    with cfg.db() as db:
+        seed(db)
+        put(db, [a, b, c], 2)
+        put(db, [a], day=DAY.replace(year=2025))
+    command.downgrade(Config("alembic.ini"), "052")
+    with cfg.db() as db:
+        root = (
+            cfg.warehouse_dir
+            / db.execute("SELECT id FROM parquet_store").fetchone()["id"]
+            / "security_status"
+        )
+        ids = [
+            r["file_id"]
+            for r in db.execute(
+                "SELECT file_id FROM parquet_file WHERE symbol=ANY(%s) AND period='2026-01-01'",
+                ([a, b],),
+            )
+        ]
+        before = db.execute(
+            "SELECT file_id FROM parquet_file WHERE symbol=%s", (c,)
+        ).fetchone()
+        with warehouse.engine() as con:
+            data = con.read_parquet([str(root / f"{key}.parquet") for key in ids])
+            shared, size, digest = warehouse.write_file(con, root, data, 4)
+        db.execute(
+            "UPDATE parquet_file SET file_id=%s,bytes=%s,checksum=%s WHERE file_id=ANY(%s)",
+            (shared, size // 2, digest, ids),
+        )
+    command.upgrade(Config("alembic.ini"), "head")
+    with cfg.db() as db:
+        assert (
+            db.execute(
+                "SELECT file_id FROM parquet_file WHERE symbol=%s", (c,)
+            ).fetchone()
+            == before
+        )
+        assert (
+            db.execute("SELECT count(distinct file_id) n FROM parquet_file").fetchone()[
+                "n"
+            ]
+            == 4
+        )
+        assert (
+            db.facts(
+                "security_status", "SELECT count(*) n FROM security_status", symbols=[a]
+            ).fetchone()["n"]
+            == 3
+        )
+        assert (
+            db.facts(
+                "security_status", "SELECT count(*) n FROM security_status"
+            ).fetchone()["n"]
+            == 7
+        )

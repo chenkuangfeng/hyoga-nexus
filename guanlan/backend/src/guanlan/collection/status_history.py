@@ -2,7 +2,6 @@
 
 import duckdb
 
-from ..status_files import MAX_SYMBOLS
 from .write_lease import renew_while_writing
 
 LIVE_FIELDS = (
@@ -13,6 +12,7 @@ LIVE_FIELDS = (
     "days_total",
     "batch_written",
 )
+MAX_SYMBOLS = 32  # 事务批量上限，每股独立发布年度文件。
 MAX_DAYS = 20
 MAX_ROWS = 60000
 

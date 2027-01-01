@@ -15,7 +15,6 @@ import duckdb
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
-from . import status_files
 from .collection.tables import DATASET_TABLES, table_columns
 
 INITIAL_DATASETS = frozenset(
@@ -295,13 +294,6 @@ class WarehouseConnection(Connection):
             where.append("period<=%s")
             args.append(hi)
         predicate = " AND ".join(where)
-        if table == status_files.TABLE and write:
-            # 同文件的逻辑分区共用一个版本，更新时在同一快照载入全部成员。
-            predicate = (
-                "file_id IN (SELECT file_id FROM parquet_file WHERE "
-                + predicate
-                + ") AND dataset='security_status'"
-            )
         files = self.execute(
             "SELECT symbol,period,file_id,records FROM parquet_file WHERE " + predicate,
             args,
@@ -332,9 +324,8 @@ class WarehouseConnection(Connection):
         else:
             union = " UNION ALL BY NAME SELECT * FROM disk_rows" if pending else ""
             query = f'SELECT * FROM "work_{table}"' + union
-            if table == status_files.TABLE:
-                # 读取一个共享文件不会扩大请求范围。按逐股清单过滤年度和最新日，
-                # 同时保留本事务尚未发布的新行。
+            if table == "security_status":
+                # 事务内可能已经加载其他证券，查询仍限定请求的股票和年度。
                 scope = {(s, p) for _, s, p in pending}
                 scope.update(
                     (s, p)
@@ -529,12 +520,7 @@ class WarehouseConnection(Connection):
         try:
             if self.info.transaction_status == TransactionStatus.INTRANS:
                 for key in sorted(self._dirty):
-                    if key[0] != status_files.TABLE:
-                        publish(self, *key, self._versions[key])
-                for period, symbols in status_files.batches(
-                    self._dirty, self._versions
-                ):
-                    status_files.publish_batch(self, period, symbols, write_file)
+                    publish(self, *key, self._versions[key])
                 for table, (ins, upd) in sorted(self._counts.items()):
                     self.execute(
                         "UPDATE parquet_stats SET inserted=inserted+%s,updated=updated+%s WHERE dataset=%s",
