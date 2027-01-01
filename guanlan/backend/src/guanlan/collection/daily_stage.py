@@ -13,7 +13,7 @@ BUFFER_BYTES = 256 * 1024
 
 
 class AnnualStage(ExitStack):
-    """每个市场分组单独顺序追加，退出时释放所有临时文件。单日行情直接使用内存中的原始批次。"""
+    """每个市场分组单独顺序追加，退出时释放所有临时文件。单次请求的结果直接保存在内存中。"""
 
     def __init__(self, root, members, *, single):
         super().__init__()
@@ -37,7 +37,7 @@ class AnnualStage(ExitStack):
             by_group[self.groups[symbol]].append(row)
         for group, records in by_group.items():
             if self.single:
-                self.buffers[group] = records
+                self.buffers.setdefault(group, []).extend(records)
                 continue
             if group not in self.buffers:
                 self.root.mkdir(parents=True, exist_ok=True)
@@ -63,7 +63,7 @@ class AnnualStage(ExitStack):
 def publish(
     cfg, task, progress, stage, changes, guard, store_daily, provider, needs, received
 ):
-    """刷新一个年度。每个分片的文件清单、水位及日志原子提交，取消时丢弃尚未提交的部分。"""
+    """提交一次区间请求或一个截面年度批次。每个分片的文件清单、水位及日志原子提交，取消时丢弃尚未提交的部分。"""
     if not stage.accepted:
         return
     tracker = task["dataset_tracker"]

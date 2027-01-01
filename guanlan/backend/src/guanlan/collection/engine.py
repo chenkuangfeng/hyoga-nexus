@@ -2023,7 +2023,7 @@ def run(cfg, task):
                     if not received[symbol]:
                         item["skipped"]="covered"
                     continue
-                if not (needs[symbol] & ~attempted):
+                if not (needs[symbol] & ~attempted.get(symbol, 0)):
                     prefer=False
                 task["daily_ranges"]=daily_history.ranges(needs[symbol],daily_first,open_days[market])
             if windowed and ds != "交易状态":

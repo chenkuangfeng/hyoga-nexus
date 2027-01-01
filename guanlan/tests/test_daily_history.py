@@ -12,7 +12,7 @@ from test_tushare import configure
 
 @pytest.mark.parametrize("legacy", [True, False])
 def test_history_slices(cfg, monkeypatch, legacy):
-    """三只股票重叠日期每个交易日只请求一次，重复初始化不再请求行情。"""
+    """三只股票一次请求整个区间，过滤上市前日期，重复初始化不再请求行情。"""
     configure(cfg)
     monkeypatch.setattr(daily_history, "MINIMUM", 2)
     monkeypatch.setattr(engine, "reserve", lambda *_: True)
@@ -21,10 +21,12 @@ def test_history_slices(cfg, monkeypatch, legacy):
     def request(self, method, url, **kwargs):
         body = kwargs["json"]
         assert body["api_name"] == "daily"
-        day = body["params"]["trade_date"]
-        calls.append(day)
+        params = body["params"]
+        calls.append(params)
         rows = [
-            [code + ".SH", day, 10, 12, 8, 11, 10, 20] for code in CODES + ["600099"]
+            [code + ".SH", day, 10, 12, 8, 11, 10, 20]
+            for code in CODES
+            for day in ("20260108", "20260107", "20260106")
         ]
         return httpx.Response(
             200,
@@ -39,12 +41,18 @@ def test_history_slices(cfg, monkeypatch, legacy):
     with cfg.db() as db:
         prepare(db, "auto", ["日线"])
         db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
-        VALUES('SH','2026-01-07','2026-01-07','csv','b',1,true);
-        UPDATE security_master SET list_date='2026-01-08' WHERE symbol='SH.600003'""")
+        VALUES('SH','2026-01-06','2026-01-06','csv','c',1,true),('SH','2026-01-07','2026-01-07','csv','b',1,true);
+        UPDATE security_master SET list_date='2026-01-07' WHERE symbol='SH.600003'""")
     for i in range(2):
         with cfg.db() as db:
             jid = engine.enqueue(
-                db, "universe", f"test-{i}", "manual", initialize=legacy, operation=None if legacy else "history", now=NOW
+                db,
+                "universe",
+                f"test-{i}",
+                "manual",
+                initialize=legacy,
+                operation=None if legacy else "history",
+                now=NOW,
             )
         assert jobs.run_one(cfg)
         with cfg.db() as db:
@@ -53,14 +61,20 @@ def test_history_slices(cfg, monkeypatch, legacy):
             ).fetchone()
             assert job["state"] == "succeeded", job
             assert len(job["result"]) == 3
-            assert sum(it["received"] for it in job["result"]) == (5 if not i else 0)
+            assert sum(it["received"] for it in job["result"]) == (8 if not i else 0)
             assert (
                 db.facts("daily_bar", "SELECT count(*) n FROM daily_bar").fetchone()[
                     "n"
                 ]
-                == 5
+                == 8
             )
-    assert calls == ["20260108", "20260107"]
+    assert calls == [
+        {
+            "ts_code": ",".join(c + ".SH" for c in sorted(CODES)),
+            "start_date": "20260106",
+            "end_date": "20260108",
+        }
+    ]
 
 
 def test_bounds():
@@ -113,3 +127,60 @@ def test_disjoint_claim(cfg):
             ('collection','flows','boards','{"selection":{"datasets":["龙虎榜","席位"]}}')""")
         assert jobs.claim(db)["schedule_code"] == "flows"
         assert jobs.claim(db) is None
+
+
+def test_daily_batch_setting(monkeypatch):
+    """配置只限制股票数，五年区间的行数预算仍然有效，单日与港股不参与。"""
+    from guanlan.config import Settings
+    from pydantic import ValidationError
+
+    monkeypatch.setenv("GUANLAN_DATABASE_URL", "postgresql://example")
+    monkeypatch.delenv("GUANLAN_TUSHARE_DAILY_BATCH_SIZE", raising=False)
+    assert Settings(_env_file=None).tushare_daily_batch_size == 32
+    monkeypatch.setenv("GUANLAN_TUSHARE_DAILY_BATCH_SIZE", "2")
+    size = Settings(_env_file=None).tushare_daily_batch_size
+    needs = {f"SH.{600000 + i}": 3 for i in range(9)}
+    needs.update({"SZ.000001": 3, "SZ.000002": 1, "HK.00700": 3})
+    assert [len(g) for g, _, _ in daily_history.stock_groups(needs, DAY, size)] == [
+        2,
+        2,
+        2,
+        2,
+        1,
+        1,
+    ]
+    long = {s: 1 | (1 << 1825) for s in needs if s.startswith("SH")}
+    assert [len(g) for g, _, _ in daily_history.stock_groups(long, DAY, 32)] == [
+        4,
+        4,
+        1,
+    ]
+    monkeypatch.setenv("GUANLAN_TUSHARE_DAILY_BATCH_SIZE", "0")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("error", ["code", "day", "duplicate", "incomplete"])
+def test_range_rejects_invalid_batch(error):
+    """多股响应必须属于本组且日期有效，拒绝截断和重复主键。"""
+    from guanlan.collection import tushare
+
+    def request(url, json):
+        row = ["600001.SH", "20260108", 10, 12, 8, 11, 10, 20]
+        if error == "code":
+            row[0] = "600099.SH"
+        if error == "day":
+            row[1] = "20260109"
+        data = {
+            "fields": json["fields"].split(","),
+            "items": [row, row] if error == "duplicate" else [row],
+            "has_more": error == "incomplete",
+        }
+        return httpx.Response(200, json={"code": 0, "data": data})
+
+    with pytest.raises(
+        ValueError, match="incomplete" if error == "incomplete" else "identity"
+    ):
+        tushare.daily_range(
+            request, "fixture", ["SH.600001", "SH.600002"], DAY - timedelta(days=1), DAY
+        )

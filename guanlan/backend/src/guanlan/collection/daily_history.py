@@ -1,4 +1,4 @@
-"""全市场日线预检。按股票保存开市日缺口位图，按日期复用授权截面。"""
+"""全市场日线预检。按股票保存开市日缺口位图，按股票组请求历史区间或复用单日截面。"""
 
 from collections import Counter, defaultdict
 from datetime import date, timedelta
@@ -109,7 +109,7 @@ def ranges(mask, first, opened):
 def prepare(
     cfg, task, progress, call, token, members, first, end, guard, normalize, store_daily
 ):
-    """大范围历史按日请求，分多日和小批证券提交，未提交单元重启后按实收重查。"""
+    """大范围历史按股票组请求并提交，未提交单元重启后按实收重查。"""
     tracker = task["dataset_tracker"]
     row = tracker.row
     with cfg.db() as db:
@@ -160,7 +160,7 @@ def prepare(
             needs[symbol] &= ~(1 << (end - first).days)
     row.pop("checking", None)
     changes, received = Counter(), Counter()
-    attempted = 0
+    attempted = {}
     if token:
         task["vendor"] = tushare.PROVIDER
         try:
@@ -184,6 +184,30 @@ def prepare(
     return needs, calendars, changes, received, attempted
 
 
+def stock_groups(needs, first, batch_size):
+    """按最长区间的工作日数保守估算，给 daily 单次 6000 行上限留余量。"""
+    active = sorted(
+        s
+        for s, mask in needs.items()
+        if mask.bit_count() > 1 and s[:2] in ("SH", "SZ", "BJ")
+    )
+    for _, members in groupby(active, key=lambda s: s[:2]):
+        symbols = list(members)
+        union = 0
+        for symbol in symbols:
+            union |= needs[symbol]
+        start = first + timedelta(days=(union & -union).bit_length() - 1)
+        end = first + timedelta(days=union.bit_length() - 1)
+        weeks, extra = divmod((end - start).days + 1, 7)
+        capacity = min(batch_size, 5500 // (weeks * 5 + min(5, extra)))
+        if not capacity:
+            continue
+        for offset in range(0, len(symbols), capacity):
+            group = symbols[offset : offset + capacity]
+            if group:
+                yield group, start, end
+
+
 def collect(
     cfg,
     task,
@@ -199,43 +223,36 @@ def collect(
     changes,
     received,
 ):
-    """只请求缺口密集的日期。限流后提交已接收的批次并转逐股补缺。"""
+    """按证券组请求多日缺口，返回逐股尝试位图。截面负责单日和区间回退。"""
     tracker = task["dataset_tracker"]
-    days = []
-    for i in range((end - first).days, -1, -1):
-        bit = 1 << i
-        if sum(bool(mask & bit) for mask in needs.values()) >= MINIMUM:
-            days.append((first + timedelta(days=i), bit))
-    attempted = 0
-    tracker.row.update(days_total=len(days), days_done=0)
+    attempted = {}
     try:
-        for _, partition in groupby(days, key=lambda pair: pair[0].year):
-            window = list(partition)
-            stop = False
+        for symbols, start, last in stock_groups(
+            needs, first, cfg.tushare_daily_batch_size
+        ):
+            if not reliability.has_space(cfg):
+                reliability.stop_for_space(cfg, task)
+                return attempted
+            tracker.row.update(batch_size=len(symbols), status_day=str(last))
+            try:
+                result = tushare.daily_range(call, token, symbols, start, last)
+            except REMOTE_ERRORS as exc:
+                if str(exc) == "identity":
+                    raise
+                if isinstance(exc, tushare.Limited):
+                    with cfg.db() as db:
+                        cooldown(db, tushare.PROVIDER, exc.seconds)
+                    return attempted
+                if str(exc) == "rate_limited":
+                    return attempted
+                # 当前授权不支持多代码或结果截断，剩余未请求证券沿用截面。
+                break
             with daily_stage.AnnualStage(
-                cfg.warehouse_dir, needs, single=len(window) == 1
+                cfg.warehouse_dir, symbols, single=True
             ) as stage:
-                for day, bit in window:
-                    if not reliability.has_space(cfg):
-                        reliability.stop_for_space(cfg, task)
-                        return attempted
-                    tracker.row.update(
-                        status_day=str(day),
-                        batch_size=sum(bool(m & bit) for m in needs.values()),
-                    )
-                    try:
-                        snapshot = tushare.snapshot(call, token, "日线", day)
-                    except REMOTE_ERRORS as exc:
-                        if isinstance(exc, tushare.Limited):
-                            with cfg.db() as db:
-                                cooldown(db, tushare.PROVIDER, exc.seconds)
-                        if str(exc) == "identity":
-                            raise
-                        stop = True
-                        break
-                    attempted |= bit
+                for day, snapshot in result.items():
+                    bit = 1 << (day - first).days
                     stage.append(_accepted(snapshot, day, bit, needs, normalize), bit)
-                    tracker.row["days_done"] = attempted.bit_count()
                 daily_stage.publish(
                     cfg,
                     task,
@@ -248,12 +265,101 @@ def collect(
                     needs,
                     received,
                 )
-            if stop:
-                break
+            for symbol in symbols:
+                attempted[symbol] = needs[symbol]
+
+        remaining = {s: m for s, m in needs.items() if m and s not in attempted}
+        if remaining:
+            tried = _snapshots(
+                cfg,
+                task,
+                progress,
+                call,
+                token,
+                needs,
+                first,
+                end,
+                guard,
+                normalize,
+                store_daily,
+                changes,
+                received,
+                remaining,
+            )
+            attempted.update(dict.fromkeys(remaining, tried))
+        return attempted
     finally:
         for key in ("status_day", "batch_size", "batch_done", "batch_written"):
             tracker.row.pop(key, None)
         tracker.next_update = 0
+
+
+def _snapshots(
+    cfg,
+    task,
+    progress,
+    call,
+    token,
+    needs,
+    first,
+    end,
+    guard,
+    normalize,
+    store_daily,
+    changes,
+    received,
+    remaining,
+):
+    """单日及区间请求不可用时按日期获取，仍按年度合并。"""
+    tracker = task["dataset_tracker"]
+    days = []
+    for i in range((end - first).days, -1, -1):
+        bit = 1 << i
+        if sum(bool(mask & bit) for mask in remaining.values()) >= MINIMUM:
+            days.append((first + timedelta(days=i), bit))
+    attempted = 0
+    tracker.row.update(days_total=len(days), days_done=0)
+    for _, partition in groupby(days, key=lambda pair: pair[0].year):
+        window = list(partition)
+        stop = False
+        with daily_stage.AnnualStage(
+            cfg.warehouse_dir, remaining, single=len(window) == 1
+        ) as stage:
+            for day, bit in window:
+                if not reliability.has_space(cfg):
+                    reliability.stop_for_space(cfg, task)
+                    return attempted
+                tracker.row.update(
+                    status_day=str(day),
+                    batch_size=sum(bool(m & bit) for m in remaining.values()),
+                )
+                try:
+                    snapshot = tushare.snapshot(call, token, "日线", day)
+                except REMOTE_ERRORS as exc:
+                    if isinstance(exc, tushare.Limited):
+                        with cfg.db() as db:
+                            cooldown(db, tushare.PROVIDER, exc.seconds)
+                    if str(exc) == "identity":
+                        raise
+                    stop = True
+                    break
+                attempted |= bit
+                stage.append(_accepted(snapshot, day, bit, remaining, normalize), bit)
+                tracker.row["days_done"] = attempted.bit_count()
+            daily_stage.publish(
+                cfg,
+                task,
+                progress,
+                stage,
+                changes,
+                guard,
+                store_daily,
+                tushare.PROVIDER,
+                needs,
+                received,
+            )
+        if stop:
+            break
     return attempted
 
 

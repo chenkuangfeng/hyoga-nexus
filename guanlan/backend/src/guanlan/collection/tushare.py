@@ -94,9 +94,10 @@ def _query(call, token, ds, params, market=None, *, lifetime=False):
     fields = data["fields"]
     if len(set(fields)) != len(fields):
         raise ValueError("invalid_response")
+    expected = set(params["ts_code"].split(",")) if "ts_code" in params else None
     for values in data["items"]:
         row = dict(zip(fields, values, strict=True))
-        if "ts_code" in params and row["ts_code"] != params["ts_code"]:
+        if expected is not None and row["ts_code"] not in expected:
             raise ValueError("identity")
         yield row
 
@@ -150,6 +151,31 @@ def _stock(ds, symbol, row, end):
         amount=_scaled(row["amount"], 1 if hk else 1000),
         adjust="none",
     )
+
+
+def daily_range(call, token, symbols, start, end):
+    """一次读取多只 A 股日线。整批验证后返回按日期分组的行情，缺行交给原补缺流程。"""
+    if not symbols or start > end or any(
+        not re.fullmatch(r"(SH|SZ|BJ)\.[0-9]{6}", s) for s in symbols
+    ):
+        raise ValueError("identity")
+    params = {
+        "ts_code": ",".join(s[3:] + "." + s[:2] for s in symbols),
+        "start_date": start.strftime("%Y%m%d"),
+        "end_date": end.strftime("%Y%m%d"),
+    }
+    days = {}
+    for row in _query(call, token, "日线", params):
+        code = row["ts_code"]
+        symbol = code[-2:] + "." + code[:6]
+        day = date.fromisoformat(row["trade_date"])
+        if not start <= day <= end or symbol in days.setdefault(day, {}):
+            raise ValueError("identity")
+        try:
+            days[day][symbol] = _stock("日线", symbol, row, end)
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            days[day][symbol] = None
+    return days
 
 
 def snapshot(call, token, ds, day):

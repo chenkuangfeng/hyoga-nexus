@@ -21,7 +21,7 @@ def run_history(cfg, monkeypatch):
         )
     monkeypatch.setattr(daily_history, "MINIMUM", 1)
 
-    def run(needs, n, limit=None, cancel=None):
+    def run(needs, n, limit=None, cancel=None, interval=None):
         symbols = list(needs)
         tracker = DatasetProgress([("日线", "SH", [s], s) for s in symbols])
         tracker.begin(0, {"symbol": symbols[0], "attempts": []})
@@ -60,6 +60,10 @@ def run_history(cfg, monkeypatch):
                 for s in symbols
             }
 
+        def unavailable(*args):
+            raise ValueError("source_rejected")
+
+        monkeypatch.setattr(tushare, "daily_range", interval or unavailable)
         monkeypatch.setattr(tushare, "snapshot", fetch)
         daily_history.collect(
             cfg,
@@ -117,3 +121,38 @@ def test_limit_cancel_resume(cfg, run_history, monkeypatch):
     assert rows(cfg) == 5
     assert run_history(needs, 1)[1] == 3
     assert rows(cfg) == 8
+
+
+def test_range_resume_after_limit(cfg, run_history, monkeypatch):
+    """首组跨年写入，第二组限流。恢复时仅请求未提交的两只股票。"""
+    monkeypatch.setattr(cfg, "tushare_daily_batch_size", 2)
+    symbols = SYMBOLS[:4]
+    needs = dict.fromkeys(symbols, 3)
+    calls = []
+
+    def interval(call, token, group, start, end):
+        calls.append(group)
+        if len(calls) == 2:
+            raise tushare.Limited(60)
+        return {
+            day: {
+                s: {
+                    "security_id": s,
+                    "trade_date": str(day),
+                    "adjust": "none",
+                    "open": 10,
+                    "low": 9,
+                    "high": 12,
+                    "close": 11,
+                    "volume": 100,
+                }
+                for s in group
+            }
+            for day in (start, end)
+        }
+
+    assert run_history(needs, 1, interval=interval) == ([], 4)
+    assert rows(cfg) == 4 and calls == [symbols[:2], symbols[2:]]
+    assert run_history(needs, 1, interval=interval) == ([], 4)
+    assert rows(cfg) == 8 and calls[2:] == [symbols[2:]]
+    assert not any(needs.values())
