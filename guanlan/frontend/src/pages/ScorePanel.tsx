@@ -211,9 +211,12 @@ function Details({ score: s }: { score: Score }) {
   return (
     <>
       <p>
-        {s.tradeDate}　{status(s)}　基础 {fmt(s.baseScore)}　扣分 {fmt(s.riskScore)}　综合
+        {s.tradeDate}　{status(s)}　基础 {fmt(s.baseScore)}　扣分{" "}
+        {fmt(s.riskScore)}　综合
         <b>{fmt(s.totalScore)}</b>　{s.trendLabel}
-        {s.percentile != null && <span>　自选池百分位 {fmt(s.percentile)}%</span>}
+        {s.percentile != null && (
+          <span>　自选池百分位 {fmt(s.percentile)}%</span>
+        )}
       </p>
       <h4>风险扣分</h4>
       {s.riskDetails.length ? (
@@ -327,6 +330,33 @@ function Ranking({ version, day }: { version: string; day: string }) {
           })),
         ]}
       />
+    </>
+  );
+}
+
+/** 与技术评分抽屉复用当前版本的最新持久化成绩，历史日线选点不改写评分日期。 */
+export function ScorePreview({ item }: { item: StockOverview["item"] }) {
+  const history = useQuery({
+    queryKey: ["scores", "history", item.symbol, "", "", false],
+    queryFn: () =>
+      request<Results>("scores/history/" + item.symbol + "?limit=1"),
+    enabled: item.in_watchlist,
+    staleTime: 30000,
+  });
+  const score = history.data?.items?.[0];
+  if (!item.in_watchlist) return <>加入自选后参与技术评分</>;
+  if (history.isError) return <>评分读取失败</>;
+  if (history.isLoading) return <>读取评分中…</>;
+  return (
+    <>
+      <b>综合评分 {fmt(score?.totalScore)}</b> · {status(score)}{" "}
+      {score?.rank && " · 第 " + score.rank + " 名"}
+      <br />
+      {score?.tradeDate} {score?.trendLabel}{" "}
+      {score?.scoreChange1d != null &&
+        " · 日变化 " +
+          (score.scoreChange1d > 0 ? "+" : "") +
+          fmt(score.scoreChange1d)}
     </>
   );
 }

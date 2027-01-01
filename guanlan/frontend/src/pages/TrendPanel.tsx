@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useCallback, useRef } from "react";
 import { Empty, Modal, Segmented } from "antd";
 import { ProCard } from "@ant-design/pro-components";
 import type { StockOverview, CollectedFact } from "../types";
@@ -20,13 +20,34 @@ const periods = [5, 10, 20, 60];
 export function PriceChart({
   data,
   events = [],
+  beside,
 }: {
   data: StockOverview;
   events?: string[];
+  beside: (day: string | null) => ReactNode;
 }) {
+  const [study, setStudy] = useState("全部副图");
+  // 价格图纵横独立缩放，反向校正文字，避免窄屏或全屏时刻度变形。
+  const axisObserver = useRef<ResizeObserver>();
+  const axes = useCallback(
+    (svg: SVGSVGElement | null) => {
+      axisObserver.current?.disconnect();
+      if (!svg) return;
+      const observer = new ResizeObserver(([entry]) => {
+        const { width, height } = entry.contentRect;
+        if (!width || !height) return;
+        const box = svg.viewBox.baseVal;
+        svg.style.setProperty("--axis-x", String(box.width / width));
+        svg.style.setProperty("--axis-y", String(box.height / height));
+      });
+      observer.observe(svg);
+      axisObserver.current = observer;
+    },
+    [study],
+  );
   const [span, zoom] = useState(90);
   const [adjust, setAdjust] = useState(false);
-  const [study, setStudy] = useState("全部副图");
+
   const scales = data.research?.scales;
   const useScale = adjust && !!scales?.length;
   const [period, setPeriod] = useState("日K");
@@ -79,6 +100,15 @@ export function PriceChart({
   const dx = 620 / count,
     x = (i: number) => 64 + dx * (i + 0.5);
   const w = Math.min(18, dx * 0.67);
+  // 保留最后指向的交易日，移入右栏时仍可打开同日筹码。
+  const indexAt = (clientX: number, r: DOMRect) =>
+    Math.max(
+      0,
+      Math.min(
+        count - 1,
+        Math.floor((((clientX - r.left) * 700) / r.width - 64) / dx),
+      ),
+    );
   return (
     <>
       <ProCard bordered>
@@ -171,14 +201,29 @@ export function PriceChart({
                 </span>
               ))}
             </div>
+            <IndicatorValues
+              point={history[index]}
+              currency={data.daily.summary.currency}
+              period={period}
+            />
             <svg
+              ref={axes}
               className="gl-quotes"
               viewBox={study === "全部副图" ? "0 0 700 422" : "0 0 700 285"}
               preserveAspectRatio="none"
               role="img"
-              aria-label={period + "价格与成交量，左右键查看各期"}
+              aria-label={period + "价格与成交量，左右键查看各期，End 回到最新"}
               tabIndex={0}
+              onClick={(e) =>
+                select(
+                  indexAt(e.clientX, e.currentTarget.getBoundingClientRect()),
+                )
+              }
               onKeyDown={(e) => {
+                if (e.key === "End") {
+                  e.preventDefault();
+                  select(undefined);
+                }
                 if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
                   e.preventDefault();
                   select(
@@ -192,21 +237,11 @@ export function PriceChart({
                   );
                 }
               }}
-              onPointerMove={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
+              onPointerMove={(e) =>
                 select(
-                  Math.max(
-                    0,
-                    Math.min(
-                      count - 1,
-                      Math.floor(
-                        (((e.clientX - r.left) * 700) / r.width - 64) / dx,
-                      ),
-                    ),
-                  ),
-                );
-              }}
-              onPointerLeave={() => select(undefined)}
+                  indexAt(e.clientX, e.currentTarget.getBoundingClientRect()),
+                )
+              }
             >
               {[0, 1, 2, 3, 4].map((i) => (
                 <g key={i}>
@@ -214,13 +249,18 @@ export function PriceChart({
                     d={`M64 ${12 + i * 36.5}H684`}
                     stroke="var(--gl-border)"
                   />
-                  <text x="60" y={16 + i * 36.5} textAnchor="end">
+                  <text
+                    className="gl-axis-price"
+                    x="60"
+                    y={16 + i * 36.5}
+                    textAnchor="end"
+                  >
                     {price(high - ((high - low) * i) / 4)}
                   </text>
                 </g>
               ))}
               <text y="188">成交量</text>
-              <text y="207">
+              <text y="207" className="gl-volume-axis">
                 {points.some((b) => b.volume != null)
                   ? display(volume)
                   : "暂无"}
@@ -268,7 +308,14 @@ export function PriceChart({
                       <text
                         x={x(i)}
                         textAnchor={i === count - 1 ? "end" : "middle"}
-                        y="418"
+                        className={
+                          i === count - 1 ||
+                          (i % (2 * Math.ceil(count / 5)) === 0 &&
+                            i < count * 0.72)
+                            ? undefined
+                            : "gl-minor-tick"
+                        }
+                        y={study === "全部副图" ? 418 : 282}
                       >
                         {minute ? b.day : b.day.slice(2)}
                       </text>
@@ -320,13 +367,7 @@ export function PriceChart({
           </>
         )}
       </ProCard>
-      <ProCard bordered>
-        <IndicatorValues
-          point={history[index]}
-          currency={data.daily.summary.currency}
-          period={period}
-        />
-      </ProCard>
+      {beside(minute ? data.daily.summary.latest_day : (active?.day ?? null))}
     </>
   );
 }
@@ -642,7 +683,7 @@ function StudyPlots({
   );
 }
 
-/** 右栏逐项对照当前周期，数值颜色与左图线条对应，方向另以文字标明。 */
+/** 量价区逐项对照当前周期，数值颜色与图表线条对应，方向另以文字标明。 */
 function IndicatorValues({
   point,
   currency,
@@ -701,14 +742,14 @@ function IndicatorValues({
   }
   return (
     <div className="gl-indicators">
-      <div className="gl-line">
+      <div className="gl-study-period">
         <strong>技术指标</strong>
         <small>
           {period} · {point.day}
         </small>
       </div>
       {row(
-        "KDJ（9,3,3）",
+        "KDJ",
         [
           ["K", kdj?.k],
           ["D", kdj?.d],
@@ -719,12 +760,12 @@ function IndicatorValues({
       )}
       {row(
         "RSI14",
-        [["RSI", rsi ?? undefined]],
+        [["", rsi ?? undefined]],
         rsi == null ? null : rsi - 50,
         "RSI 与 50 比较",
       )}
       {row(
-        "MACD（12,26,9）",
+        "MACD",
         [
           ["DIF", macd?.dif],
           ["DEA", macd?.dea],
@@ -733,17 +774,15 @@ function IndicatorValues({
         macd?.bar ?? null,
         "柱值为 DIF 与 DEA 差值的两倍",
       )}
-      <div className="gl-line">
-        <strong>移动平均线</strong>
-        <small>收盘 {formatPrice(point.close, currency)}</small>
+      <div className="gl-ma-strip">
+        {ma.map(({ n, value }, j) => (
+          <div className="gl-ma-value" key={n}>
+            <b style={{ color: colors[j] }}>MA{n}</b>
+            <span>{formatPrice(value, currency)}</span>
+            {signal(value == null ? null : point.close - value)}
+          </div>
+        ))}
       </div>
-      {ma.map(({ n, value }, j) => (
-        <div className="gl-ma-value" key={n}>
-          <b style={{ color: colors[j] }}>MA{n}</b>
-          <span>{formatPrice(value, currency)}</span>
-          {signal(value == null ? null : point.close - value)}
-        </div>
-      ))}
     </div>
   );
 }

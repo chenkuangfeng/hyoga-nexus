@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Empty, Input, Space, Spin, Table, Tag } from "antd";
 import { request } from "../api";
@@ -112,10 +112,12 @@ const outputs: Record<string, string> = {
 
 /** 按价格从低到高绘制档位，横轴与收盘线共用价格范围，支持键盘逐档读取。 */
 function ChipChart({
+  compact = false,
   chip,
   close,
   currency,
 }: {
+  compact?: boolean;
   chip: Chip;
   close: number;
   currency: string;
@@ -132,6 +134,60 @@ function ChipChart({
       : step / 2 +
         ((500 - step) * (close - prices[0])) /
           (prices[prices.length - 1] - prices[0]);
+  const plot = (
+    <svg
+      viewBox="0 0 500 160"
+      style={{ width: "100%", display: "block" }}
+      role="img"
+      aria-label={compact ? "筹码分布预览" : "筹码价格分布，虚线表示收盘价"}
+    >
+      {weights.map((w, index) => (
+        <g
+          key={index}
+          onPointerEnter={compact ? undefined : () => setCursor(index)}
+        >
+          <rect
+            x={step * index}
+            y={150 - (135 * w) / max}
+            width={step * 0.94}
+            height={(135 * w) / max}
+            fill={
+              index === i
+                ? "#ce8415"
+                : prices[index] < close
+                  ? "#16877a"
+                  : "#537aca"
+            }
+          />
+          <rect x={step * index} width={step} height={150} fill="transparent">
+            <title>
+              {price(prices[index])} · {formatRatioPct(w)}
+            </title>
+          </rect>
+        </g>
+      ))}
+      <line
+        x1={x}
+        x2={x}
+        y1={0}
+        y2={152}
+        stroke="currentColor"
+        strokeDasharray="4 3"
+        strokeWidth="1.5"
+        pointerEvents="none"
+      />
+    </svg>
+  );
+  if (compact)
+    return (
+      <span className="stock-chips">
+        {plot}
+        <span>
+          平均成本 <b>{price(chip.average_cost)}</b> · 获利比例{" "}
+          <b>{formatRatioPct(chip.profit_ratio)}</b>
+        </span>
+      </span>
+    );
   return (
     <section style={{ minWidth: 0 }}>
       <div className="gl-line">
@@ -144,45 +200,7 @@ function ChipChart({
         平均成本 <b>{price(chip.average_cost)}</b>　获利比例{" "}
         <b>{formatRatioPct(chip.profit_ratio)}</b>
       </p>
-      <svg
-        viewBox="0 0 500 160"
-        style={{ width: "100%", display: "block" }}
-        role="img"
-        aria-label="筹码价格分布，虚线表示收盘价"
-      >
-        {weights.map((w, index) => (
-          <g key={index} onPointerEnter={() => setCursor(index)}>
-            <rect
-              x={step * index}
-              y={150 - (135 * w) / max}
-              width={step * 0.94}
-              height={(135 * w) / max}
-              fill={
-                index === i
-                  ? "#ce8415"
-                  : prices[index] < close
-                    ? "#16877a"
-                    : "#537aca"
-              }
-            />
-            <rect x={step * index} width={step} height={150} fill="transparent">
-              <title>
-                {price(prices[index])} · {formatRatioPct(w)}
-              </title>
-            </rect>
-          </g>
-        ))}
-        <line
-          x1={x}
-          x2={x}
-          y1={0}
-          y2={152}
-          stroke="currentColor"
-          strokeDasharray="4 3"
-          strokeWidth="1.5"
-          pointerEvents="none"
-        />
-      </svg>
+      {plot}
       <div className="gl-line">
         <small>{price(prices[0])}</small>
         <span>
@@ -223,6 +241,51 @@ function ChipChart({
   );
 }
 
+function useStudy(symbol: string, day: string, valid: boolean) {
+  return useQuery({
+    staleTime: 30000,
+    queryKey: ["market", "technical-study", symbol, day],
+    enabled: valid,
+    queryFn: () =>
+      request<Study>(
+        `research/technicals/${encodeURIComponent(symbol)}?as_of=${day}`,
+      ),
+  });
+}
+
+/** 仅为停留的日线请求筹码。日期变化即清除旧图，不将旧分布标为新日期。 */
+export function ChipPreview({
+  symbol,
+  day,
+  currency,
+}: {
+  symbol: string;
+  day: string | null;
+  currency: string;
+}) {
+  const [settled, setSettled] = useState(day);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(day), 180);
+    return () => window.clearTimeout(timer);
+  }, [day]);
+  const query = useStudy(symbol, settled ?? "", !!day && day === settled);
+  if (!day) return <>暂无日线</>;
+  if (day !== settled || query.isLoading) return <>读取 {day} 筹码…</>;
+  const data = query.data;
+  if (query.isError) return <>读取失败，打开详情重试</>;
+  if (data?.day !== day || data.status !== "ok" || !data.chips)
+    return <>{day} · 暂无同日筹码</>;
+  return (
+    <ChipChart
+      key={day}
+      compact
+      chip={data.chips}
+      close={data.close}
+      currency={currency}
+    />
+  );
+}
+
 /** 使用服务器同日截面，所有字段共享预热与缺失边界，不从屏幕可视 K 线重新推导。 */
 export function TechnicalPanel({
   chipsOnly,
@@ -240,14 +303,7 @@ export function TechnicalPanel({
   }).format(new Date());
   const [day, setDay] = useState(latest ?? today);
   const valid = Boolean(day && day <= today);
-  const { data, isFetching, isError } = useQuery({
-    queryKey: ["market", "technical-study", symbol, day],
-    enabled: valid,
-    queryFn: () =>
-      request<Study>(
-        `research/technicals/${encodeURIComponent(symbol)}?as_of=${day}`,
-      ),
-  });
+  const { data, isFetching, isError } = useStudy(symbol, day, valid);
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
       <div className="gl-line">

@@ -385,11 +385,12 @@ export function StockOverviewPage({
     <PageFrame
       title={resolvedName === symbol ? symbol : `${resolvedName}（${symbol}）`}
       back={back}
-      description={item.note ? `备注：${item.note}` : undefined}
+      className="stock-detail-page"
       tags={
         <Space size={6} wrap>
           <Tag color="blue">{MARKET_NAMES[item.market] ?? item.market}</Tag>
           <Tag>{daily.summary.currency}</Tag>
+          {item.note && <Typography.Text type="secondary" style={{maxWidth:150}} ellipsis={{tooltip:item.note}}>备注：{item.note}</Typography.Text>}
           {item.groups.map((g) => (
             <Tag key={g.id} color="geekblue">
               {g.name}

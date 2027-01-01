@@ -31,33 +31,62 @@
 .stock-total:hover {
   text-decoration: underline;
 }
-.stock-tile {
-  background: var(--gl-surface);
+.stock-research {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   border: 1px solid var(--gl-border);
   border-radius: 10px;
-  font-size: 13px;
-  padding: 12px 14px;
-  line-height: 1.6;
+  overflow: hidden;
+}
+.stock-tile {
+  flex: auto;
+  background: var(--gl-surface);
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--gl-muted);
+  overflow-wrap: anywhere;
+}
+.stock-tile + .stock-tile {
+  border-top: 1px solid var(--gl-border);
 }
 .stock-tile:hover,
 .stock-tile:focus-visible {
-  border-color: var(--ant-color-primary, currentColor);
   background: var(--gl-subtle-bg);
+  outline-offset: -2px;
 }
-.stock-tile > strong:first-child {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+.stock-tile b,
+.stock-tile > strong {
   color: var(--gl-text);
-  font-size: 15px;
-  margin-bottom: 4px;
 }
-.stock-tile p {
-  margin: 0;
+.stock-tile > strong {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
 }
 .stock-tile small {
+  font-weight: 400;
   font-size: 12px;
+  color: var(--gl-muted);
+}
+.stock-tile > strong small {
+  margin-left: auto;
+}
+.stock-chips svg {
+  max-height: 80px;
+  margin: 3px 0;
+}
+.stock-chips > span {
+  display: block;
+  text-align: center;
+}
+.stock-grid > .ant-pro-card > .ant-pro-card-body {
+  padding: 10px 12px;
+}
+.stock-grid .gl-quotes {
+  height: clamp(255px, calc(100dvh - 586px), 510px);
 }
 .stock-hero b {
   font-size: 30px;
@@ -100,8 +129,8 @@
 }
 .stock-grid {
   display: grid;
-  grid-template-columns: minmax(255px, 1fr) minmax(0, 2.45fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 2.25fr) minmax(300px, 1fr);
+  gap: 10px;
 }
 .stock-stack {
   display: grid;
@@ -145,17 +174,78 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .stock-study .gl-metrics > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
     flex-wrap: wrap;
     gap: 0 6px;
   }
-  .stock-grid > .stock-stack:first-child {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (max-width:900px) {
+  .stock-grid .gl-quotes {
+    height: 320px;
   }
+}
+@media (min-width: 1100px) {
+  .stock-detail-page .gl-list-heading + .gl-page-body:not(:empty) {
+    margin-top: 8px;
+  }
+  .stock-grid .gl-quotes {
+    font-size: 16px;
+  }
+  .stock-grid .ant-pro-card:fullscreen .gl-quotes {
+    height: calc(100dvh - 190px);
+  }
+}
+@media (min-width: 1100px) and (max-height: 850px) {
   .stock-tile {
-    padding: 9px;
-    overflow-wrap: anywhere;
+    padding-block: 3px;
   }
-  .stock-tile:nth-last-child(-n + 2) {
-    grid-column: 1/-1;
+  .stock-chips svg {
+    max-height: 58px;
+  }
+  .stock-study > .gl-list-tabs {
+    margin-top: 4px;
+  }
+  .stock-study > .gl-list-tabs > .ant-tabs-nav {
+    margin-bottom: 6px;
+  }
+  .stock-detail-page .gl-work-page {
+    padding-block: 10px;
+  }
+  .stock-study .gl-stock-focus .ant-pro-card-body {
+    padding-block: 4px;
+  }
+  .stock-grid .gl-quotes {
+    height: 242px;
+    font-size: 17px;
+  }
+  .stock-grid > .ant-pro-card > .ant-pro-card-body {
+    padding-block: 6px;
+  }
+  .stock-grid .gl-line > strong {
+    font-size: 14px;
+  }
+  .stock-grid .gl-indicators .gl-line > strong {
+    font-size: 12px;
+  }
+  .stock-grid .gl-readings {
+    margin-block: 2px;
+  }
+  .stock-grid .gl-indicators {
+    padding-block: 2px;
+    row-gap: 0;
+  }
+  .stock-study .gl-metrics {
+    margin-block: 3px;
+    padding-block: 3px;
+    row-gap: 2px;
+  }
+  .stock-hero {
+    gap: 2px;
+    padding-block: 6px;
+  }
+  .stock-bars {
+    row-gap: 3px;
   }
 }

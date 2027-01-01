@@ -411,7 +411,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
         standard:{RSI:{period:14,values:{real:73.5}}},domestic:{k:75,d:60,j:105,rsi6:66,bias6:1.2},
         periods:[{period:"周",strokes:{count:1,recent:[{start:"2024-01-01",end:"2024-01-22",first:10,last:12,confirmed:day}],candidate:{day,price:11,sign:-1,seen:day}},samples:23,day,confirmed:day,closing:12,signals:[{name:"20 周新高突破",level:11}]}],
         patterns:[{day,code:"DOUBLE_BOTTOM",name:"双底颈线突破",level:11,confirmed:true}],
-        chips:{prices:[10,11,12,13],weights:[0.2,0.4,0.3,0.1],profit_ratio:0.6,average_cost:11.3,cost_low:10,cost_high:13,cost_low70:10,cost_high70:12,concentration:0.13,concentration70:0.09,sample_days:60,algorithm:"cyq150-v1"}
+        chips:{prices:[10,11,12,13],weights:[0.2,0.4,0.3,0.1],profit_ratio:day==="2026-12-23"?0.4:0.6,average_cost:11.3,cost_low:10,cost_high:13,cost_low70:10,cost_high70:12,concentration:0.13,concentration70:0.09,sample_days:60,algorithm:"cyq150-v1"}
       }});
     }
     if (path.startsWith("research/documents/HK.00700")) {
@@ -1063,6 +1063,9 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     await expect(page.getByRole("dialog")).toHaveCount(0);
   };
   await expect(study.getByRole("tab")).toHaveText(["总览","资金流向","财务估值","资讯公告"]);
+  const research = study.getByRole("complementary",{name:"研究摘要"});
+  await expect(research).toContainText("综合评分 82.00");
+  await expect(research).toContainText("人气第 7 名");
   await study.getByLabel("技术副图").selectOption("MACD");
   for (const name of ["个股游资","量化信号","市场情绪","AI投研","综合评分"]) {
     await inspect(name);
@@ -1099,10 +1102,18 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(indicators).toContainText("MA60");
   await expect(indicators.locator("svg")).toHaveCount(0);
   await expect(page.locator(".gl-readings")).toContainText("76.50亿");
+  const chips = research.getByRole("button",{name:"筹码分布"});
+  await expect(chips).toContainText("60.00%");
+  await expect(indicators).toContainText("看涨");
   await chart.press("ArrowLeft");
+  await expect(chips).toContainText("40.00%");
+  await inspect("筹码分布");
+  await expect(page.getByLabel("日 K 截止日")).toHaveValue("2026-12-23");
+  await dismiss();
   await expect(indicators).toContainText("日K · 2026-12-23");
   await expect(page.locator(".gl-readings")).toContainText("75.50亿");
   await chart.press("ArrowRight");
+  await expect(chips).toContainText("60.00%");
   await expect(indicators).toContainText("日K · 2026-12-24");
   await expect(page.getByText(/数据日期 2026-12-25 · 快照/)).toBeVisible();
   await expect(page.locator(".gl-price strong")).toHaveText("421.800");

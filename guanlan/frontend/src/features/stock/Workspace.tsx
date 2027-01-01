@@ -1,5 +1,5 @@
-import { TechnicalPanel } from "../../pages/TechnicalPanel";
-import { ScorePanel } from "../../pages/ScorePanel";
+import { ChipPreview, TechnicalPanel } from "../../pages/TechnicalPanel";
+import { ScorePreview, ScorePanel } from "../../pages/ScorePanel";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import {
@@ -73,6 +73,7 @@ export function Workspace({
     s = data.daily.summary,
     origin = origins.get(symbol);
   const [tab, go] = useState("总览"),
+    [chipDay, setChipDay] = useState<string | null>(null),
     [detail, open] = useState<Detail>(),
     [scene, change] = useState("短线"),
     [weights, set] = useState(scenes.短线),
@@ -226,64 +227,92 @@ export function Workspace({
       </Card>
     </div>
   );
-  const tile = (title: Detail, body: ReactNode) => (
+  const tile = (title: Detail, body: ReactNode, stamp?: string | null) => (
     <button
       type="button"
       aria-label={title}
       aria-haspopup="dialog"
       className="stock-tile"
-      onClick={() => open(title)}
+      onClick={() => {
+        if (title === "筹码分布") setChipDay(stamp ?? null);
+        open(title);
+      }}
     >
       <strong>
         {title}
+        <small>
+          {title === "AI投研" && "本地规则 · AI 未接入　"}
+          {stamp}
+        </small>
         <span aria-hidden>›</span>
       </strong>
       {body}
     </button>
   );
+  const popularity = data.heat?.popularity;
   const overview = (
     <div className="stock-grid">
-      <div className="stock-stack">
-        {tile(
-          "技术指标",
-          t
-            ? "MA20 " + t.m20.toFixed(2) + " · 5 期动量 " + percent(t.momentum)
-            : "技术评分与指标明细",
+      <PriceChart
+        data={data}
+        events={rows.map((r) => r.day)}
+        beside={(day) => (
+          <aside className="stock-research" aria-label="研究摘要">
+            {tile(
+              "筹码分布",
+              <ChipPreview symbol={symbol} day={day} currency={s.currency} />,
+              day,
+            )}
+            {tile("技术指标", <ScorePreview item={data.item} />)}
+            {tile(
+              "个股游资",
+              entry ? (
+                <>
+                  <b>游资分 {fmt(hot?.total)}</b> · {entry.label || entry.name}{" "}
+                  · 净额 {amount(entry.net)} 万元
+                </>
+              ) : seats.isFetching ? (
+                "正在读取席位"
+              ) : (
+                "暂无可核验席位披露"
+              ),
+              entry?.day,
+            )}
+            {tile(
+              "量化信号",
+              signal ? (
+                <>
+                  <b>量化分 {fmt(current?.values[3])}</b> ·{" "}
+                  {signal.rank
+                    ? "选股第 " + signal.rank + " 名"
+                    : "预测分位 " + fmt(signal.percentile)}
+                  {signal.size ? " / " + signal.size + " 只" : ""}{" "}
+                  {signal.version ? " · 模型 v" + signal.version : ""}{" "}
+                  {signal.horizon ? " · " + signal.horizon + " 期" : ""}
+                </>
+              ) : (
+                <>量化分 {fmt(current?.values[3])} · 暂无已发布信号</>
+              ),
+              signal?.day,
+            )}
+            {tile(
+              "市场情绪",
+              <>
+                <b>
+                  人气
+                  {popularity?.rank
+                    ? "第 " + popularity.rank + " 名"
+                    : "暂无排名"}
+                </b>{" "}
+                · 情绪分 {fmt(current?.values[4])}{" "}
+                {industry && " · " + industry}
+              </>,
+              popularity?.day,
+            )}
+            {tile("AI投研", <>{observations}</>, s.latest_day)}
+          </aside>
         )}
-        {tile("筹码分布", "查看价格分布、持仓成本与获利比例")}
-        {tile("个股游资", fact ?? "暂无可核验记录")}
-        {tile(
-          "量化信号",
-          signal
-            ? signal.day +
-                " · " +
-                (signal.rank
-                  ? "选股第 " + signal.rank + " 名"
-                  : "模型 v" +
-                    signal.version +
-                    " · 分位 " +
-                    fmt(signal.percentile))
-            : "暂无已发布模型信号或选股命中",
-        )}
-        {tile(
-          "市场情绪",
-          "人气排名 " +
-            (data.heat?.popularity?.rank ?? "—") +
-            " · " +
-            (industry ?? "市场涨跌分布"),
-        )}
-        {tile(
-          "AI投研",
-          <>
-            <small>本地规则 · AI 未接入</small>
-            {observations}
-          </>,
-        )}
-      </div>
-      <div className="stock-stack">
-        <PriceChart data={data} events={rows.map((r) => r.day)} />
-        {!!rows.length && <small>● 橙点为龙虎榜披露日</small>}
-      </div>
+      />
+      {!!rows.length && <small>● 橙点为龙虎榜披露日</small>}
     </div>
   );
   const turnover = b.find((x) => x.day === entry?.day)?.amount;
@@ -490,7 +519,7 @@ export function Workspace({
     <TechnicalPanel
       chipsOnly={detail === "筹码分布"}
       symbol={symbol}
-      latest={s.latest_day}
+      latest={detail === "筹码分布" ? chipDay : s.latest_day}
       currency={s.currency}
     />
   );

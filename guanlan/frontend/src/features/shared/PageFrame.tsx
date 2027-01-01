@@ -70,23 +70,23 @@ export function PageFrame({
           className="gl-list-heading"
         >
           <Flex align="center" wrap gap={8} className="gl-page-identity">
-            {back && (
-              <Button
-                type="text"
-                title={back.label}
-                aria-label={back.label}
-                icon={<ArrowLeftOutlined />}
-                onClick={back.open}
-              >
-                {back.label}
-              </Button>
-            )}
             <h1>{title}</h1>
             {tags}
           </Flex>
-          {actions && (
+          {(actions || back) && (
             <Flex wrap gap={8} className="gl-page-actions">
               {actions}
+              {back && (
+                <Button
+                  type="text"
+                  title={back.label}
+                  aria-label={back.label}
+                  icon={<ArrowLeftOutlined />}
+                  onClick={back.open}
+                >
+                  {back.label}
+                </Button>
+              )}
             </Flex>
           )}
         </Flex>
