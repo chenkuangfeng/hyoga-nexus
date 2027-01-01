@@ -17,7 +17,6 @@ deploy_remote() {
   remote_docker info >/dev/null
   name=guanlan-app
   image=guanlan-app:production
-  label=guanlan.deployment
   old=$(remote_docker ps -aq --filter "name=^/${name}$")
   if [[ -n $old ]]; then
     [[ $(remote_docker inspect -f '{{index .Config.Labels "guanlan.deployment"}}' "$old") == production ]] ||
@@ -32,14 +31,18 @@ deploy_remote() {
     return
   fi
 
-  # 仅管理明确启用策略的 NAS。备份清单最后发布，散件不计入保留数。
+  release_usage NAS 发布前 remote_docker
+  previous=
+  stamp=$(date +%Y%m%d%H%M%S)
+  if [[ -n $old ]]; then
+    previous=$(remote_docker inspect -f '{{.Image}}' "$old")
+    [[ $previous =~ ^sha256:[0-9a-f]{64}$ && $3 =~ ^[0-9a-f]{8}$ ]]
+  fi
+  # 文件备份仅由服务器标志控制。
   retention=0
   if [[ -f .retain-releases && -n $old ]]; then
     retention=1
-    stamp=$(date +%Y%m%d%H%M%S)
     backup="pre-$3-$stamp"
-    previous=$(remote_docker inspect -f '{{.Image}}' "$old")
-    [[ $previous =~ ^sha256:[0-9a-f]{64}$ && $3 =~ ^[0-9a-f]{8}$ ]]
     # 仅适用于 install-pg.sh 部署，避免误备份其他数据库。
     grep -Eq '^GUANLAN_DATABASE_URL=postgresql://guanlan:[^@]+@host[.]docker[.]internal:15432/guanlan$' .env
     [[ $(remote_docker port guanlan-pg 5432/tcp) == *:15432 ]]
@@ -80,25 +83,18 @@ deploy_remote() {
         rm -- "$base.dump" "$base.tar" "$file" || echo "备份清理失败 $base" >&2
       fi
     done
-    [[ -n ${rollback:-} ]] || return 0
-    while read -r tag; do
-      [[ $tag =~ ^guanlan-app:before-[0-9a-f]{8}(-[0-9]{14})?$ && $tag != "$rollback" ]] || continue
-      remote_docker image rm "$tag" || echo "保留未能清理的镜像 $tag" >&2
-    done < <(remote_docker image ls --filter "label=$label=production" --format '{{.Repository}}:{{.Tag}}')
   }
 
-  # 旧容器在新镜像加载和数据库连通性检查期间继续运行。
-  prune_images() {
-    remote_docker image prune -f --filter "label=$label=production" ||
-      echo "观澜悬空镜像清理失败" >&2
-  }
+  # 加载新镜像期间旧服务继续运行。切换成功前不清理旧版本。
   if [[ $2 != reuse ]]; then
     remote_docker load
   fi
   current=$(remote_docker image inspect -f '{{.Id}}' "$image")
   [[ $2 == reuse || $current == "$2" || $current == "$4" ]] || exit 1
-  if ((retention)) && [[ $previous != "$current" ]]; then
-    rollback="guanlan-app:before-$3-$stamp"
+  [[ $(remote_docker image inspect -f '{{index .Config.Labels "guanlan.deployment"}}' "$image") == production ]] || exit 1
+  rollback=
+  if [[ -n $previous && $previous != "$current" ]]; then
+    rollback="guanlan-app:before-${previous:7:8}-$stamp"
     remote_docker tag "$previous" "$rollback"
   fi
   mkdir -p -m 755 inbox
@@ -138,7 +134,14 @@ import json, urllib.request
 with urllib.request.urlopen("http://127.0.0.1:8710/health", timeout=3) as response:
     raise SystemExit(json.load(response)["status"] != "ok")' 2>/dev/null; then
       if ((retention)); then rotate_releases; fi
-      prune_images
+      # 同镜像重启保留已有回滚点，不用当前镜像覆盖它。
+      if [[ -n $rollback ]]; then
+        release_images remote_docker "$rollback"
+      else
+        remote_docker image prune -f --filter label=guanlan.deployment=production ||
+          echo "观澜悬空镜像清理失败" >&2
+      fi
+      release_usage NAS 发布后 remote_docker
       echo "观澜已启动，监听 $1:8710"
       return
     fi
@@ -160,12 +163,13 @@ case ${1:-} in
 esac
 [[ $# -le 1 && $target != -* && $port =~ ^[0-9]{1,5}$ && 10#$port -ge 1 && 10#$port -le 65535 ]] || exit 2
 cd "$(dirname "$0")/.."
+source scripts/release_space.sh
 commit=$(git rev-parse HEAD)
 echo "发布 $commit 到 $target"
 # 用单引号保护远端 Bash 函数内容，避免 SSH 登录 shell 展开变量。
 run_remote() {
   local script
-  script="$(declare -f deploy_remote)"$'\n''deploy_remote "$@"'
+  script="$(declare -f release_usage release_images deploy_remote)"$'\n''deploy_remote "$@"'
   ssh -p "$port" "$target" "bash -c '${script//\'/\'\\\'\'}' deploy $*"
 }
 
@@ -176,19 +180,32 @@ if [[ ${GUANLAN_REUSE_IMAGE:-0} == 1 ]]; then
   run_remote "$bind" reuse "${commit:0:8}" reuse </dev/null
 else
   image=guanlan-app:production
-  metadata=$(mktemp)
-  trap 'rm -f "$metadata"' EXIT
+  builder=guanlan-release
+  umask 077
+  # Snap Docker 与宿主进程可能使用不同的 /tmp，元数据放在用户主目录。
+  exec 8>"$HOME/.guanlan-release.lock"
+  flock -n 8 || { echo "本机已有观澜发布正在执行" >&2; exit 1; }
+  work=$(mktemp -d "$HOME/guanlan-release.XXXXXXXX")
+  cleanup_release() {
+    python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$work"
+  }
+  trap cleanup_release EXIT
+  metadata="$work/metadata.json"
+  release_usage 本地 发布前 docker
+  prepare_builder
+  echo "观澜构建缓存（发布前）"
+  docker buildx du --builder "$builder" | tail -n 3 || echo "缓存统计不可用" >&2
   git -C .. archive "$commit:guanlan" |
-    docker buildx build --platform "$platform" --load --metadata-file "$metadata" --label guanlan.deployment=production -t "$image" -
+    docker buildx build --builder "$builder" --progress=plain --platform "$platform" \
+      --load --metadata-file "$metadata" --label guanlan.deployment=production \
+      -t "$image" - 2>&1 | tee "$work/build.log"
   image_id=$(docker image inspect -f '{{.Id}}' "$image")
   [[ $image_id =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
   # 旧版 Docker load 报告配置摘要，新版可能报告清单摘要。
-  config_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.config.digest"])' "$metadata")
+  config_id=$(release_config_digest "$metadata" "$work/build.log" "$image_id")
   [[ $config_id =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
   docker save "$image" | gzip -1 | run_remote "$bind" "$image_id" "${commit:0:8}" "$config_id"
-  # 本地只构建 production，替换标签后旧版变为悬空镜像。
-  docker image prune -f --filter "label=guanlan.deployment=production" ||
-    echo "本机观澜旧镜像清理失败" >&2
+  finish_local_release
 fi
 echo "首次部署请初始化账号：ssh -t -p $port $target sudo docker exec -it guanlan-app python -m guanlan init"
 if [[ $bind == 127.0.0.1 ]]; then

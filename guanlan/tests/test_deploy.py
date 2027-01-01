@@ -9,7 +9,20 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    "failure", ["", "migration", "config", "health", "reuse", "backup", "rotation"]
+    "failure",
+    [
+        "",
+        "migration",
+        "config",
+        "health",
+        "reuse",
+        "backup",
+        "rotation",
+        "fallback",
+        "digest",
+        "driver",
+        "cache",
+    ],
 )
 def test_remote_deployment(tmp_path, failure):
     """验证压缩流传输、远端提权、失败时停止后续动作以及清理范围。"""
@@ -19,7 +32,7 @@ def test_remote_deployment(tmp_path, failure):
         (prod / ".env").write_text(
             "GUANLAN_DATABASE_URL=postgresql://guanlan:test@host.docker.internal:15432/guanlan\nGUANLAN_MASTER_KEY=test\n"
         )
-        if failure:
+        if failure in ("migration", "health", "reuse", "backup", "rotation"):
             (prod / ".retain-releases").touch()
         for i in range(3):
             prefix = f"pre-{3 - i:08x}-2026010{i + 1}000000"
@@ -41,15 +54,27 @@ echo "$*" >> "$HOME/events"
 if [[ -z ${REMOTE:-} && $1 == image && $2 == prune ]]; then touch "$HOME/local-cleaned"; fi
 case "$*" in
   version*) echo linux/amd64 ;;
-  buildx*) tar tf - > "$HOME/files"; grep -qx Dockerfile "$HOME/files"
+  "system df"*) echo "Images 1GB" ;;
+  "buildx inspect guanlan-release") if [[ $FAILURE == driver ]]; then echo "Driver: docker"; else echo "Driver: docker-container"; fi ;;
+  "buildx prune --help") echo --max-used-space ;;
+  "buildx prune --builder guanlan-release --max-used-space 5GB --force") [[ $FAILURE != cache ]]; echo "Total: 1GB" ;;
+  "buildx du"*) echo "Total: 4GB" ;;
+  "buildx build --builder guanlan-release "*) tar tf - > "$HOME/files"; grep -qx Dockerfile "$HOME/files"
     while [[ $1 != --metadata-file ]]; do shift; done
-    printf '{"containerimage.config.digest":"sha256:%064d"}' 1 > "$2" ;;
+    case "$FAILURE" in
+      fallback) printf '{"containerimage.digest":"sha256:%064d"}' 0 > "$2"; printf 'exporting config sha256:%064d ' 1 ;;
+      digest) printf '{"containerimage.digest":"sha256:%064d","containerimage.config.digest":"sha256:%064d"}' 3 1 > "$2" ;;
+      *) printf '{"containerimage.digest":"sha256:%064d","containerimage.config.digest":"sha256:%064d"}' 0 1 > "$2" ;;
+    esac ;;
   port*) echo 172.17.0.1:15432 ;;
   "inspect -f {{.Image}}"*) if [[ $FAILURE == reuse ]]; then printf 'sha256:%064d' 0; else printf 'sha256:%064d' 2; fi ;;
   "exec guanlan-pg pg_dump"*) [[ $FAILURE != backup ]]; echo archive ;;
   "exec -i guanlan-pg pg_restore"*) grep -qx archive ;;
   *"--entrypoint tar"*) tar cf - --files-from /dev/null ;;
-  "image ls"*) echo guanlan-app:before-4bba16b1; echo guanlan-app:manual; echo other:before-12345678 ;;
+  "image inspect -f "*Labels*) echo production ;;
+  tag*) echo "$3" > "$HOME/rollback" ;;
+  "image ls"*) if [[ -n ${REMOTE:-} && -f $HOME/rollback ]]; then cat "$HOME/rollback"; fi
+    echo guanlan-app:27dcdcfb; echo guanlan-app:before-4bba16b1; echo guanlan-app:manual; echo other:before-12345678 ;;
   "image inspect"*) printf 'sha256:%064d\\n' 0 ;;
   save*) echo payload ;;
   load) gzip -dc | grep -qx payload ;;
@@ -77,12 +102,21 @@ esac
         },
         timeout=20,
     )
-    failed = failure not in ("", "reuse", "rotation")
+    assert not list(tmp_path.glob("guanlan-release.*"))
+    failed = failure not in ("", "reuse", "rotation", "fallback", "cache")
     assert (result.returncode != 0) == failed
     log = (tmp_path / "events").read_text() if (tmp_path / "events").exists() else ""
-    assert (tmp_path / "local-cleaned").exists() == (failure in ("", "rotation"))
+    assert (tmp_path / "local-cleaned").exists() == (not failed and failure != "reuse")
     if failure == "config":
         assert not log
+        return
+    assert "volume prune" not in log and "system prune" not in log
+    assert "builder prune" not in log
+    assert (
+        "buildx prune --builder guanlan-release --max-used-space 5GB --force" in log
+    ) == (not failed and failure != "reuse")
+    if failure in ("driver", "digest"):
+        assert "load\n" not in log and "stop -t" not in log
         return
     if failure == "reuse":
         assert "load\n" not in log and "buildx" not in log
@@ -93,8 +127,17 @@ esac
     assert "image rm guanlan-app:manual" not in log and "image rm other:" not in log
     assert (prod / "manual.tar").exists()
     assert (prod / "pre-11111111-20250101000000.dump").exists()
-    if not failure:
-        assert "pg_dump" not in log and "image rm" not in log
+    if failure in ("", "fallback", "cache"):
+        assert "pg_dump" not in log and "tag sha256:" in log
+        assert log.count("image rm guanlan-app:27dcdcfb") == 2
+        assert (
+            log.index("run -d")
+            < log.index("image rm")
+            < log.index("buildx prune --builder")
+        )
+        assert log.count("system df") == 4
+        assert log.count("buildx du --builder guanlan-release") == 2
+        assert "image rm " + (tmp_path / "rollback").read_text().strip() not in log
         assert (prod / "pre-00000003-20260101000000.dump").exists()
         return
     assert (prod / "pre-00000003-20260101000000.dump").exists() == failed

@@ -1,6 +1,6 @@
 # 通过 SSH 发布观澜
 
-本机用 Python 3、Bash、Git、gzip、SSH 和 Docker Buildx 构建当前 HEAD 的观澜镜像。服务器只需 Linux、Bash、flock 和 Docker，常驻一个 `guanlan-app` 容器，包含页面、API、Worker 和调度器。数据库使用已安装的 PostgreSQL。
+本机用 Python 3、Bash、flock、Git、gzip、SSH 和支持 `prune --max-used-space` 的 Docker Buildx 构建当前 HEAD 的观澜镜像。服务器只需 Linux、Bash、flock 和 Docker，常驻一个 `guanlan-app` 容器，包含页面、API、Worker 和调度器。数据库使用已安装的 PostgreSQL。
 
 ## 首次配置
 
@@ -56,11 +56,18 @@ ssh -t -p "$GUANLAN_SSH_PORT" "$GUANLAN_SSH_TARGET" sudo docker exec -it guanlan
 
 服务器无需保存源码和镜像压缩包，加载时仍需容纳新旧镜像和 Docker 解压临时空间。健康检查成功后清理带 `guanlan.deployment=production` 标签的悬空镜像。临时容器退出即删除，应用日志按 10 MB 轮转，最多 3 个文件。保留 `/home/data/guanlan` 数据目录、`~/guanlan-prod/inbox` 导入目录和配置，业务数据仍会增长。
 
-使用同机 `guanlan-pg`（15432 端口、guanlan 用户与库名）的 NAS，在服务器执行 `touch ~/guanlan-prod/.retain-releases` 启用发布轮换。移除此标志可停用。通过本仓库脚本发布时生效，不需要定时任务。
+使用同机 `guanlan-pg`（15432 端口、guanlan 用户与库名）的 NAS，在服务器执行 `touch ~/guanlan-prod/.retain-releases` 启用数据备份轮换。移除此标志可停用备份，镜像保留规则继续生效。通过本仓库脚本发布时生效，不需要定时任务。
 
 - 升级先停旧服务，在 `~/guanlan-prod/` 生成 `pre-提交短号-时间戳` 同名的 PostgreSQL 自定义格式 `.dump`（排除 access_key 内容）和行情目录 `.tar`。读取检查后生成 `.sha256`。主密钥另行保管。恢复时先核对校验清单，数据库用 pg_restore 恢复到空库，行情包解到空仓库目录，保持 UID 10001 可读写。
-- 新服务健康检查成功后，保留 production 和最近的不同版本回滚镜像，仅轮换带生产标签的 `guanlan-app:before-提交短号[-时间戳]`。保留最新一组校验通过的数据库与行情备份，跳过散件、无校验清单和校验异常的文件。升级失败时不轮换，迁移后不自动回滚。
-- 本地保留一份 production 镜像。新构建发布成功后清理带观澜生产标签的悬空镜像，不删除构建缓存和数据卷。
+- 新服务健康检查成功后保留最新一组完整且通过校验的数据库与行情备份，跳过散件、无校验清单和校验异常的文件。升级失败时不轮换，迁移后不自动回滚。
+
+[空间管理脚本](../scripts/release_space.sh)在正常构建发布时执行以下操作。
+
+- 首次创建 `guanlan-release` 专用构建器，使用 docker-container 驱动，需要拉取 BuildKit 镜像。后续构建可复用已安装依赖等中间结果。用户主目录下的临时元数据和构建日志随脚本退出清理。
+- 本地保留 `guanlan-app:production`。NAS 换版时将旧镜像标为 `before-镜像短号-时间戳`，保留当前与上一不同版本。同镜像重启保留原回滚点。仅轮换带观澜生产标签的 `guanlan-app` 版本标签（8 或 40 位十六进制、旧版及新版 `before-` 标签）。手工保留请使用其他命名。
+- 健康检查通过后对专用构建器按 5 GB 目标回收缓存。构建中的峰值和仍在使用的层可能超过目标。默认构建器的历史共享缓存保持原样。复用 NAS 镜像时跳过本地构建与清理。
+- 发布前后输出两端 Docker 整机分类占用。旧标签移除数量、悬空镜像回收量和 BuildKit 缓存回收量分别报告。共享层、其他项目和同期写入都会影响大小，不能把整机差值等同于观澜回收量。清理告警不会回滚已健康的应用。
+- 本地执行 `docker buildx du --builder guanlan-release` 查看专用缓存。构建器容器及其缓存卷会保留，禁止通过清理全部卷释放空间。
 
 在服务器检查日志和占用。
 
