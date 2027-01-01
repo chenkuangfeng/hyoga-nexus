@@ -25,7 +25,8 @@ def upgrade():
     """)
     # 从空库安装时 010 已按当前字典建表；既有部署需要在此补齐。
     for dataset in ("技术指标", "筹码分布", "热门题材榜", "题材龙头"):
-        op.execute(create_table_ddl(dataset))
+        if dataset in DATASET_TABLES:
+            op.execute(create_table_ddl(dataset))
     for table in DATASET_TABLES.values():
         if table in TABLES.values():
             continue

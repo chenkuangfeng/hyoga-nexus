@@ -173,8 +173,7 @@ def _freeze_members(db: Connection, task: dict) -> None:
     ).fetchone()
 
     def names(ds):
-        # 两个平台分别判断前置结果，失败不能借用另一个平台的目录。
-        directory = "同花顺板块目录" if ds in universe.THS_KINDS else "板块目录"
+        directory = "同花顺板块目录"
         if not parent:
             return []
         if directory in parent["payload"]["selection"]["datasets"]:

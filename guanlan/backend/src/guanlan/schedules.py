@@ -488,16 +488,6 @@ def update_task(
     # 仅编辑频率时保留分组范围，禁止跨组引用未授权数据集（允许跨组共享如「分钟」）。
     if collection and any(code not in OWNERS[d] for d in collection.datasets):
         raise ScheduleError("invalid_input")
-    if (
-        collection
-        and collection.all_members
-        and (
-            code != "boards"
-            or collection.source not in ("auto", "akshare")
-            or not {"行业成员", "概念成员"}.intersection(collection.datasets)
-        )
-    ):
-        raise ScheduleError("invalid_input")
     if collection and code == "quotes":
         if (
             collection.datasets != ["行情快照"]
@@ -534,7 +524,7 @@ def update_task(
         raise ScheduleError("invalid_input")
     selection = (
         collection.model_dump(
-            exclude={"rules", "retries", "retry_delay", "targets", "exchanges", "all_members", "all_boards"}
+            exclude={"rules", "retries", "retry_delay", "targets", "exchanges", "all_boards"}
             - collection.model_fields_set
         )
         if collection

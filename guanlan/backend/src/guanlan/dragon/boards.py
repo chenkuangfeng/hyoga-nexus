@@ -30,12 +30,30 @@ def board_evidence(db: Connection, symbol: str, day: date) -> list[dict]:
             for item in row["items"] or []:
                 names[item["name"]] = item["code"]
 
+    industries = {}
+    scope = browse_scope(db, "同花顺个股行业", symbol, day, day, 1)
+    if scope and scope["lo"] <= day <= scope["hi"] and symbol in scope["symbols"]:
+        for row in db.execute(
+            """SELECT sector_l2 FROM public_ths_stock_industry
+               WHERE provider='ths' AND symbol=%s AND business_date=%s""",
+            (symbol, day),
+        ):
+            if row["sector_l2"]:
+                industries[row["sector_l2"]] = None
+        if industries and subjects("同花顺板块目录") != []:
+            for row in db.execute(
+                """SELECT name,min(board_code) AS code FROM public_ths_directory
+                   WHERE provider='ths' AND board_type='industry' AND business_date=%s
+                   AND name=ANY(%s) GROUP BY name HAVING count(DISTINCT board_code)=1""",
+                (day, list(industries)),
+            ):
+                industries[row["name"]] = row["code"]
     result = []
     for kind in ("行业", "概念"):
         members = "同花顺" + kind + "成员"
         snapshots = "同花顺" + kind + "快照"
         allowed = subjects(members)
-        boards = dict(names) if kind == "概念" else {}
+        boards = dict(names if kind == "概念" else industries)
         if allowed != []:
             for row in db.execute(
                 f"""SELECT subject,board_code FROM {table_name(members)}

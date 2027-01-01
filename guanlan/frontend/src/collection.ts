@@ -4,7 +4,6 @@ import type { TaskScope } from "./types";
 
 export interface Selection extends TaskScope {
   rules?: import("./components/PlanRules").Rules;
-  all_members?: boolean;
   all_boards?: string[];
   exchanges?: string[];
   datasets: string[];

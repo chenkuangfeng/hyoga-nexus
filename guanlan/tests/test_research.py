@@ -123,7 +123,7 @@ def test_retire_subscriptions(cfg):
     command.downgrade(config, "011")
     with cfg.db() as db:
         for table in ("technical_daily", "chip_daily", "theme_rank", "theme_leader"):
-            db.execute(f'DROP TABLE "{table}"')
+            db.execute(f'DROP TABLE IF EXISTS "{table}"')
     command.upgrade(config, "012")
     with cfg.db() as db:
         db.execute("""UPDATE research_control SET options='{"disabled":["eastmoney"],"cap":10}';

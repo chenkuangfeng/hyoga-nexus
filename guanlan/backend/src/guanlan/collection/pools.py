@@ -120,11 +120,13 @@ def events(db, end, lower=None, dragon_days=None, pick_days=None, pending=True):
 
 def board(db, rule, end):
     """用本地最近成员快照与 A 股名录匹配证券，空快照不回落到自选。"""
+    if rule["kind"] not in ("同花顺行业成员", "同花顺概念成员"):
+        return set()
     table = table_name(rule["kind"])
     rows = db.facts(
         table,
-        f"""SELECT record_id FROM "{table}" WHERE subject=%s AND business_date=(
-        SELECT max(business_date) FROM "{table}" WHERE subject=%s AND business_date<=%s)""",
+        f"""SELECT record_id FROM "{table}" WHERE provider='ths' AND subject=%s AND business_date=(
+        SELECT max(business_date) FROM "{table}" WHERE provider='ths' AND subject=%s AND business_date<=%s)""",
         [rule["board"], rule["board"], end],
         lo=date.min,
         hi=end,

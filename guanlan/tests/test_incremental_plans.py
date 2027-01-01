@@ -25,7 +25,7 @@ def run(cfg, code, key, now=NOW):
 
 
 def test_every_plan_has_incremental_policy():
-    assert len(GROUPS) == 13 and len(OWNER) == 115
+    assert len(GROUPS) == 13 and len(OWNER) == 105
     assert set(INCREMENTAL_STRATEGY) == set(OWNER)
     for ds, strategy in INCREMENTAL_STRATEGY.items():
         if strategy == "period_upsert":
@@ -87,7 +87,7 @@ def test_public_periods_and_targets():
     history = {start, date(2026, 6, 29)}
     params = list(
         public.requests_for(
-            "行业日线", [], start, end, {"industry": ["甲", "乙"]}, {"甲": history}
+            "同花顺行业日线", [], start, end, {"ths_industry": ["甲", "乙"]}, {"甲": history}
         )
     )
     assert [p["start_date"] for _, _, p in params] == ["20260622", "20200101"]
@@ -114,24 +114,24 @@ def test_public_periods_and_targets():
 def test_board_resume(cfg, monkeypatch):
     batches = []
 
-    def sdk(call, name, params):
-        batches.append([p["symbol"] for p in params])
-        if len(batches) == 2:
+    from guanlan.collection import ths_boards
+    def extract(call, ds, start, end, cache, symbols=()):
+        name = cache["targets"]["ths_industry"][0]
+        batches.append(name)
+        if len(batches)==2:
             with cfg.db() as db:
-                schedules.stop_active(db, "boards")
-        for i in range(len(params)):
-            yield i, {"名称": "股票", "代码": "600004"}
-
-    monkeypatch.setattr(public, "sdk", sdk)
+                schedules.stop_active(db,"boards")
+        yield public.map_row(ds,name,end,{"名称":"股票","代码":"600004"})
+    monkeypatch.setattr(ths_boards,"extract",extract)
     with cfg.db() as db:
         db.execute("""INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','fixture','{}','succeeded');
-        INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type)
-        SELECT 'SH',current_date-1,'csv',i::text,1,'板块'||i,'industry' FROM generate_series(1,21) i""")
+        INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_code,board_type)
+        SELECT 'SH',current_date-1,'ths',i::text,1,'板块'||i,i::text,'industry' FROM generate_series(1,21) i""")
         schedules.update_task(
             db,
             "boards",
             collection=Selection(
-                source="auto", years=1, datasets=["行业成员"], all_members=True
+                source="auto", years=1, datasets=["同花顺行业成员"], all_boards=["同花顺行业成员"]
             ),
         )
     now = datetime.now(ZONE)
@@ -140,7 +140,7 @@ def test_board_resume(cfg, monkeypatch):
     assert resumed["state"] == "succeeded", resumed["result"]
     # 成员为完整快照，重新观测全部批次。
     assert batches[:2] == batches[2:4]
-    assert [len(b) for b in batches] == [10, 10, 10, 10, 1]
+    assert len(batches) == 23
 
 
 def test_chips_skip_and_revision(cfg):
@@ -175,27 +175,18 @@ def test_page_limit_cannot_mark_complete():
 
 
 def test_new_board_does_not_inherit_existing_window(cfg, monkeypatch):
-    """首日无旧记录的行业次日只回看七天，新加入行业仍请求完整窗口。"""
+    """新板块独立按实际覆盖年份补采。"""
+    from guanlan.collection import ths_boards
     requested = []
 
-    def sdk(call, name, params):
-        requested.append(params)
-        for index, param in enumerate(params):
-            yield index, {"日期": param["end_date"], "收盘": 12.3}
-
-    monkeypatch.setattr(public, "sdk", sdk)
+    def extract(call, ds, start, end, cache, symbols=()):
+        name = cache["targets"]["ths_industry"][0]
+        requested.append((name, cache["ths_years"]))
+        yield public.map_row(ds,name,end,{"日期":str(end),"收盘":12.3})
+    monkeypatch.setattr(ths_boards,"extract",extract)
     for n, subjects in enumerate([["能源"], ["能源", "银行"]]):
         with cfg.db() as db:
-            schedules.update_task(
-                db,
-                "boards",
-                collection=Selection(
-                    source="auto",
-                    datasets=["行业日线"],
-                    years=3,
-                    targets={"industry": subjects},
-                ),
-            )
+            schedules.update_task(db,"boards",collection=Selection(source="auto",datasets=["同花顺行业日线"],years=3,targets={"ths_industry":subjects}))
         result = run(cfg, "boards", "day-" + str(n), NOW + timedelta(days=n))
         assert result["state"] == "succeeded", result["result"]
-    assert [p["start_date"] for p in requested[1]] == ["20260603", "20230611"]
+    assert requested[-1]==("银行", {2023,2024,2025,2026})

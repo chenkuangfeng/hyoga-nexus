@@ -169,7 +169,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   if (logsOnly) {
     jobs[0].batch_id = 101;
     jobs.push(
-      { ...jobs[0], id: 100, schedule_code: "boards", result: [{dataset: "行业日线",symbol: "SH"}] },
+      { ...jobs[0], id: 100, schedule_code: "boards", result: [{dataset: "同花顺行业日线",symbol: "SH"}] },
       { ...jobs[0], id: 98, batch_id: 98, result: [{dataset: "指数",symbol: "SH"}] },
     );
   }
@@ -257,7 +257,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   schedules.push({ ...schedules[1], code: "flows", name: "资金与榜单",
     collection: { source: "auto", datasets: ["六类池"], markets: [], symbols: [], years: 1 } });
   const boards = { ...schedules[1], code: "boards", name: "板块与指数",
-    collection: { source: "auto", datasets: ["行业日线"], markets: [], symbols: [], years: 1 } };
+    collection: { source: "auto", datasets: ["同花顺行业日线"], markets: [], symbols: [], years: 1 } };
   schedules.push(boards);
   let nextJobId = 102;
   let workspaceReads = 0;
@@ -523,12 +523,12 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
           auto_routes: {
             日线: { HK: ["tencent"] },
             行情快照: { HK: ["tencent"] },
-            行业日线: { SH: ["akshare"] },
+            同花顺行业日线: { SH: ["ths"] },
             证券: { SH: ["cninfo", "baostock"], SZ: ["cninfo", "baostock"] },
           },
-          target_defaults: { industry: ["半导体"] },
-          target_kinds: { 行业日线: "industry" },
-          public: ["行业日线", "日历", "证券", "历史成分", "六类池", "龙虎榜"],
+          target_defaults: { ths_industry: ["半导体"] },
+          target_kinds: { 同花顺行业日线: "ths_industry" },
+          public: ["同花顺行业日线", "日历", "证券", "历史成分", "六类池", "龙虎榜"],
           names: {
             ifind: "同花顺 iFinD", tushare_pro: "Tushare Pro",
             akshare: "AKShare 公开数据",
@@ -542,14 +542,14 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
           groups: {
             realtime: ["行情快照", "盘口档位"],
             prices: ["日线", "指数"],
-            boards: ["行业日线"],
+            boards: ["同花顺行业日线"],
             flows: ["六类池"],
             reference: ["证券", "股本", "历史成分", "日历"],
           },
           online_groups: {
             realtime: ["行情快照"],
             prices: ["日线", "指数"],
-            boards: ["行业日线"],
+            boards: ["同花顺行业日线"],
             flows: ["六类池"],
             reference: ["证券", "股本", "历史成分", "日历"],
           },
@@ -564,7 +564,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
             证券: "master_upsert",
           },
           options: {
-            行业日线: { auto: ["SH"], akshare: ["SH"] },
+            同花顺行业日线: { auto: ["SH"], ths: ["SH"] },
             日历: { auto: ["HK"], csv: ["HK"] },
             日线: { ifind: ["SH", "SZ"], tushare_pro: ["SH", "SZ"], auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
             指数: { auto: ["SH", "SZ", "HK"], eastmoney: ["SH", "SZ", "HK"] },
@@ -695,7 +695,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     if(path==="plans"){
       const plans=[
         ["base","基础数据",{reference:["证券","日历","历史成分"]}],
-        ["close","收盘行情",{prices:["日线","指数"],boards:["行业日线"]}],
+        ["close","收盘行情",{prices:["日线","指数"],boards:["同花顺行业日线"]}],
         ["live","实时行情",{realtime:["行情快照","盘口档位"]}]
       ].map(([code,name,owners])=>{
         const matching=schedules.filter(t=>Object.keys(owners).includes(t.code));
@@ -821,7 +821,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     await dailyData.getByRole("button", {name:"关闭"}).click();
     await expect(page.getByText("执行 #101", {exact:true})).toHaveCount(1);
     await expect(page.getByText("执行 #100", {exact:true})).toHaveCount(0);
-    await expect(page.getByRole("cell", {name:"行业日线",exact:true})).toBeVisible();
+    await expect(page.getByRole("cell", {name:"同花顺行业日线",exact:true})).toBeVisible();
     await expect(page.getByRole("cell", {name:"股本",exact:true})).toHaveCount(0);
     await page.getByText("执行 #99", {exact:true}).click();
     const capitalRow = page.getByRole("row").filter({hasText: "股本"});
@@ -836,7 +836,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
     await expect(priceLogs.getByRole("cell", {name:"日线", exact:true})).toHaveCount(1);
     await expect(priceLogs.getByText(/网络异常 × 1/)).toBeVisible();
-    await expect(priceLogs.getByRole("cell", {name:"行业日线",exact:true})).toBeVisible();
+    await expect(priceLogs.getByRole("cell", {name:"同花顺行业日线",exact:true})).toBeVisible();
     const oldMetric = priceLogs.getByRole("cell", {name:"指数", exact:true});
     await expect(oldMetric).toHaveCount(0);
     const older = priceLogs.getByText("执行 #98", {exact:true});
@@ -1083,7 +1083,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(indicators).toContainText("日K · 2026-12-24");
   await expect(page.getByText(/数据日期 2026-12-25 · 快照/)).toBeVisible();
   await expect(page.locator(".gl-price strong")).toHaveText("421.800");
-  const heat = page.getByRole("button", { name: "查看个股人气与概念热度排行" });
+  const heat = page.getByRole("button", { name: "查看个股人气与概念涨幅排行" });
   await expect(heat).toContainText("第 7 名");
   await heat.click();
   await expect(page.getByRole("dialog")).toContainText("港股人气榜");
@@ -1203,7 +1203,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await page.getByLabel("搜索行业").press("Enter");
   await page.getByRole("button",{name:"确定（2/20）"}).click();
   await page.getByRole("button",{name:/保存配置/}).click();
-  await expect.poll(()=>boards.collection.targets).toEqual({industry:["半导体","银行"]});
+  await expect.poll(()=>boards.collection.targets).toEqual({ths_industry:["半导体","银行"]});
   const publicRow=page.locator('tr[data-row-key="base"]');
   await publicRow.getByRole("button",{name:/配\s*置/}).click();
   await expect(page.getByText("公共数据 · 全量",{exact:true}).first()).toBeVisible();

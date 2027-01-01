@@ -81,7 +81,7 @@ def snapshot(db, days, rules):
         for r in db.execute(
             """WITH current_members AS (
         SELECT subject,record_id,business_date,max(business_date) OVER(PARTITION BY subject) latest
-        FROM public_stock_board_industry_cons_em WHERE business_date<=%s)
+        FROM public_ths_industry_members WHERE provider='ths' AND business_date<=%s)
         SELECT lpad(record_id,6,'0') code,min(subject) sector FROM current_members
         WHERE business_date=latest AND record_id ~ '^[0-9]{1,6}$' GROUP BY 1""",
             (day,),

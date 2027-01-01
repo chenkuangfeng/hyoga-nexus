@@ -61,12 +61,12 @@ def factor_ranks(db, symbol, day, factors):
         return {}
     pool = db.execute(
         """WITH sector AS (
-          SELECT subject FROM public_stock_board_industry_cons_em
-          WHERE business_date=%s AND lpad(record_id,6,'0')=%s
+          SELECT subject FROM public_ths_industry_members
+          WHERE provider='ths' AND business_date=%s AND lpad(record_id,6,'0')=%s
           ORDER BY subject LIMIT 1
         ), peers AS (
-          SELECT lpad(record_id,6,'0') AS code FROM public_stock_board_industry_cons_em
-          WHERE business_date=%s AND subject IN (SELECT subject FROM sector)
+          SELECT lpad(record_id,6,'0') AS code FROM public_ths_industry_members
+          WHERE provider='ths' AND business_date=%s AND subject IN (SELECT subject FROM sector)
         )
         SELECT DISTINCT ON (symbol) symbol,detail->'raw' AS factors,
           substring(symbol,4) IN (SELECT code FROM peers) AS peer,

@@ -53,7 +53,7 @@ export function BoardEvidence({
         />
       ) : !query.data?.length ? (
         <Typography.Text type="secondary">
-          暂无披露日观测。可在资金流向与市场情绪计划采集同花顺个股概念及概念快照。
+          暂无披露日观测。可在资金流向与市场情绪计划采集同花顺个股行业、个股概念及对应快照。
         </Typography.Text>
       ) : (
         <>
@@ -114,7 +114,8 @@ export function BoardEvidence({
               {
                 title: "资金榜流入 / 流出（亿）",
                 align: "right",
-                render: (_, r) => value(r.inflow_yi) + " / " + value(r.outflow_yi),
+                render: (_, r) =>
+                  value(r.inflow_yi) + " / " + value(r.outflow_yi),
               },
               {
                 title: "资金榜净额（亿）",
@@ -122,12 +123,17 @@ export function BoardEvidence({
                 dataIndex: "flow_net_yi",
                 render: value,
               },
-              { title: "资金榜领涨股", dataIndex: "flow_leader", render: value },
+              {
+                title: "资金榜领涨股",
+                dataIndex: "flow_leader",
+                render: value,
+              },
               { title: "行业页领涨股", dataIndex: "leader", render: value },
             ]}
           />
           <Typography.Text type="secondary">
-            按披露日保存网页快照，来源未标明资金交易日。即时资金榜仅覆盖首页 50 行，净额与详情净流入分别取自原页面。缺失值显示为“—”。
+            按披露日保存网页快照，来源未标明资金交易日。即时资金榜仅覆盖首页 50
+            行，净额与详情净流入分别取自原页面。缺失值显示为“—”。
           </Typography.Text>
         </>
       )}

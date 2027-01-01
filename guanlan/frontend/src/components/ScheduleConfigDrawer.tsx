@@ -27,17 +27,6 @@ import {
   type Rule,
 } from "./PlanRules";
 import { useSources } from "./SourceManager";
-// 本地目录尚未采集时仅供挑选，不能当作已授权的采集目标。
-const examples: Record<string, string[]> = {
-  industry:
-    "半导体 银行 证券 保险 多元金融 电子元件 消费电子 光学光电子 通信设备 通信服务 计算机设备 软件开发 互联网服务 游戏 文化传媒 汽车整车 汽车零部件 电池 光伏设备 风电设备 电网设备 通用设备 专用设备 工程机械 航天航空 船舶制造 钢铁 煤炭行业 石油行业 有色金属 贵金属 小金属 能源金属 化学制品 化学原料 农药兽药 化学制药 中药 医疗器械 医疗服务 生物制品 医药商业 食品饮料 酿酒行业 农牧饲渔 家电行业 商业百货 旅游酒店 物流 航运港口 航空机场 房地产开发 工程建设 装修建材 电力行业 燃气 环保行业".split(
-      " ",
-    ),
-  concept:
-    "绿色电力 人工智能 算力概念 数据中心 云计算 大数据 数据要素 东数西算 国产芯片 芯片概念 存储芯片 光刻机 液冷概念 CPO概念 机器人概念 人形机器人 工业母机 工业互联网 物联网 网络安全 信创 华为概念 鸿蒙概念 消费电子概念 虚拟现实 商业航天 卫星导航 低空经济 无人机 军工 新能源汽车 无人驾驶 汽车芯片 充电桩 锂电池 固态电池 钠离子电池 储能 氢能源 光伏概念 风能 核能核电 特高压 智能电网 碳中和 稀土永磁 黄金概念 小金属概念 创新药 医疗美容 中药概念 养老概念 白酒 电商概念 跨境电商 一带一路 国企改革 西部大开发".split(
-      " ",
-    ),
-};
 const defaultStockRule: Rule = {
   scope: "mix",
   pools: ["watch", "dragon", "picks"],
@@ -77,7 +66,6 @@ type Draft = Rule & {
   wide: boolean;
   legacy: boolean;
 };
-const members = ["行业成员", "概念成员"];
 const indices: Record<string, string> = {
   "000300": "沪深300",
   "000905": "中证500",
@@ -134,11 +122,7 @@ export function Configure({
   );
   const [full, setFull] = useState<string[]>(() => {
     const saved = row.tasks.find((t) => t.code === "boards")?.collection;
-    const legacy =
-      saved?.all_members ?? !row.selected.some((ds) => members.includes(ds));
-    return [
-      ...new Set([...(saved?.all_boards ?? []), ...(legacy ? members : [])]),
-    ];
+    return saved?.all_boards ?? [];
   });
   const [exchanges, setExchanges] = useState(
     row.tasks.find((t) => t.collection?.exchanges?.length)?.collection
@@ -307,21 +291,13 @@ export function Configure({
   }
   const base = plan.code === "base";
   const canExpand = (r: Draft) =>
-    ["auto", r.ds.startsWith("同花顺") ? "ths" : "akshare"].includes(
-      r.source ?? "auto",
-    );
+    r.ds.startsWith("同花顺") && ["auto", "ths"].includes(r.source ?? "auto");
   const expanded = (r: Draft) => full.includes(r.ds) && canExpand(r);
-  const fullDirectory =
-    base &&
-    items.some((i) => i.enabled && members.includes(i.ds) && expanded(i));
   const needsDirectory = (i: Draft) =>
     selectable(i) &&
-    ((fullDirectory && i.ds === "板块目录") ||
-      (base &&
-        i.ds === "同花顺板块目录" &&
-        items.some(
-          (r) => r.enabled && r.ds.startsWith("同花顺") && expanded(r),
-        )));
+    base &&
+    i.ds === "同花顺板块目录" &&
+    items.some((r) => r.enabled && expanded(r));
   const selected = items.filter((i) => i.enabled || needsDirectory(i));
   const kinds = [
     ...new Set(
@@ -338,8 +314,8 @@ export function Configure({
       (
         {
           index: "指数",
-          industry: "行业名称",
-          concept: "概念名称",
+          ths_industry: "行业名称",
+          ths_concept: "概念名称",
           fund: "基金代码",
           bond: "转债代码",
           pb: "指数名称",
@@ -348,7 +324,7 @@ export function Configure({
     const linked = Object.keys(catalog.target_kinds ?? {}).filter(
       (ds) => ds !== r.ds && catalog.target_kinds?.[ds] === k,
     );
-    if (["industry", "concept", "ths_industry", "ths_concept"].includes(k))
+    if (["ths_industry", "ths_concept"].includes(k))
       return (
         <BoardTargets
           dataset={r.ds}
@@ -357,7 +333,7 @@ export function Configure({
           all={expanded(r)}
           canUseDirectory={canExpand(r)}
           directory={catalog.target_choices?.[k]}
-          examples={examples[k] ?? catalog.target_defaults?.[k]}
+          examples={catalog.target_defaults?.[k]}
           selected={values(k)}
           onAll={(value) =>
             setFull((prev) =>
@@ -368,7 +344,9 @@ export function Configure({
         />
       );
     const directory = catalog.target_choices?.[k];
-    const choices = directory?.length ? directory : examples[k];
+    const choices = directory?.length
+      ? directory
+      : catalog.target_defaults?.[k];
     return (
       <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
         <Typography.Text type="secondary">
@@ -476,11 +454,7 @@ export function Configure({
       );
     if (task.code === "boards") {
       const chosen = rows.filter(expanded).map((r) => r.ds);
-      const memberRows = rows.filter((r) => members.includes(r.ds));
-      if (memberRows.length) part.all_members = memberRows.every(expanded);
-      part.all_boards = chosen.filter(
-        (ds) => !part.all_members || !members.includes(ds),
-      );
+      part.all_boards = chosen;
     }
     parts[task.code] = part;
   }
@@ -784,7 +758,9 @@ export function Configure({
             title: "数据来源",
             width: 185,
             render: (_, r) =>
-              catalog.eastmoney_routes?.[r.ds] && !r.legacy ? (
+              r.ds.startsWith("同花顺") ? (
+                <span>同花顺（固定）</span>
+              ) : catalog.eastmoney_routes?.[r.ds] && !r.legacy ? (
                 <Select
                   aria-label={r.ds + "来源"}
                   style={{ width: "100%" }}

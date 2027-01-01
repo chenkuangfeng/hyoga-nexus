@@ -43,10 +43,10 @@ def test_quotes(cfg, monkeypatch):
         assert not universe.quote_targets(db, ["SH"], NOW.replace(hour=12), True)
         assert not universe.quote_targets(db, ["SH"], NOW.replace(day=9), True)
         assert not universe.quote_targets(db, ["SZ"], NOW, True)
-        for ds, subject in (("行业成员", "零售"), ("概念成员", "消费")):
+        for ds, subject in (("同花顺行业成员", "零售"), ("同花顺概念成员", "消费")):
             db.execute(
                 f"""INSERT INTO {table_name(ds)}(market,symbol,business_date,provider,identity_key,job_id,subject,record_id)
-              VALUES ('SH','','2026-01-05','csv','a',1,%s,'600004')""",
+              VALUES ('SH','','2026-01-05','ths','a',1,%s,'600004')""",
                 (subject,),
             )
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:

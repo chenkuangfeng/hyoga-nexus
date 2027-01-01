@@ -44,22 +44,13 @@ def test_concept_line():
     assert row["subject"] == "绿色电力"
     assert row["original"]["收盘"] == "11"
     assert "涨跌幅" not in row["original"]
-    assert candidates("auto", "概念成员", "SH") == ["akshare"]
-    assert candidates("auto", "板块目录", "SH") == ["eastmoney"]
+    assert candidates("auto", "同花顺概念成员", "SH") == ["ths"]
+    assert candidates("auto", "同花顺板块目录", "SH") == ["ths"]
 
 
 @pytest.mark.parametrize(
     "ds",
     [
-        "板块目录",
-        "行业成员",
-        "概念成员",
-        "行业日线",
-        "概念日线",
-        "行业资金历史",
-        "概念资金历史",
-        "热门题材榜",
-        "题材龙头",
         "六类池",
         "龙虎榜",
         "席位",
@@ -67,7 +58,7 @@ def test_concept_line():
 )
 def test_fixed_eastmoney(ds):
     """自动和手选共用东财路由，旧计划及逐项覆盖都不能切换分类。"""
-    route = "akshare" if ds.startswith(("行业", "概念")) else "eastmoney"
+    route = "eastmoney"
     catalog = query.catalog()
     assert catalog["eastmoney_routes"][ds] == route
     assert set(catalog["options"][ds]) - {"csv"} == {"auto", route}
@@ -108,8 +99,8 @@ def test_missing_years():
     assert ths_boards.missing_years(first, last, set(), {last: False}) == {2026}
 
 
-def test_legacy_full_members_requires_eastmoney():
-    with pytest.raises(ValueError, match="invalid_input"):
+def test_legacy_full_members_rejected():
+    with pytest.raises(ValueError, match="all_members"):
         Selection(source="ths", years=1, datasets=["行业成员"], all_members=True)
 
 
@@ -226,7 +217,7 @@ def test_ths_pipeline(cfg, monkeypatch):
             ]
             == 1
         )
-        assert db.execute("SELECT count(*) n FROM board_catalog").fetchone()["n"] == 0
+        assert "板块目录" not in query.catalog(db)["options"]
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
         client.headers["X-Guanlan"] = "1"
         path = "dragon/boards?symbol=SH.600519&day="
@@ -290,3 +281,23 @@ def test_observation_date_and_source():
         if spec.day == "-":
             with pytest.raises(ValueError, match="invalid_period"):
                 next(ths_boards.extract(None, ds, old, old, {}))
+
+
+def test_industry_levels():
+    """行业名后缀不能删减，冲突分类和错股页面拒收。"""
+    from guanlan.collection.ths_observations import stock_industry
+
+    def read(extra="", symbol="SH.600519"):
+        html = (
+            '<meta charset="utf-8"><title>贵州茅台(600519) 行业对比</title><p class="threecate fl">三级行业分类：<span>食品饮料 -- 白酒Ⅱ -- 白酒Ⅲ （共<strong>20</strong>家）</span></p>'
+            + extra
+        )
+        return stock_industry(
+            lambda *a, **kw: httpx.Response(200, content=html.encode()), symbol
+        )
+
+    assert read() == {"一级行业": "食品饮料", "二级行业": "白酒Ⅱ", "三级行业": "白酒Ⅲ"}
+    with pytest.raises(ValueError, match="incomplete"):
+        read('<p class="threecate">二级行业分类：食品饮料 -- 白酒 （共20家）</p>')
+    with pytest.raises(ValueError, match="identity"):
+        read(symbol="SH.600001")

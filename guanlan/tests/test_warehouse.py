@@ -41,7 +41,7 @@ def assert_no_relations(db):
 def test_all_datasets(cfg):
     assert len(warehouse.TABLES) == 13
     assert not {"行情快照", "盘口快照"} & warehouse.DATASETS
-    assert len(set(DATASET_TABLES) - warehouse.DATASETS) == 103
+    assert len(set(DATASET_TABLES) - warehouse.DATASETS) == 93
     extra = {"text": '多行\n,"', "empty": ""}
     with cfg.db() as db:
         daily(db)

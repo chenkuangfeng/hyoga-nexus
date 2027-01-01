@@ -47,8 +47,8 @@ def seed(db, *, portfolio=False):
         INSERT INTO financial_indicator(market,symbol,business_date,provider,identity_key,job_id,roe)
         VALUES ('SH','SH.600001','2025-12-31','csv','a',1,0.15),
                ('SH','SH.600001','2026-03-31','csv','b',1,0.01);
-        INSERT INTO public_stock_board_industry_cons_em(market,business_date,provider,identity_key,job_id,subject,record_id)
-        VALUES ('SH','2026-01-08','csv','a',1,'银行','600001')""")
+        INSERT INTO public_ths_industry_members(market,business_date,provider,identity_key,job_id,subject,record_id)
+        VALUES ('SH','2026-01-08','ths','a',1,'银行','600001')""")
 
     for symbol in ("SH.600001", "SH.600002", "SH.600004"):
         bars(

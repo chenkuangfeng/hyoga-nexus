@@ -22,7 +22,7 @@ from .catalog import (
     markets,
 )
 from .events import REPORTS
-from .public_catalog import DATASETS, DEFAULTS
+from .public_catalog import DATASETS, DEFAULTS, THS_DATASETS
 from .tables import DATASET_TABLES, strategy_of, table_columns, table_name
 
 
@@ -44,7 +44,7 @@ def catalog(db=None):
     if db is not None:
         # 两类目录可能在不同日期更新，缺少一类不影响另一类。
         end = datetime.now(ZONE).date()
-        for name, kind in {**universe.MEMBERS, "同花顺行业成员": "ths_industry", "同花顺概念成员": "ths_concept"}.items():
+        for name, kind in {"同花顺行业成员": "ths_industry", "同花顺概念成员": "ths_concept"}.items():
             choices[kind] = universe.directory(db, {"datasets": [name]}, end).get(name, [])
 
     return {
@@ -251,6 +251,10 @@ def records(
           AND (cardinality(%(symbols)s::text[])=0 OR t.symbol=ANY(%(symbols)s::text[]))
           AND (%(filter)s='' OR t.symbol=%(filter)s)
           AND t.business_date BETWEEN %(lo)s AND %(hi)s"""
+    if dataset in THS_DATASETS:
+        where += " AND t.provider='ths'"
+    if dataset == "历史成分":
+        where += " AND (t.provider <> 'baostock' OR t.group_id IN ('baostock:SH.000300','baostock:SH.000016','baostock:SH.000905'))"
     if args["subjects"]:
         where += " AND t.subject=ANY(%(subjects)s)"
     if effective_on:
@@ -271,12 +275,11 @@ def records(
                               OR t.valid_from = %(at)s)"""
     if result is None:
         total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
-        order = "t.heat_rank ASC NULLS LAST, " if dataset in ("热门题材榜", "题材龙头") else ""
         raw_rows = db.execute(
             f"""SELECT t.id, t.symbol, t.market, t.business_date, t.provider,
                        t.updated_at AS fetched_at, t.job_id, t.extra, {col_sql} """
             + where
-            + f" ORDER BY t.business_date DESC, {order}t.id DESC LIMIT 50 OFFSET %(offset)s",
+            + " ORDER BY t.business_date DESC, t.id DESC LIMIT 50 OFFSET %(offset)s",
             args,
         ).fetchall()
     else:

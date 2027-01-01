@@ -181,14 +181,14 @@ def load(source: Source, at: datetime | None = None) -> tuple:
     ]
     pools = defaultdict(Counter)
     themes = defaultdict(dict)
-    for r in visible(source.read("六类池"), at):
+    for r in visible(source.classified_pools(at=at), at):
         day = r["business_date"]
         pools[day][r["pool"]] += 1
         context[day].setdefault("pool", defaultdict(dict))[r["pool"]][
             r["security_id"]
         ] = r
         if r["pool"] == "涨停":
-            theme = r["reason"] or r["industry"]
+            theme = r["theme"]
             themes[day][r["security_id"]] = (theme, r["streak"])
             if theme:
                 pools[day][("题材", theme)] += 1

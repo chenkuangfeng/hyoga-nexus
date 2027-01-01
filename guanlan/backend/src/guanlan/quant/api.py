@@ -79,13 +79,13 @@ def router(authenticated):
             "industry": [
                 r["subject"]
                 for r in db.execute(
-                    "SELECT DISTINCT subject FROM public_stock_board_industry_cons_em ORDER BY subject"
+                    "SELECT DISTINCT subject FROM public_ths_industry_members WHERE provider='ths' ORDER BY subject"
                 )
             ],
             "concept": [
                 r["subject"]
                 for r in db.execute(
-                    "SELECT DISTINCT subject FROM public_stock_board_concept_cons_em ORDER BY subject"
+                    "SELECT DISTINCT subject FROM public_ths_concept_members WHERE provider='ths' ORDER BY subject"
                 )
             ],
         }

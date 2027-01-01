@@ -89,7 +89,6 @@ MEMBERS = {
     "SH.000300": ("query_hs300_stocks", 300),
     "SH.000016": ("query_sz50_stocks", 50),
     "SH.000905": ("query_zz500_stocks", 500),
-    "industry": ("query_stock_industry", None),
 }
 
 
@@ -108,12 +107,6 @@ def _members(bs: Any, group: str, day: date) -> Iterator[dict]:
             raise ValueError("incomplete")
         taxonomy = "指数"
         group_id = group
-        if group == "industry":
-            industry = r["industry"].strip()
-            taxonomy = r["industryClassification"].strip()
-            if not industry or not taxonomy:
-                continue
-            group_id = f"{taxonomy}:{industry}"
         key = (symbol, taxonomy)
         if key in seen:
             raise ValueError("incomplete")

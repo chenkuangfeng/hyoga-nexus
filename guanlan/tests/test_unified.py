@@ -55,7 +55,7 @@ def test_plan_api(cfg):
             == 422
         )
         assert save(
-            "capital", {"flows": part("六类池"), "boards": part("行业资金历史")}
+            "capital", {"flows": part("六类池"), "boards": part("同花顺行业快照")}
         ).is_success
         assert save("capital", {}).status_code == 409
         assert (
@@ -68,7 +68,7 @@ def test_plan_api(cfg):
             ).status_code
             == 422
         )
-        assert save("base", {"boards": part("行业成员")}, False).is_success
+        assert save("base", {"boards": part("同花顺行业成员")}, False).is_success
         current = c.get("plans").json()
         assert [x["code"] for x in current if x["enabled"]] == ["capital"]
         result = c.post("plans/capital/run", headers={"Idempotency-Key": "test-run"})
@@ -84,9 +84,9 @@ def test_plan_api(cfg):
             ]
             assert [p["selection"]["datasets"] for p in payloads] == [
                 ["六类池"],
-                ["行业资金历史"],
+                ["同花顺行业快照"],
             ]
-            assert "行业成员" in payloads[-1]["authorization"]["datasets"]
+            assert "同花顺行业成员" in payloads[-1]["authorization"]["datasets"]
         logs = c.get("plans/capital/logs").json()
         assert [r["id"] for r in logs] == sorted(result.json()["ids"], reverse=True)
         assert all(r["plan_codes"] == ["capital"] for r in logs)
@@ -132,14 +132,14 @@ def test_plan_api(cfg):
         with cfg.db() as db:
             db.execute(
                 """UPDATE job SET payload=jsonb_set(payload-'plan_code',
-                '{selection,datasets}', '["行业成员","行业资金历史"]')
+                '{selection,datasets}', '["同花顺行业成员","同花顺行业快照"]')
                 WHERE schedule_code='boards' AND id=%s""",
                 (logs[0]["id"],),
             )
         records = c.get("plans/base/logs").json()
         assert len(records) == 1
         assert records[0]["plan_codes"] == ["base"]
-        assert records[0]["dataset_plans"] == {"行业成员": "base"}
+        assert records[0]["dataset_plans"] == {"同花顺行业成员": "base"}
         workspace = c.get("workspace").json()["jobs"]
         record, = [r for r in workspace if r["id"] == logs[0]["id"]]
         assert record["plan_codes"] == ["base", "capital"]
@@ -275,7 +275,7 @@ def test_directory_precedes_members(cfg):
     from guanlan.collection.plans import dispatch
 
     with cfg.db() as db:
-        for owner, dataset in (("reference", "板块目录"), ("boards", "行业成员")):
+        for owner, dataset in (("reference", "同花顺板块目录"), ("boards", "同花顺行业成员")):
             schedules.update_task(
                 db,
                 owner,
@@ -283,7 +283,7 @@ def test_directory_precedes_members(cfg):
                     source="auto",
                     years=1,
                     datasets=[dataset],
-                    all_members=owner == "boards",
+                    all_boards=[dataset] if owner == "boards" else [],
                 ),
             )
         now = datetime.now(ZONE)
@@ -293,22 +293,22 @@ def test_directory_precedes_members(cfg):
         assert parent["schedule_code"] == "reference"
         assert jobs.claim(db) is None
         db.execute(
-            """INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type)
-            VALUES('SH',%s,'eastmoney','board',%s,'银行','industry')""",
+            """INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_type,board_code)
+            VALUES('SH',%s,'ths','board',%s,'银行','industry','881155')""",
             (now.date(), parent["id"]),
         )
         from guanlan.collection import query
 
-        assert "银行" in query.catalog(db)["target_choices"]["industry"]
-        assert jobs.publish(db, parent, 100, [{"dataset": "板块目录", "written": 1}])
+        assert "银行" in query.catalog(db)["target_choices"]["ths_industry"]
+        assert jobs.publish(db, parent, 100, [{"dataset": "同花顺板块目录", "written": 1}])
         child = jobs.claim(db)
-        assert child["payload"]["member_targets"] == {"行业成员": ["银行"]}
+        assert child["payload"]["member_targets"] == {"同花顺行业成员": ["银行"]}
         assert jobs.publish(db, child, 100, [])
         dispatch(db, "base", "failed", now, manual=True)
         parent = jobs.claim(db)
         assert jobs.publish(db, parent, 100, error="network_error")
         failed = jobs.claim(db)
-        assert failed["payload"]["member_targets"] == {"行业成员": []}
+        assert failed["payload"]["member_targets"] == {"同花顺行业成员": []}
     engine.run(cfg, failed)
     with cfg.db() as db:
         row = db.execute(

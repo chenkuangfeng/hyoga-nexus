@@ -86,7 +86,7 @@ function SnapshotRequest({ day, dataset }: { day: string; dataset: string }) {
     <Space wrap>
       <Popconfirm
         title={day + (pool ? " · 补采沪深京六类池？" : " · 补采沪深指数和行业成分？")}
-        description={pool ? "采集全市场榜单，忽略证券筛选。来源日期不符时保留原记录。" : "请求沪深 300、上证 50、中证 500 及行业分类。仅保存当日观测。"}
+        description={pool ? "采集全市场榜单，忽略证券筛选。来源日期不符时保留原记录。" : "请求沪深 300、上证 50 和中证 500。仅保存当日观测。"}
         okText="确认补采"
         cancelText="取消"
         onConfirm={() => job.mutate()}

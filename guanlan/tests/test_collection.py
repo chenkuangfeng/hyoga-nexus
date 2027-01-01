@@ -109,7 +109,7 @@ def test_protocols():
         row = next(func(lambda *a, data=data, **k: response(data), "利润表", *args))
         assert row["revenue"] == 100 and row["report_id"] == "SH.600519/2025-12-31"
 
-    assert len(OWNER) == 115
+    assert len(OWNER) == 105
     for ds in OWNER:
         assert set(SCHEMA[ds]["keys"]) <= set(SCHEMA[ds]["fields"]) | {"adjust"}
 
@@ -299,7 +299,7 @@ def test_upgrade_keeps_settings(cfg):
 
 
 def test_all_dictionary_keys(cfg, browser, tmp_path):
-    """所有 115 项用最小 CSV 经过计划、队列、落库和授权查询。"""
+    """允许导入的数据集用最小 CSV 经过计划、队列、落库和授权查询。"""
     import csv
 
     cfg.inbox = str(tmp_path)
@@ -324,6 +324,8 @@ def test_all_dictionary_keys(cfg, browser, tmp_path):
         if ds == "分钟":
             row.update(open=1, close=1, low=1, high=1)
         assert normalize(ds, market, row)[1] == str(DAY)
+        if ds.startswith("同花顺"):
+            continue
         groups.setdefault((OWNER[ds], market), []).append(ds)
         with (tmp_path / f"{ds}-{market}.csv").open(
             "w", encoding="utf-8-sig", newline=""
@@ -802,13 +804,13 @@ def test_adjust_factor_catalog_and_prices():
     choices = query.catalog()
     assert "日历" in choices["online_groups"]["reference"]
     assert "复权因子" in choices["online_groups"]["prices"]
-    assert len(set().union(*choices["online_groups"].values())) == 105
+    assert len(set().union(*choices["online_groups"].values())) == 95
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
         assert len([
             ds for ds in OWNER if ds not in catalog.PUBLIC and market in choices["options"][ds].get("auto", [])
-        ]) == 38
+        ]) == 39
 
     prices = {0: ["2024-01-02,10,10", "2024-01-03,10,11"], 2: ["2024-01-03,10,33", "2024-01-02,10,20"]}
     code = "000001"
@@ -1482,14 +1484,12 @@ def test_member_snapshot_guard():
     with pytest.raises(ValueError, match="incomplete"):
         read("SH.000300", row)
     with pytest.raises(ValueError, match="incomplete"):
-        read("industry", row, row)
+        read("SH.000300", row, row)
     with pytest.raises(ValueError, match="incomplete"):
-        read("industry", [*row[:2], "2025-02-06", *row[3:]])
+        read("SH.000300", [*row[:2], "2025-02-06", *row[3:]])
     with pytest.raises(ValueError, match="identity"):
-        read("industry", ["hk.00700", *row[1:]])
-    groups = read("industry", row, [*row[:3], "标准 B", "银行"])
-    assert len({r["group_id"] for r in groups}) == 2
-    assert all(r["valid_to"] == "2025-02-06" and r["source_updated"] == row[2] for r in groups)
+        read("SH.000300", ["hk.00700", *row[1:]])
+    assert "industry" not in bao_worker.MEMBERS
 
 
 def test_member_snapshot_job(cfg, browser, monkeypatch):
@@ -1514,7 +1514,7 @@ def test_member_snapshot_job(cfg, browser, monkeypatch):
         ds, _market, group, start, end = json.loads(kwargs["input"])
         assert ds == "历史成分" and start == end == str(day)
         calls.append(group)
-        if fail and group == "industry":
+        if fail and group == "SH.000905":
             return subprocess.CompletedProcess(args, 43)
         rows = [{"security_id": s, "group_id": "baostock:" + group, "valid_from": start,
                  "valid_to": str(day + timedelta(days=1)), "source_updated": start}
@@ -1528,15 +1528,15 @@ def test_member_snapshot_job(cfg, browser, monkeypatch):
     assert jobs.run_one(cfg)
     log = browser.get("schedules/reference/logs").json()[0]
     assert log["state"] == "succeeded", log
-    assert calls == list(bao_worker.MEMBERS) and gates == ["baostock"] * 4
+    assert calls == list(bao_worker.MEMBERS) and gates == ["baostock"] * 3
     url = "datasets/历史成分?effective_on="
-    assert browser.get(url + str(day)).json()["total"] == 8
+    assert browser.get(url + str(day)).json()["total"] == 6
     assert browser.get(url + str(day + timedelta(days=1))).json()["total"] == 0
     fail = True
     assert browser.post(path, headers={"Idempotency-Key": "interrupted"}).is_success
     assert jobs.run_one(cfg)
     assert browser.get("schedules/reference/logs").json()[0]["state"] == "failed"
-    assert browser.get(url + str(day)).json()["total"] == 8
+    assert browser.get(url + str(day)).json()["total"] == 6
 
 
 def test_breadth_partial_amount_and_stale_quotes():
@@ -1653,7 +1653,7 @@ def test_pool_job_atomic(cfg, browser, monkeypatch):
         requested = kwargs["params"]["date"]
         assert requested == day.strftime("%Y%m%d")
         calls.append(url)
-        entries = [{"c": "600519", "p": 13500}]
+        entries = [{"c": "600519", "p": 13500, "hybk": "旧行业"}]
         if phase == "first":
             entries.append({"c": "920001", "p": 10100})
         if phase == "bad" and "getTopicDTPool" in url:
@@ -1674,6 +1674,7 @@ def test_pool_job_atomic(cfg, browser, monkeypatch):
         assert browser.get("datasets/六类池").json()["total"] == expected
         report = browser.get(f"sentiment/{day}?market=SH").json()
         assert report["boards"]["pools"]["涨停"][0]["security_id"] == "SH.600519"
+        assert report["boards"]["pools"]["涨停"][0]["industry"] is None
         assert report["boards"]["seal_ratio"] is None
         assert browser.get(f"sentiment/{day}?market=HK").json()["boards"] is None
         assert browser.get(f"sentiment/{day}?market=SZ").json()["boards"]["pools"]["涨停"] == []
@@ -1921,7 +1922,6 @@ def test_calendar_coverage_ranges(cfg, browser, tmp_path):
 
 def test_grouped_indicators(cfg, browser, monkeypatch):
     """日线在指标之前执行，评分和指标同步可见，筹码复用本地输入。"""
-    from guanlan.market.windows import ZONE
 
     def fetch(call, ds, market, symbols, start, end, cache):
         assert ds == "日线" and symbols == [SYMBOL]
@@ -1949,37 +1949,6 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
         last = browser.get(path + "/logs").json()[0]
         assert last["state"] == "succeeded", last
 
-    today = datetime.now(ZONE)
-    rows = [
-        {
-            "f12": code,
-            "f14": "板块",
-            "f3": change,
-            "f128": "甲",
-            "f136": 9,
-            "f124": int(today.timestamp()),
-            "f104": 7,
-            "f105": 4,
-        }
-        for code, change in [("BK1", 2), ("BK2", 5)]
-    ]
-
-    def request(self, method, url, **kwargs):
-        assert kwargs["params"]["fs"] == "m:90+t:3+f:!50"
-        return httpx.Response(
-            200,
-            json={"data": {"total": 2, "diff": rows}},
-            request=httpx.Request(method, url),
-        )
-
-    from guanlan.collection.engine import CollectionClient
-
-    monkeypatch.setattr(CollectionClient, "request", request)
-    run("realtime", ["热门题材榜"])
-    run("flows", ["题材龙头"])
-    for dataset in ("热门题材榜", "题材龙头"):
-        records = browser.get("datasets/" + dataset).json()["rows"]
-        assert [r["body"]["theme_id"] for r in records] == ["BK2", "BK1"]
     assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
     run("prices", ["技术指标", "日线"])
@@ -1988,13 +1957,6 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
         assert db.facts("technical_score", "SELECT count(*) n FROM technical_score")[0]["n"] == 40
     run("flows", ["筹码分布"])
     with cfg.db() as db:
-        for table in ("theme_rank", "theme_leader"):
-            assert (
-                db.execute(
-                    f"SELECT theme_id FROM {table} WHERE heat_rank=1"
-                ).fetchone()["theme_id"]
-                == "BK2"
-            )
         latest = db.facts(
             "technical_daily",
             "SELECT * FROM technical_daily ORDER BY trade_date DESC LIMIT 1",
@@ -2054,7 +2016,7 @@ def test_auto_routes_follow_execution(monkeypatch):
     routes = query.catalog()["auto_routes"]
     assert routes["日线"]["SH"] == ["eastmoney", "baostock", "tencent", "sina"]
     assert routes["日线"]["BJ"] == ["tencent"]
-    assert routes["行业日线"]["SH"] == ["akshare"]
+    assert routes["同花顺行业日线"]["SH"] == ["ths"]
     assert routes["技术指标"]["SH"] == ["local"]
     monkeypatch.setattr(catalog, "HAS_BAOSTOCK", False)
     assert query.catalog()["auto_routes"]["日线"]["SH"] == ["eastmoney", "tencent", "sina"]

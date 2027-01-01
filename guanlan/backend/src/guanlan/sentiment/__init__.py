@@ -7,6 +7,7 @@ from psycopg import Connection
 
 from ..collection.query import browse_scope
 from ..collection.tables import table_name
+from ..review.source import Source
 from .promotion import promotions
 
 POOLS = ("涨停", "炸板", "跌停", "昨日涨停", "强势", "次新")
@@ -140,7 +141,7 @@ def snapshot(db: Connection, market: str, day: date) -> dict:
         ),
         None,
     )
-    rows = [] if market == "HK" else _rows(db, "六类池", market, day)
+    rows = [] if market == "HK" else Source(db, market, day).classified_pools(start=day)
     return {
         "market": market,
         "day": day,

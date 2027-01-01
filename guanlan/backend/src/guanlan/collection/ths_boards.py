@@ -215,6 +215,10 @@ def extract(call, ds, start, end, cache, symbols=()):
                     ds, kind, end, {"详情代码": code, "类别": kind, "板块名称": name}
                 )
         return
+    if ds == "同花顺个股行业":
+        for symbol in symbols:
+            yield public.map_row(ds, symbol, end, ths_observations.stock_industry(call, symbol))
+        return
     if ds == "同花顺个股概念":
         directory = _directory(call, "concept", cache)
         for symbol in symbols:

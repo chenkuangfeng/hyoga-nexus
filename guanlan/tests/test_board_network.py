@@ -1,76 +1,83 @@
-"""板块目录与网络错误回归，不访问外部网络。"""
+"""板块来源、计划升级及旧任务隔离。"""
 
-from datetime import date
-
-import httpx
 import pytest
-from guanlan.collection import board_directory, feeds
-from guanlan.collection.catalog import Selection
-
-DAY = date(2026, 12, 31)
-PAGE = """<div class="bkselectorpop"><ul class="pop_slider">
-<li class="at">行业</li><li>概念</li><li>地域</li></ul>
-<div class="pop-cont"><a href="/bkzj/BK0475.html">银行Ⅱ</a></div>
-<div class="pop-cont" style="display:none"><a href="/bkzj/BK1234.html">DRG/DIP</a></div>
-<div class="pop-cont"><a href="/bkzj/BK0149.html">安徽板块</a></div></div>"""
+from alembic import command
+from alembic.config import Config
+from guanlan.collection import query
+from guanlan.collection.catalog import Selection, candidates
+from guanlan.collection.public_catalog import THS_DATASETS
 
 
-def test_directory_disconnect():
-    """第二类断开时整批切换，避免两份目录串用。"""
-    calls = []
+def test_board_routes():
+    """旧数据集不能以 CSV、自动、SDK 或直接来源重新启用。"""
+    catalog = query.catalog()
+    assert set(catalog["eastmoney_routes"]) == {"龙虎榜", "席位", "六类池"}
+    assert set(catalog["target_defaults"]).isdisjoint({"industry", "concept"})
+    for ds in [
+        "板块目录",
+        "行业成员",
+        "概念成员",
+        "行业日线",
+        "概念日线",
+        "行业资金历史",
+        "概念资金历史",
+        "北向板块排行",
+        "行业市盈率",
+        "热门题材榜",
+        "题材龙头",
+    ]:
+        for key in (
+            "tables",
+            "options",
+            "auto_routes",
+            "fields",
+            "target_kinds",
+            "public",
+        ):
+            assert ds not in catalog[key]
+        for source in ("auto", "akshare", "eastmoney", "ths", "csv"):
+            assert not candidates(source, ds, "SH")
+            with pytest.raises(ValueError):
+                Selection(source=source, years=1, datasets=[ds])
+    for ds in THS_DATASETS:
+        assert set(catalog["options"][ds]) == {"auto", "ths"}
+        with pytest.raises(ValueError):
+            Selection(
+                source="auto",
+                years=1,
+                datasets=[ds],
+                rules={ds: {"source": "eastmoney"}},
+            )
 
-    def call(url, **kwargs):
-        calls.append(url)
-        if len(calls) == 1:
-            return httpx.Response(200, json={"data": {"total": 1, "diff": [{"f12": "BK1111", "f14": "旧"}]}})
-        if len(calls) == 2:
-            raise httpx.RemoteProtocolError("disconnect")
-        assert url == board_directory.PAGE
-        return httpx.Response(200, text=PAGE)
 
-    cache = {}
-    for market in ("SH", "SZ"):
-        rows = list(feeds.eastmoney(call, "板块目录", market, [], DAY, DAY, cache))
-        assert [(r["group_type"], r["group_id"], r["name"]) for r in rows] == [
-            ("industry", "BK0475", "银行Ⅱ"), ("concept", "BK1234", "DRG/DIP")
-        ]
-    assert len(calls) == 3
-    Selection(source="auto", years=1, datasets=["行业成员", "概念成员"],
-              targets={"industry": ["银行Ⅱ"], "concept": ["DRG/DIP", "HS300_"]})
-
-
-@pytest.mark.parametrize("bad", [PAGE[:160], PAGE.replace("BK1234", "BK0475"), PAGE.replace("概念", "其他")])
-def test_invalid_directory(bad):
-    with pytest.raises(ValueError):
-        board_directory.parse_page(bad)
-
-
-def test_limits():
-    def limited(*args):
-        raise ValueError("rate_limited")
-
-    with pytest.raises(ValueError, match="rate_limited"):
-        list(board_directory.fetch(lambda *_: pytest.fail("不应切换"), limited, DAY, {}))
-
-
-@pytest.mark.parametrize(("name", "kind"), [("行业资金历史", "industry"), ("概念资金历史", "concept")])
-def test_fund_code_lookup(name, kind, monkeypatch, tmp_path):
-    """运行已安装的 AKShare，只允许请求已匹配的资金代码，不再调用远端目录。"""
-    from guanlan.collection import public
-
-    (tmp_path / "sitecustomize.py").write_text("""
-import requests
-def offline(self, request, **kwargs):
-    assert '/fflow/daykline/get?' in request.url and 'secid=90.BK1036' in request.url
-    response = requests.Response()
-    response.status_code = 200
-    response._content = b'{"data":{"klines":["2026-12-31,1,2,3,4,5,6,7,8,9,10,11,12,13,14"]}}'
-    return response
-requests.adapters.HTTPAdapter.send = offline
-""")
-    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
-    gates = []
-    cache = {"board_codes": {kind: {"示例": "BK1036"}}, "targets": {kind: ["示例"]}}
-    rows = list(public.extract(gates.append, name, "SH", [], DAY, DAY, cache))
-    assert gates == [None]
-    assert len(rows) == 1 and rows[0]["subject"] == "示例"
+def test_upgrade_mixed_plan(cfg):
+    """旧混合任务仅撤销失效项，保留龙虎榜、席位与历史表。"""
+    config = Config("alembic.ini")
+    command.downgrade(config, "049")
+    with cfg.db() as db:
+        db.execute("""UPDATE schedule_task SET schedule_config='{"collection":{"source":"auto","years":1,
+            "datasets":["龙虎榜","题材龙头","席位"],"rules":{"题材龙头":{"source":"eastmoney"},
+            "龙虎榜":{"kind":"行业成员","source":"eastmoney"}}}}' WHERE code='flows';
+            UPDATE schedule_task SET schedule_config='{"collection":{"source":"auto","years":1,
+            "datasets":["行业成员"],"targets":{"industry":["银行"]}}}' WHERE code='boards';
+            UPDATE collection_plan SET revisions='{"题材龙头":1,"龙虎榜":2}' WHERE code='capital';
+            CREATE TABLE IF NOT EXISTS theme_rank(id bigint);
+            INSERT INTO job(kind,request_key,payload,state) VALUES
+            ('collection','old','{"selection":{"datasets":["行业成员"]}}','queued'),
+            ('collection','keep','{"selection":{"datasets":["龙虎榜"]}}','queued')""")
+    command.upgrade(config, "head")
+    with cfg.db() as db:
+        configs = {
+            r["code"]: r["schedule_config"].get("collection")
+            for r in db.execute("SELECT * FROM schedule_task")
+        }
+        assert configs["boards"] is None
+        plan = Selection.model_validate(configs["flows"])
+        assert plan.datasets == ["龙虎榜", "席位"] and list(plan.rules) == ["龙虎榜"]
+        assert db.execute(
+            "SELECT revisions FROM collection_plan WHERE code='capital'"
+        ).fetchone()["revisions"] == {"龙虎榜": 2}
+        assert db.execute("SELECT to_regclass('theme_rank') AS t").fetchone()["t"]
+        assert {
+            r["request_key"]: r["state"] for r in db.execute("SELECT * FROM job")
+        } == {"old": "cancelled", "keep": "queued"}

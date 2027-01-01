@@ -201,7 +201,7 @@ def build(db, spec, records):
         return selection is None or r["security_id"] in selection
 
     pools = (
-        by_day(r for r in source.read("六类池") if selected(r))
+        by_day(r for r in source.classified_pools() if selected(r))
         if market != "HK"
         else {}
     )
@@ -259,11 +259,7 @@ def build(db, spec, records):
     )
     universe.update(selection or [])
     labels = memberships(source, days, universe)
-    official = (
-        by_day(source.read("热门题材榜", market="SH", start=days[-20:][0]))
-        if market != "HK" and selection is None
-        else {}
-    )
+    official = {}
     if not hot.get(day):
         gaps.append("人气缺失，按剩余分项单列")
     news = messages(

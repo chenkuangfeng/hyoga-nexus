@@ -2,7 +2,6 @@
 
 import re
 from collections import defaultdict
-from datetime import date
 from itertools import groupby
 
 from .metrics import avg, ranks, stage
@@ -84,19 +83,8 @@ def score(items, weights):
 def memberships(source, days, symbols):
     """成分有效期为左闭右开，快照型板块只用当天记录。"""
     result = defaultdict(set)
-    for r in source.read("历史成分", start=date.min):
-        s = r["security_id"]
-        if s not in symbols:
-            continue
-        for day in days:
-            if (
-                r["valid_from"] <= day
-                and (not r["valid_to"] or day < r["valid_to"])
-                and (not r["extra"].get("observation_only") or day == r["valid_from"])
-            ):
-                result[day, s].add(r["group_id"])
     if source.market != "HK":
-        for ds in ("行业成员", "概念成员"):
+        for ds in ("同花顺行业成员", "同花顺概念成员"):
             for r in source.read(
                 ds,
                 market="SH",

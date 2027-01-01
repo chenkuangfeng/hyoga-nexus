@@ -161,29 +161,12 @@ def test_namespace_and_fallback(monkeypatch):
     from guanlan.collection import boards
     from guanlan.collection.catalog import candidates
 
-    plan = {"source": "auto", "targets": {"industry": ["半导体"]}}
-    assert boards.subjects("行业日线", plan) == ["半导体", "同花顺 · 半导体"]
-    assert boards.subjects("行业成员", plan) == ["半导体", "新浪 · 半导体"]
+    plan = {"source": "auto", "targets": {"ths_industry": ["半导体"]}}
+    for ds in ("同花顺行业日线","同花顺行业成员"):
+        assert boards.subjects(ds, plan) == ["半导体"]
+        assert candidates("auto",ds,"SH")==["ths"]
     assert candidates("auto", "行情快照", "SH") == ["tencent", "sina"]
     assert candidates("auto", "行情快照", "HK") == ["tencent"]
-    day = datetime.now(ZONE).date()
-
-    for dataset in ("行业日线", "行业成员"):
-        assert boards.subjects(dataset, {**plan, "source": "ths"}) == ["同花顺 · 半导体"]
-
-    def fetch(url, params):
-        if "newFLJK" in url:
-            return httpx.Response(
-                200, content='var s={"sample":"sample,半导体,1"}'.encode("gb18030")
-            )
-        if "Count" in url:
-            return httpx.Response(200, json="1")
-        return httpx.Response(
-            200, json=[{"symbol": "sh600001", "code": "600001", "name": "测试"}]
-        )
-
-    (member,) = boards.members(fetch, "行业成员", day, plan)
-    assert member["subject"] == "新浪 · 半导体" and member["record_id"] == "600001"
 
 
 def test_limit_evidence(monkeypatch):

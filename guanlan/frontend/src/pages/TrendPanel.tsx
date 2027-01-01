@@ -774,7 +774,7 @@ function StockHeat({ data }: { data: StockOverview }) {
         type="button"
         className="gl-heat"
         onClick={() => setOpen(true)}
-        aria-label="查看个股人气与概念热度排行"
+        aria-label="查看个股人气与概念涨幅排行"
       >
         <span>
           个股人气 <b>{position}</b>
@@ -815,11 +815,12 @@ function StockHeat({ data }: { data: StockOverview }) {
           <>
             <div className="gl-line">
               <strong>所属概念 · 涨幅排行</strong>
-              <small>{heat?.theme_day ?? "暂无题材榜"}</small>
+              <small>{heat?.theme_day ?? "暂无同花顺概念快照"}</small>
             </div>
             <p>
-              排名按当日全部上榜概念的涨幅排序。仅列出「板块与指数」已采集的概念成员。
-              {!heat?.theme_day && "请在「实时与盘中」同步热门题材榜。"}
+              排名取自同花顺概念快照，仅展示已采集的概念成员。
+              {!heat?.theme_day &&
+                "请在「资金流向与市场情绪」同步同花顺概念快照。"}
             </p>
             {concepts.length ? (
               <table className="gl-heat-list">

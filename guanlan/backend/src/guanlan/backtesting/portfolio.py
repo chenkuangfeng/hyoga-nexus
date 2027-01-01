@@ -20,7 +20,7 @@ def replay(db, panel, rules):
     days = list(eligible.index)
     members = db.execute(
         """SELECT subject,business_date,array_agg(lpad(record_id,6,'0')) codes
-      FROM public_stock_board_industry_cons_em WHERE business_date<=%s AND record_id ~ '^[0-9]{1,6}$'
+      FROM public_ths_industry_members WHERE provider='ths' AND business_date<=%s AND record_id ~ '^[0-9]{1,6}$'
       GROUP BY 1,2 ORDER BY business_date DESC""",
         (days[-1],),
     ).fetchall()

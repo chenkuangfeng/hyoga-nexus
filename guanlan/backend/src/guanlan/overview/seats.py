@@ -85,7 +85,7 @@ def snapshot(source, start, requested=None, *, with_performance=False):
         (source.day, start),
     ):
         labels[alias["code"]].append(alias)
-    pool_rows = source.read("六类池", start=start)
+    pool_rows = source.classified_pools(start=start)
     sectors = {
         (r["business_date"], r["security_id"]): r["industry"]
         for r in pool_rows
@@ -142,7 +142,7 @@ def snapshot(source, start, requested=None, *, with_performance=False):
                 stock_name=((item.get("extra") or {}).get("raw_pool") or {}).get(
                     "name"
                 ),
-                theme=item.get("reason") or item.get("industry"),
+                theme=item.get("theme"),
                 streak=item.get("streak"),
                 turnover=item.get("turnover"),
                 cap=item.get("float_cap"),
@@ -190,7 +190,7 @@ def snapshot(source, start, requested=None, *, with_performance=False):
         item = pools.get((selected, symbol), {})
         stocks[symbol] = {
             "symbol": symbol,
-            "industry": sectors.get((selected, symbol)) or item.get("reason"),
+            "industry": sectors.get((selected, symbol)),
             "name": ((item.get("extra") or {}).get("raw_pool") or {}).get("name"),
         }
         if (

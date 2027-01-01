@@ -921,7 +921,7 @@ def store(db, task, ds, market, source, rows, *, changes=None):
     )
     # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
     replace_row = ds.startswith("同花顺") or ds in ("行情快照", "日历", "市场汇总", "六类池") or (
-        source != "csv" and (ds in DERIVED or ds in ("热门题材榜", "题材龙头"))
+        source != "csv" and ds in DERIVED
     )
     values = {
         c: f'EXCLUDED."{c}"' if replace_row else f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")'
@@ -959,7 +959,7 @@ def store(db, task, ds, market, source, rows, *, changes=None):
     if changes is not None:
         for fact in result:
             changes[fact["symbol"]] = changes.get(fact["symbol"], 0) + 1
-    if result.rowcount and ds in ("市场汇总", "六类池", "席位", "龙虎榜", "热门题材榜", "热榜", "事件索引"):
+    if result.rowcount and ds in ("市场汇总", "六类池", "席位", "龙虎榜", "热榜", "事件索引"):
         # 与行情同一事务入队，历史回补只刷新已有的复盘，避免初次导入生成数年报告。
         dates = sorted({str(item["d"]) for item in rows})
         db.execute("""INSERT INTO review_pending (market,day)
@@ -1576,7 +1576,6 @@ def run(cfg, task):
     event_markets: dict[str, list[str]] = {}
     # 同一计划先完成日线，再按证券分别计算，避免缺失输入被其他股票掩盖。
     # 先取得当日停牌状态，再决定是否需要日线。成员按小批次独立提交。
-    member_batches = {}
     ths_names = {}
     for ds, m, syms in sorted(
         targets,
@@ -1607,18 +1606,6 @@ def run(cfg, task):
                     names = [n for n in names if n in failed]
             for name in names:
                 ths_names[len(parts)] = name
-                parts.append((ds, m, [], None))
-            continue
-        if ds in task["payload"].get("member_targets", {}):
-            names = task["payload"]["member_targets"][ds]
-            if not names:
-                results.append({
-                    "symbol": f"{m} · {ds}", "dataset": ds, "market": m,
-                    "mode": "collection", "years": plan["years"], "written": 0,
-                    "received": 0, "attempts": [], "error": "directory_unavailable",
-                })
-            for i in range(0, len(names), 10):
-                member_batches[len(parts)] = names[i : i + 10]
                 parts.append((ds, m, [], None))
             continue
         # 公共快照请求覆盖多个市场，统一提交。
@@ -1824,10 +1811,6 @@ def run(cfg, task):
                 item["members"] = [name]
                 item["symbol"] = f"同花顺 · {name}"
                 cache["targets"] = {universe.THS_KINDS[ds]: [name]}
-            if index in member_batches:
-                batch_names = item["members"] = member_batches[index]
-                cache["targets"] = {universe.BOARD_KINDS[ds]: batch_names}
-                item["symbol"] = f"{ds} · {batch_names[0]} 等 {len(batch_names)} 项"
             if index in carried:
                 tracker.finish()
                 remaining_carried -= 1
@@ -2241,9 +2224,6 @@ def run(cfg, task):
                     break
                 continue
             choices = candidates(plan["source"], ds, market)
-            # 全目录任务冻结东财分类，禁止用其他分类的同名板块补齐。
-            if index in member_batches:
-                choices = [v for v in choices if v == "akshare"]
             if ds == "日线" and "daily_end" not in task["payload"]:
                 choices = [v for v in choices if v != "tencent"]
             if not choices:
@@ -2420,13 +2400,6 @@ def run(cfg, task):
                         cache["observed"] = {}
                         cache["public_starts"] = {}
                         cache["requested"] = {}
-                        if ds in universe.BOARD_KINDS and source == "akshare":
-                            from . import board_directory
-
-                            kind = universe.BOARD_KINDS[ds]
-                            directories = cache.setdefault("board_codes", {})
-                            if kind not in directories:
-                                directories[kind] = board_directory.codes(db, kind, end)
                         cache.pop("ths_years", None)
                         if index in ths_names and ds in feeds.public.RANGED and not force:
                             from . import ths_boards
@@ -2489,8 +2462,6 @@ def run(cfg, task):
                     elif index in ths_names:
                         if cache.get("ths_years", True):
                             window_groups[(start, window_end)] = []
-                    elif index in member_batches:
-                        window_groups[(end if ds in universe.MEMBERS else start, window_end)] = []
                     elif latest_only:
                         # 生效日和报告期通常早于采集日。日常更新只接收最近一条，
                         # 避免把历史全量带入日常任务。
@@ -2597,12 +2568,6 @@ def run(cfg, task):
                         all_empty &= cache.pop("confirmed_empty", False)
                         # 上市前的扩展窗口可能为空，不能因此丢弃有效尾段或推进空段水位。
                         # 公开源返回的行只证明对应业务日，不以请求起止日期推断历史已齐。
-                        if index in member_batches and ds in universe.MEMBERS:
-                            observed = {
-                                fact["b"]["subject"] for fact in batch_by_key.values()
-                            }
-                            if observed != set(member_batches[index]):
-                                raise ValueError("incomplete")
                         if ds in DATASETS:
                             continue
                         if received_in_window or dividends:

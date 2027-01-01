@@ -37,7 +37,10 @@ test("六项采集计划与动态范围预览", async ({ page }) => {
     .getByRole("button", { name: /配\s*置/ })
     .click();
   await expect(page.getByLabel("执行时间")).toHaveValue("21:00");
-  await expect(all).toBeChecked();
+  for (const name of ["同花顺行业成员", "同花顺概念成员"])
+    await drawer.getByRole("checkbox", { name, exact: true }).check();
+  await expect(drawer.getByText("同花顺（固定）").first()).toBeVisible();
+  await all.check();
   await expect(page.getByLabel("自动定时调度")).not.toBeChecked();
   await all.uncheck();
   await expect(page.getByText("已选 0 项")).toBeVisible();
@@ -125,23 +128,28 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
   await drawer.getByRole("checkbox", { name: "周三" }).check();
   await drawer.getByLabel("执行时间").fill("08:15");
   await expect(drawer.getByText(/预计触发/)).toBeVisible();
-  const all = drawer.getByRole("checkbox", { name: "行业成员全部目录成员" });
-  await expect(all).toBeChecked();
+  const all = drawer.getByRole("checkbox", {
+    name: "同花顺行业成员全部目录成员",
+  });
+  for (const name of ["同花顺行业成员", "同花顺概念成员"])
+    await drawer.getByRole("checkbox", { name, exact: true }).check();
+  await expect(drawer.getByText("同花顺（固定）").first()).toBeVisible();
+  await all.check();
   await expect(
-    drawer.getByRole("checkbox", { name: "板块目录" }),
+    drawer.getByRole("checkbox", { name: "同花顺板块目录" }),
   ).toBeChecked();
   await expect(
     drawer
       .getByRole("row")
-      .filter({ hasText: "行业成员" })
+      .filter({ hasText: "同花顺行业成员" })
       .getByRole("combobox", { name: "industry对象" }),
   ).toHaveCount(0);
   await expect(drawer.getByText(/沪深300 · 000300/).first()).toBeVisible();
   await all.uncheck();
   const concepts = drawer.getByRole("checkbox", {
-    name: "概念成员全部目录成员",
+    name: "同花顺概念成员全部目录成员",
   });
-  await expect(concepts).toBeChecked();
+  await concepts.check();
   await concepts.uncheck();
   for (const [label, example] of [
     ["行业", "银行"],
@@ -152,7 +160,7 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
       .click();
     const dialog = page.getByRole("dialog", { name: "选择" + label });
     await dialog.getByLabel("搜索" + label).fill(example);
-    await dialog.getByRole("checkbox", { name: example, exact: true }).check();
+    await dialog.getByLabel("搜索" + label).press("Enter");
     await dialog.getByRole("button", { name: /确定/ }).click();
     await expect(dialog).toBeHidden();
   }
@@ -178,10 +186,9 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
   });
   const parts = body.parts;
   expect(parts.boards.targets.index).toContain("000852");
-  expect(parts.boards.all_members).toBe(false);
-  expect(parts.boards.all_boards).toEqual(["行业成员"]);
-  expect(parts.boards.targets.concept).toContain("人工智能");
-  expect(parts.reference.datasets).toContain("板块目录");
+  expect(parts.boards.all_boards).toEqual(["同花顺行业成员"]);
+  expect(parts.boards.targets.ths_concept).toContain("人工智能");
+  expect(parts.reference.datasets).toContain("同花顺板块目录");
   await page.unrouteAll({ behavior: "wait" });
 });
 

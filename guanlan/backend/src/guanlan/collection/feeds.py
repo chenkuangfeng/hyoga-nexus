@@ -15,7 +15,6 @@ from ..market.providers.bse import quote_symbol
 from ..market.windows import ZONE
 from . import (
     bao_worker,
-    boards,
     calendars,
     events,
     feeds_ext,
@@ -335,25 +334,22 @@ def pools(call, market, end, cache):
                 "security_id": f"{exchange}.{code}", "pool": label, "trade_date": str(end),
                 "price": str(price), "change_pct": ratio(item.get("zdp")),
                 "turnover": ratio(item.get("hs")), "amount": item.get("amount"),
-                "industry": item.get("hybk"), "streak": item.get("lbc"),
+                "streak": item.get("lbc"),
                 "prev_streak": item.get("ylbc"), "break_count": item.get("zbc"),
                 "seal_amount": item.get("fund"), "float_cap": item.get("ltsz"),
                 "market_cap": item.get("zsz"),
                 "first_seal": _seal_time(end, item.get("fbt")) if label in ("涨停", "炸板") else None,
                 "last_seal": _seal_time(end, item.get("lbt")) if label == "涨停" else None,
                 "limit_stats": f"{stats['days']}/{stats['ct']}" if "days" in stats and "ct" in stats else None,
-                "raw_pool": item,
+                "raw_pool": {k: v for k, v in item.items() if k != "hybk"},
             }
 
 
 EASTMONEY_EXT = {
-    "板块目录",
     "互联互通资格",
     "指数",
     "市场汇总",
     "热榜",
-    "热门题材榜",
-    "题材龙头",
     "南向汇总",
     "宏观发布",
     "股本",
@@ -640,9 +636,6 @@ def _sina_quotes(call, symbols, *, depth=False):
 
 def sina(call, ds, market, symbols, start, end, cache):
     """沪深快照与不复权日线备用入口。JSONP 只解析数组，三表独立保留披露日。"""
-    if ds in ("行业成员", "概念成员"):
-        yield from boards.members(call, ds, end, cache)
-        return
     if ds in ("行情快照", "盘口快照"):
         yield from _sina_quotes(call, symbols, depth=ds == "盘口快照")
         return

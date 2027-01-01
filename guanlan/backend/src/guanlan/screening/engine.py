@@ -76,18 +76,18 @@ def evaluate(
 def board_members(db: Connection, cutoff: date | None = None) -> dict[str, set[str]]:
     """匹配本地 A 股名录与最新成分的交集，公开板块的六位代码不匹配港股。"""
     result = defaultdict(set)
-    for ds in ("行业成员", "概念成员", "指数成分权重"):
+    for ds in ("同花顺行业成员", "同花顺概念成员", "指数成分权重"):
         for r in db.execute(
             f"""WITH recent AS (
           SELECT subject,max(business_date) AS day FROM "{table_name(ds)}"
-          WHERE business_date<=%s GROUP BY subject)
+          WHERE (%s OR provider='ths') AND business_date<=%s GROUP BY subject)
           SELECT DISTINCT t.subject,w.symbol FROM "{table_name(ds)}" t
           JOIN recent r ON t.subject=r.subject AND t.business_date=r.day
           JOIN a_share w ON split_part(w.symbol,'.',2)=
-            CASE WHEN t.record_id ~ '^[0-9]{{1,6}}$' THEN lpad(t.record_id,6,'0') END""",
-            (cutoff or datetime.now(ZONE).date(),),
+            CASE WHEN t.record_id ~ '^[0-9]{{1,6}}$' THEN lpad(t.record_id,6,'0') END WHERE (%s OR t.provider='ths')""",
+            (ds == "指数成分权重",cutoff or datetime.now(ZONE).date(),ds == "指数成分权重"),
         ):
-            result[ds + " · " + r["subject"]].add(r["symbol"])
+            result[ds.removeprefix("同花顺") + " · " + r["subject"]].add(r["symbol"])
     return result
 
 

@@ -170,7 +170,18 @@ def test_seats(cfg):
         assert all(row["rank"] == 1 for row in data["rankings"])
         assert {r["code"] for r in data["rankings"]} == {"A", "B"}
         assert data["stocks"][0]["change"] == 0.1
-        assert data["stocks"][0]["industry"] == "样本题材"
+        # 东财池中的涨停原因不能充当行业。仅授权同日同花顺名单后关联。
+        assert data["stocks"][0]["industry"] is None
+        with cfg.db() as db:
+            from guanlan import schedules
+            from guanlan.collection.catalog import Selection
+            schedules.update_task(db, "boards", collection=Selection(
+                source="ths", datasets=["同花顺行业成员"], years=1, targets={"ths_industry":["银行"]}
+            ))
+            db.execute("""INSERT INTO public_ths_industry_members
+                (market,business_date,provider,identity_key,job_id,stock_code,subject)
+                SELECT 'SH',%s,'ths','industry',min(id),'600001','银行' FROM job""",(day,))
+        assert c.get("overview?section=seats&window=20").json()["stocks"][0]["industry"] == "银行"
         assert data["profiles"][0]["score"] == 73
         assert data["profiles"][0]["direction"] == "偏净买"
         assert data["profiles"][0]["styles"] == ["重复参与", "首板为主"]

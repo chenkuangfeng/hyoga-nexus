@@ -46,8 +46,8 @@ def test_selection_without_markets_and_symbols():
     # 「分钟」允许同时在「实时与盘中」和「日线与分钟」两边配置，由用户自主决定
     assert OWNERS["分钟"] == {"realtime", "prices"}
 
-    # 115 张独立表映射完整且每张表可生成合法 DDL
-    assert len(DATASET_TABLES) == 115 and len(set(DATASET_TABLES.values())) == 115
+    # 105 张独立表映射完整且每张表可生成合法 DDL
+    assert len(DATASET_TABLES) == 105 and len(set(DATASET_TABLES.values())) == 105
     for ds in DATASET_TABLES:
         if ds != "日线":
             ddl = create_table_ddl(ds)
@@ -59,13 +59,13 @@ def test_selection_without_markets_and_symbols():
         Selection(source="auto", datasets=["盘口档位"], years=3)
 
     # 扩展联网数据集（如股本、席位、研报预测、汇率等）均可直接免市场配置
-    assert Selection(source="auto", datasets=["股本", "板块目录"], years=3).markets == []
+    assert Selection(source="auto", datasets=["股本", "同花顺板块目录"], years=3).markets == []
     assert Selection(source="auto", datasets=["席位", "两融"], years=1).markets == []
     assert Selection(source="auto", datasets=["汇率", "热榜"], years=1).markets == []
     assert Selection(source="auto", datasets=["宏观发布"], years=3).markets == []
     online_count = sum(1 for ds in OWNER if markets("auto", ds))
     offline_only = sorted(ds for ds in OWNER if not markets("auto", ds))
-    assert online_count == 105
+    assert online_count == 95
     assert offline_only == [
         "交易时段状态",
         "交易规则",
@@ -198,7 +198,7 @@ def test_extended_online_feeds_normalize():
     assert len(seats) == 2 and {s["side"] for s in seats} == {"buy", "sell"}
     assert normalize("席位", "SH", dict(seats[0]))[1] == "2026-12-25"
 
-    # 热榜 & 板块目录 & 市场汇总 & 指数
+    # 热榜 & 市场汇总 & 指数
     hot = list(
         feeds.eastmoney(
             lambda url, **k: ok({"data": [{"sc": "SH600519", "rk": 1, "rc": 3}]}),
@@ -211,19 +211,6 @@ def test_extended_online_feeds_normalize():
         )
     )
     assert normalize("热榜", "SH", dict(hot[0]))[2] == "SH.600519"
-
-    boards = list(
-        feeds.eastmoney(
-            lambda url, **k: ok({"data": {"diff": [{"f12": "BK0477", "f14": "酿酒行业"}]}}),
-            "板块目录",
-            "SH",
-            [],
-            day,
-            day,
-            {},
-        )
-    )
-    assert normalize("板块目录", "SH", dict(boards[0]))[1] == "2026-12-25"
 
     summary = list(
         feeds.eastmoney(
@@ -672,18 +659,19 @@ def test_stock_heat_latest_membership_and_ranks(cfg):
         db.execute("""
             INSERT INTO job(kind,request_key,payload,state)
             VALUES ('collection','heat','{}','succeeded');
-            INSERT INTO public_stock_board_concept_cons_em
-                (market,business_date,provider,identity_key,job_id,subject,record_id) VALUES
-                ('SH','2026-01-01','csv','a',1,'旧概念','000001'),
-                ('SH','2026-01-02','csv','b',1,'旧概念','000002'),
-                ('SH','2026-01-01','csv','c',1,'银行科技','1'),
-                ('SH','2026-01-02','csv','d',1,'BK001','000001'),
-                ('SH','2026-01-02','csv','e',1,'无排名','000001');
-            INSERT INTO theme_rank
-                (market,business_date,provider,identity_key,job_id,theme_id,theme_name,heat_rank) VALUES
-                ('SH','2026-01-01','csv','a',1,'BK002','无排名',1),
-                ('SH','2026-01-02','csv','b',1,'BK001','数字金融',2),
-                ('SH','2026-01-02','csv','c',1,'BK003','银行科技',8);
+            INSERT INTO public_ths_concept_members
+                (market,business_date,provider,identity_key,job_id,subject,stock_code,board_code) VALUES
+                ('SH','2026-01-01','ths','a',1,'旧概念','000001','1'),
+                ('SH','2026-01-02','ths','b',1,'旧概念','000002','1'),
+                ('SH','2026-01-01','ths','c',1,'银行科技','000001','2'),
+                ('SH','2026-01-02','ths','d',1,'数字金融','000001','3'),
+                ('SH','2026-01-02','ths','e',1,'无排名','000001','4');
+            INSERT INTO public_ths_concept_snapshot
+                (market,business_date,provider,identity_key,job_id,board_code,subject,gain_rank) VALUES
+                ('SH','2026-01-01','ths','a',1,'4','无排名','1/390'),
+                ('SH','2026-01-02','ths','b',1,'3','数字金融','2/390'),
+                ('SH','2026-01-02','ths','c',1,'2','银行科技','8/390'),
+                ('SH','2026-01-02','ths','d',1,'5','无排名','9/390');
             INSERT INTO hot_rank
                 (market,business_date,provider,identity_key,job_id,list_id,snapshot_at,object_id,rank) VALUES
                 ('SZ','2026-01-01','csv','a',1,'eastmoney_hot_SZ','2026-01-01 12:00+08','SZ.000001',9),

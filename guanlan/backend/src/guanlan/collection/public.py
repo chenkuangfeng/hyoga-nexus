@@ -84,7 +84,7 @@ def sdk(call: Callable, name: str, params: list[dict], *, directory=None) -> Ite
                 proc.kill()
 
 
-RANGED = {"同花顺行业日线", "同花顺概念日线", "行业日线", "概念日线", "互联互通机构统计", "港股分钟"}
+RANGED = {"同花顺行业日线", "同花顺概念日线", "互联互通机构统计", "港股分钟"}
 
 
 def observed_days(db, name: str, market: str, symbols: list, start: date, end: date, targets: dict) -> dict:
@@ -339,9 +339,7 @@ def extract(
             return
     # 锁定版 SDK 每个新进程都会重新请求 72 页目录。仅在同一任务复用代码映射。
     options = {"directory": cache.setdefault("sse_directory", {})} if name == "沪市互动问答" else {}
-    # 只替换出站参数，入库主体和查缺水位仍按计划中的名称关联。
-    codes = cache.get("board_codes", {}).get(spec.scope, {})
-    params = [dict(kw, symbol=codes[subject]) if subject in codes else kw for subject, _, kw in jobs]
+    params = [kw for _, _, kw in jobs]
     for i, row in sdk(call, name, params, **options):
         subject, day, params = jobs[i]
         # 未上会的申请没有业务日期，不能用抓取日替代，也不应丢弃整批历史。

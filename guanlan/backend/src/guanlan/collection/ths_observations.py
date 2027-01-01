@@ -82,3 +82,42 @@ def snapshot(page: BeautifulSoup, code: str, quote: str, leader: str | None) -> 
     if not rank or not 0 < int(rank[1]) <= int(rank[2]):
         raise ValueError("incomplete")
     return result
+
+
+def stock_industry(call, symbol: str) -> dict:
+    """从 F10 行业对比页读取原始层级。二级行可缺失，路径冲突时拒收。"""
+    if not re.fullmatch(r"(SH|SZ)\.[0-9]{6}", symbol):
+        raise ValueError("identity")
+    code = symbol[3:]
+    response = call(
+        f"https://basic.10jqka.com.cn/{code}/field.html",
+        headers={"User-Agent": "Guanlan/1.0"},
+    )
+    page = BeautifulSoup(response.content, "html.parser")
+    if not page.title or f"({code})" not in page.title.get_text():
+        raise ValueError("identity")
+    paths = {}
+    for node in page.select("p.threecate"):
+        match = re.fullmatch(
+            r"([二三])级行业分类[：:]\s*(.*?)\s*（共\s*\d+\s*家）",
+            node.get_text(" ", strip=True),
+        )
+        if not match:
+            raise ValueError("incomplete")
+        levels = 3 if match[1] == "三" else 2
+        parts = [s.strip() for s in match[2].split("--")]
+        if (
+            levels in paths
+            or len(parts) != levels
+            or any(not s or "�" in s or s == "-" for s in parts)
+        ):
+            raise ValueError("incomplete")
+        paths[levels] = parts
+    path = paths.get(3) or paths.get(2)
+    if not path or paths.get(2, path[:2]) != path[:2]:
+        raise ValueError("incomplete")
+    return {
+        "一级行业": path[0],
+        "二级行业": path[1],
+        "三级行业": path[2] if len(path) == 3 else None,
+    }

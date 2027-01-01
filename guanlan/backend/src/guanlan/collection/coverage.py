@@ -7,6 +7,7 @@ from psycopg import Connection
 
 from ..market.windows import ZONE, cutoff
 from .catalog import DERIVED, FEEDS, OWNERS, SOURCES, available_markets
+from .public_catalog import THS_DATASETS
 from .query import browse_scope
 from .status import suspensions
 from .tables import table_name
@@ -141,6 +142,8 @@ def report(
     market = "split_part(symbol,'.',1)" if daily else "market"
     day = "day" if daily else "business_date"
     subjects = "AND subject=ANY(%(subjects)s)" if args["subjects"] else ""
+    if dataset in THS_DATASETS:
+        subjects += " AND provider='ths'"
     # 表名由字典白名单决定。公共表按实收主体展示，不展开证券字典。
     if dataset == "日历":
         rows = _calendar_rows(db, args)
@@ -184,8 +187,12 @@ def report(
     ):
         # 任务按结束时间倒序，组内按原执行顺序的逆序取最近一次。
         for item in reversed(job["result"] or []):
+            if dataset in THS_DATASETS and item.get("dataset") != dataset:
+                continue
             for attempt in reversed(item.get("attempts", [])):
                 provider = attempt["provider"]
+                if dataset in THS_DATASETS and provider != "ths":
+                    continue
                 providers.add(provider)
                 attempts[provider] += 1
                 latest.setdefault(provider, {

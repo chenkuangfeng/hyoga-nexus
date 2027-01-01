@@ -41,6 +41,7 @@ def router(authenticated):
         def read(ds, fields, lo=start):
             return source.read(
                 ds,
+                market="SH" if ds.startswith("同花顺") else None,
                 fields="business_date,provider,business_date AS stamp," + fields,
                 start=lo,
             )
@@ -50,15 +51,17 @@ def router(authenticated):
             data["breadth"] = read(
                 "市场汇总", "universe_id,up,down,amount,limit_up,limit_down"
             )
-            data["boards"] = read("行业日线", "subject,amount,change_pct", source.day)
-            data["hot"] = read(
-                "六类池", "security_id,pool,industry,reason,streak", source.day
-            )
+            data["boards"] = read("同花顺行业快照", "subject,amount_yi AS amount,change_pct", source.day)
+            data["hot"] = [
+                {**{k:r[k] for k in ("business_date","provider","security_id","pool","industry","streak")},
+                 "stamp":r["business_date"], "reason":r["theme"]}
+                for r in source.classified_pools(start=source.day)
+            ]
         elif section == "members" and subject:
             data["members"] = [
                 r
                 for r in read(
-                    "行业成员", "subject,record_id,name,change_pct", source.day
+                    "同花顺行业成员", "subject,record_id,name,change_pct", source.day
                 )
                 if r["subject"] == subject
             ]

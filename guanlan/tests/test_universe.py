@@ -257,33 +257,28 @@ def test_board_directory(cfg, monkeypatch):
 
     calls = []
 
-    def sdk(call, name, params):
-        calls.append((name, len(params)))
-        for i in range(len(params)):
-            yield i, {"名称": "样本", "代码": "600004"}
-
-    monkeypatch.setattr(public, "sdk", sdk)
+    from guanlan.collection import ths_boards
+    def extract(call, ds, start, end, cache, symbols=()):
+        name = next(iter(cache["targets"].values()))[0]
+        calls.append(ds)
+        yield public.map_row(ds,name,end,{"名称":"样本","代码":"600004"})
+    monkeypatch.setattr(ths_boards,"extract",extract)
     with cfg.db() as db:
         seed_market(db)
         plan = Selection(
-            source="auto", years=1, datasets=["行业成员", "概念成员"], all_members=True
+            source="auto", years=1, datasets=["同花顺行业成员", "同花顺概念成员"], all_boards=["同花顺行业成员","同花顺概念成员"]
         )
         schedules.update_task(db, "boards", collection=plan)
         assert not engine.enqueue(db, "boards", "empty", "manual")
-        db.execute("""INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type)
-        SELECT 'SH',current_date-1,'csv',i::text,1,'板块'||i,CASE WHEN i=22 THEN 'concept' ELSE 'industry' END
+        db.execute("""INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_code,board_type)
+        SELECT 'SH',current_date-1,'ths',i::text,1,'板块'||i,i::text,CASE WHEN i=22 THEN 'concept' ELSE 'industry' END
         FROM generate_series(1,22) i""")
         assert engine.enqueue(db, "boards", "all", "manual")
     assert jobs.run_one(cfg)
-    assert calls == [
-        ("行业成员", 10),
-        ("行业成员", 10),
-        ("行业成员", 1),
-        ("概念成员", 1),
-    ]
+    assert calls == ["同花顺行业成员"]*21+["同花顺概念成员"]
     with cfg.db() as db:
-        assert query.records(db, "行业成员", "", None, None, 1)["total"] == 21
-        assert query.records(db, "概念成员", "", None, None, 1)["total"] == 1
+        assert query.records(db, "同花顺行业成员", "", None, None, 1)["total"] == 21
+        assert query.records(db, "同花顺概念成员", "", None, None, 1)["total"] == 1
 
 
 def test_scheduled_gaps(cfg):
@@ -492,41 +487,35 @@ def test_single_stock_without_calendar_and_sparse_extension(cfg):
 
 
 def test_board_scope_per_dataset(cfg, monkeypatch):
-    """行业日线全目录与概念日线手选共存，来源与日期范围独立核对。"""
+    """同花顺行业日线全目录与同花顺概念日线手选共存，来源与日期范围独立核对。"""
     from guanlan import schedules
-    from guanlan.collection import public
-    from guanlan.collection.catalog import BOARD_KINDS, Selection, candidates
-
-    assert len(BOARD_KINDS) == 6
-    assert all(candidates("auto", ds, "SH") == ["akshare"] for ds in BOARD_KINDS)
+    from guanlan.collection import public, ths_boards
+    from guanlan.collection.catalog import THS_KINDS, Selection, candidates
+    assert len(THS_KINDS) == 6
+    assert all(candidates("auto", ds, "SH") == ["ths"] for ds in THS_KINDS)
     calls = []
-
-    def sdk(call, name, params):
-        calls.append((name, [p["symbol"] for p in params]))
-        for i, param in enumerate(params):
-            assert param["start_date"] < param["end_date"]
-            yield i, {"日期": param["end_date"], "收盘": 12.3}
-
-    monkeypatch.setattr(public, "sdk", sdk)
+    def extract(call, ds, start, end, cache, symbols=()):
+        name = cache["targets"][THS_KINDS[ds]][0]
+        calls.append((ds,name))
+        yield public.map_row(ds,name,end,{"日期":str(end),"收盘":12.3})
+    monkeypatch.setattr(ths_boards,"extract",extract)
     with cfg.db() as db:
         seed_market(db)
         schedules.update_task(db, "boards", collection=Selection(
-            source="auto", years=1, datasets=["行业日线", "概念日线"],
-            all_boards=["行业日线"], targets={"concept": ["人工智能"]},
+            source="auto", years=1, datasets=["同花顺行业日线", "同花顺概念日线"],
+            all_boards=["同花顺行业日线"], targets={"ths_concept": ["人工智能"]},
         ))
-        db.execute("""INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type,taxonomy,group_id)
-            SELECT 'SH',current_date-1,'eastmoney',i::text,1,'板块'||i,'industry','eastmoney','BK'||(1000+i)::text
-            FROM generate_series(1,11) i""")
-        db.execute("""INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type,taxonomy)
-            VALUES ('SH',current_date,'csv','other',1,'不同分类','industry','other')""")
+        db.execute("""INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_type,board_code)
+            SELECT 'SH',current_date-1,'ths',i::text,1,'板块'||i,'industry',i::text FROM generate_series(1,11) i""")
+        db.execute("""INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_type,board_code)
+            VALUES ('SH',current_date,'csv','other',1,'不同分类','industry','123456')""")
         job = engine.enqueue(db, "boards", "categories", "manual", operation="history")
     assert jobs.run_one(cfg)
     with cfg.db() as db:
         row = db.execute("SELECT state,result FROM job WHERE id=%s", (job,)).fetchone()
         assert row["state"] == "succeeded", row["result"]
-    assert [len(names) for _, names in calls] == [10, 1, 1]
-    assert calls[-1] == ("概念日线", ["人工智能"])
-    assert {code for _, batch in calls[:2] for code in batch} == {f"BK{1000+i}" for i in range(1, 12)}
+    assert calls[-1] == ("同花顺概念日线", "人工智能")
+    assert {name for _,name in calls[:-1]} == {f"板块{i}" for i in range(1,12)}
 
 
 def test_board_plans_keep_independent_directory_scopes(cfg):
@@ -537,16 +526,16 @@ def test_board_plans_keep_independent_directory_scopes(cfg):
         data = plans.Change(
             revision=0, enabled=False, schedule_type="daily", config={"time": "16:00"},
             parts={"boards": {"source": "auto", "years": 1, "datasets": names,
-                              "all_boards": full, "targets": {"concept": ["人工智能"]}}},
+                              "all_boards": full, "targets": {"ths_concept": ["人工智能"]}}},
         )
         plans.apply_parts(db, code, data)
 
     with cfg.db() as db:
-        update("base", ["行业成员", "概念成员"], ["行业成员"])
-        update("close", ["概念日线"], ["概念日线"])
-        update("capital", ["行业资金历史"], ["行业资金历史"])
-        update("close", ["概念日线"], [])
+        update("base", ["同花顺行业成员", "同花顺概念成员"], ["同花顺行业成员"])
+        update("close", ["同花顺概念日线"], ["同花顺概念日线"])
+        update("capital", ["同花顺行业快照"], ["同花顺行业快照"])
+        update("close", ["同花顺概念日线"], [])
         saved = db.execute("SELECT schedule_config FROM schedule_task WHERE code='boards'").fetchone()
         plan = saved["schedule_config"]["collection"]
-        assert universe.full_boards(plan) == {"行业成员", "行业资金历史"}
-        assert plan["targets"]["concept"] == ["人工智能"]
+        assert universe.full_boards(plan) == {"同花顺行业成员", "同花顺行业快照"}
+        assert plan["targets"]["ths_concept"] == ["人工智能"]

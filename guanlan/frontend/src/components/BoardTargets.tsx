@@ -25,7 +25,7 @@ interface Props {
 
 /** 每个数据集独立选择是否遍历目录。弹窗草稿只在确定时写回计划。 */
 export function BoardTargets(p: Props) {
-  const provider = p.dataset.startsWith("同花顺") ? "同花顺" : "东方财富";
+  const provider = "同花顺";
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<string[]>([]);

@@ -43,17 +43,17 @@ def enrich_watchlist(db: Connection, items: list[dict], today: date) -> None:
         )
 
     # 与股票信息使用相同的目录交集和逐板块最新日期，避免旧成员残留及港股误配。
-    for dataset, field in (("行业成员", "industries"), ("概念成员", "concepts")):
+    for dataset, field in (("同花顺行业成员", "industries"), ("同花顺概念成员", "concepts")):
         table = table_name(dataset)
         rows = db.execute(
             f"""WITH recent AS (
                   SELECT subject,max(business_date) AS day FROM "{table}"
-                  WHERE business_date<=%s GROUP BY subject
+                  WHERE provider='ths' AND business_date<=%s GROUP BY subject
                 )
                 SELECT DISTINCT a.symbol,t.subject FROM "{table}" t
                 JOIN recent r ON r.subject=t.subject AND r.day=t.business_date
                 JOIN a_share a ON split_part(a.symbol,'.',2)=lpad(t.record_id,6,'0')
-                WHERE a.symbol=ANY(%s) AND t.record_id ~ '^[0-9]{{1,6}}$'
+                WHERE t.provider='ths' AND a.symbol=ANY(%s) AND t.record_id ~ '^[0-9]{{1,6}}$'
                 ORDER BY a.symbol,t.subject""",
             (today, list(by_symbol)),
         )

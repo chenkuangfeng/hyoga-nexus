@@ -13,23 +13,18 @@ from . import licensed, tushare
 from .events import REPORTS, STOCK_FILTERS
 from .public_catalog import DATASETS, DEFAULTS, THS_DATASETS
 
-BOARD_KINDS = {n: d.scope for n, d in DATASETS.items() if d.scope in {"industry", "concept"}}
-
-# 线上固定上游。AKShare 仅作为东方财富成员、日线和资金接口的调用适配器。
-EASTMONEY_ROUTES = {
-    **dict.fromkeys(BOARD_KINDS, "akshare"),
-    **dict.fromkeys(("板块目录", "热门题材榜", "题材龙头", "六类池", "龙虎榜", "席位"), "eastmoney"),
-}
+# 龙虎榜、席位和六类池仍使用东财，板块与题材只走同花顺。
+EASTMONEY_ROUTES = dict.fromkeys(("六类池", "龙虎榜", "席位"), "eastmoney")
 
 THS_KINDS = {n: d.scope for n, d in THS_DATASETS.items() if d.scope.startswith("ths_")}
 GROUPS = {
     # 保留各数据集原本的主计划，扩展授权仅由全市场计划显式选择。
     "universe": "日线 复权因子 交易状态 估值 股本 指标 资金分档",
     "quotes": "行情快照",
-    "realtime": "行情快照 分钟 热榜 热门题材榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价",
-    "reference": "证券 日历 交易状态 股本 板块目录 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格",
+    "realtime": "行情快照 分钟 热榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价",
+    "reference": "证券 日历 交易状态 股本 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格",
     "prices": "日线 指数 复权因子 分钟 技术指标",
-    "flows": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易 筹码分布 题材龙头",
+    "flows": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易 筹码分布",
     "reports": "估值 指数估值 财报头 财报原项 利润表 资产负债表 现金流量表 指标 预告快报 分部经营",
     "events": "公司行动 事件索引 回购 股东机构 研报预测 调研 文件 股东户数 股份解禁 股份质押 股东增减持 风险事件",
     "macro": "利率曲线 宏观发布 汇率",
@@ -79,15 +74,12 @@ FEEDS = {
         "指数": "SH SZ HK",
         "复权因子": STOCK,
         "股本": ASHARE,
-        "板块目录": STOCK,
         "互联互通资格": "SH SZ HK",
         "市场汇总": ALL,
         "六类池": ASHARE,
         "龙虎榜": ASHARE,
         "席位": ASHARE,
         "热榜": ASHARE,
-        "热门题材榜": "SH",
-        "题材龙头": "SH",
         "资金分档": STOCK,
         "两融": STOCK,
         "南向汇总": "HK",
@@ -121,12 +113,9 @@ FEEDS = {
 DERIVED = {"技术指标", "筹码分布"}
 PUBLIC = {
     *(n for n, spec in DATASETS.items() if spec.scope != "stock"),
-    "热门题材榜",
-    "题材龙头",
     *(REPORTS.keys() - STOCK_FILTERS.keys()),
     "证券",
     "日历",
-    "板块目录",
     "历史成分",
     "互联互通资格",
     "指数",
@@ -175,7 +164,7 @@ class Rule(BaseModel, extra="forbid"):
     pick_days: int = Field(default=5, strict=True, ge=1, exclude=True)
     years: int | None = Field(default=None, strict=True, ge=1, le=10)
     source: str | None = None
-    kind: Literal["行业成员", "概念成员"] = "行业成员"
+    kind: Literal["同花顺行业成员", "同花顺概念成员"] = "同花顺行业成员"
     board: str = Field(default="", max_length=32)
     stocks: list[str] = Field(default_factory=list, max_length=500)
 
@@ -189,7 +178,6 @@ class Selection(TaskScope, extra="forbid"):
         default_factory=list, max_length=3
     )
     all_boards: list[str] = Field(default_factory=list, max_length=12)
-    all_members: bool = Field(default=False, strict=True)
     targets: dict[str, list[str]] = Field(default_factory=dict)
     retries: int = Field(default=1, strict=True, ge=0, le=3)
     retry_delay: int = Field(default=2, strict=True, ge=1, le=30)
@@ -203,15 +191,10 @@ class Selection(TaskScope, extra="forbid"):
         if len(set(self.all_boards)) != len(self.all_boards):
             raise ValueError("invalid_input")
         full = set(self.all_boards)
-        if self.all_members:
-            full.update(ds for ds in self.datasets if ds in BOARD_KINDS and ds.endswith("成员"))
         for ds in full:
             rule = self.rules.get(ds)
             provider = (rule and rule.source) or self.source
-            if ds not in self.datasets or not (
-                (ds in BOARD_KINDS and provider in ("auto", "akshare"))
-                or (ds in THS_KINDS and provider in ("auto", "ths"))
-            ):
+            if ds not in self.datasets or ds not in THS_KINDS or provider not in ("auto", "ths"):
                 raise ValueError("invalid_input")
         for ds, rule in self.rules.items():
             provider = rule.source or self.source
@@ -235,7 +218,7 @@ class Selection(TaskScope, extra="forbid"):
             TaskScope(years=1, symbols=rule.stocks)
         for kind, items in self.targets.items():
             pattern = r"[0-9]{6}" if kind in ("index", "fund", "bond") else r"[一-鿿a-zA-Z0-9 +&()（）.-]{1,32}"
-            if kind in ("industry", "concept", "ths_industry", "ths_concept"):
+            if kind in ("ths_industry", "ths_concept"):
                 pattern = r"[一-鿿a-zA-Z0-9Ⅰ-Ⅻ +&()（）._/-]{1,32}"
             if kind not in DEFAULTS or not 1 <= len(items) <= 20 or any(
                 not t.strip() or not re.fullmatch(pattern, t) for t in items
@@ -271,7 +254,9 @@ class Selection(TaskScope, extra="forbid"):
 
 def markets(provider: str, ds: str) -> list[str]:
     """本地文件也按数据字典区分 A 股和港股特有项目。"""
-    if ds in THS_DATASETS and provider not in ("auto", "ths", "csv"):
+    if ds not in OWNER:
+        return []
+    if ds in THS_DATASETS and provider not in ("auto", "ths"):
         return []
     if ds in EASTMONEY_ROUTES and provider not in ("auto", "csv", EASTMONEY_ROUTES[ds]):
         return []

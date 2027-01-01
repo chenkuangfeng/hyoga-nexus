@@ -1,7 +1,7 @@
 """公开来源的 SDK 参数、交易日、任务范围与授权浏览回归。"""
 
 import inspect
-from datetime import date, datetime
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,7 +11,6 @@ from guanlan.collection import public
 from guanlan.collection.catalog import OWNER, PUBLIC, SCHEMA, Selection, markets
 from guanlan.collection.engine import normalize
 from guanlan.collection.public_catalog import DATASETS
-from guanlan.market.windows import ZONE
 
 DAY = date(2026, 6, 30)
 
@@ -20,7 +19,7 @@ def test_catalog_sdk_contract():
     """全部入口均可绑定锁定版 SDK，字典与投影名称一一对应。"""
     import akshare
 
-    assert len(DATASETS) == 55
+    assert len(DATASETS) == 48
     for name, spec in DATASETS.items():
         assert OWNER[name] == spec.group
         assert (name in PUBLIC) == (spec.scope != "stock")
@@ -98,29 +97,22 @@ def test_public_scope():
 def test_public_schedule(cfg, monkeypatch):
     """计划范围驱动真实队列、写入与浏览，同一板块日期重复运行幂等。"""
 
-    def sdk(call, name, params):
-        assert name == "行业日线"
-        assert [p["symbol"] for p in params] == ["电池", "银行"]
-        for i in range(2):
-            yield (
-                i,
-                {
-                    "日期": str(datetime.now(ZONE).date()),
-                    "收盘": 12.34,
-                    "额外字段": "原值",
-                },
-            )
+    from guanlan.collection import ths_boards
 
-    monkeypatch.setattr(public, "sdk", sdk)
+    def extract(call, ds, start, end, cache, symbols=()):
+        for subject in cache["targets"]["ths_industry"]:
+            yield public.map_row(ds, subject, end, {"日期":str(end),"收盘":12.34})
+
+    monkeypatch.setattr(ths_boards, "extract", extract)
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
         client.headers["X-Guanlan"] = "1"
         assert client.post("login", json={"password": "test-password"}).is_success
         path = "schedules/boards"
         plan = {
             "source": "auto",
-            "datasets": ["行业日线"],
+            "datasets": ["同花顺行业日线"],
             "years": 1,
-            "targets": {"industry": ["电池", "银行"]},
+            "targets": {"ths_industry": ["电池", "银行"]},
         }
         assert client.patch(path, json={"collection": plan}).is_success
         for i in range(2):
@@ -130,15 +122,15 @@ def test_public_schedule(cfg, monkeypatch):
             assert jobs.run_one(cfg)
             log = client.get(path + "/logs").json()[0]
             assert log["state"] == "succeeded", log
-            result = client.get("datasets/行业日线").json()
+            result = client.get("datasets/同花顺行业日线").json()
             assert result["total"] == 2
             assert result["rows"][0]["body"]["closing"] == "12.34"
-        plan["targets"]["industry"] = ["银行"]
+        plan["targets"]["ths_industry"] = ["银行"]
         assert client.patch(path, json={"collection": plan}).is_success
-        result = client.get("datasets/行业日线").json()
+        result = client.get("datasets/同花顺行业日线").json()
         assert result["total"] == 1 and result["rows"][0]["body"]["subject"] == "银行"
 
-        coverage = client.get("datasets/行业日线/coverage").json()
+        coverage = client.get("datasets/同花顺行业日线/coverage").json()
         assert coverage["rows"][0]["records"] == 1
         assert client.put(
             "research/options", json={"disabled": ["eastmoney", "ths"]}

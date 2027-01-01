@@ -6,7 +6,7 @@
 |---|---|---|
 | daily_data、intraday_bars、realtime_quote | 日线、盘中柱、实时报价 | 日线、分钟、行情快照分开。保留源时间、成交量单位、复权和币种 |
 | chip_distribution | 获利比例、平均成本、成本区间 | 保留量价、换手分母和股本变动，按算法版本计算筹码 |
-| stock_name、belong_boards | 名称、所属板块 | 证券、代码沿革、板块目录、历史成分，保留失效记录 |
+| stock_name、belong_boards | 名称、所属板块 | 证券、代码沿革、同花顺板块目录及行业概念成员，保留失效记录 |
 | main_indices、market_stats | 主要指数及市场汇总 | 指数收益类型、成分、汇总样本范围与覆盖率 |
 | fundamental_context | 估值、增长、业绩、机构、资金、龙虎榜、板块及覆盖状态 | 保留财报头、原始科目与三表、每版披露和入库时间，按截止日期重建 |
 | capital_flow_context、dragon_tiger_context | 资金摘要、近期上榜标记 | 分档资金、上榜事件和双侧席位明细，单独标记事后收益 |

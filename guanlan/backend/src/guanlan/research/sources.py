@@ -22,8 +22,6 @@ def allowed(db, source: str, dataset: str | None = None) -> bool:
             "转债正股比价",
             "转债价值序列",
             "全市场资金流",
-            "行业资金历史",
-            "概念资金历史",
         }:
             return "eastmoney" not in disabled
     return True

@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
+from ..collection.public_catalog import THS_DATASETS
 from ..collection.query import browse_scope
 from ..collection.tables import table_name
 from ..market.windows import ZONE
@@ -48,6 +49,8 @@ class Source:
             return []
         table = table_name(ds)
         conditions = ["market=%s", "business_date BETWEEN %s AND %s"]
+        if ds in THS_DATASETS:
+            conditions.append("provider='ths'")
         args = [exchange, scope["lo"], scope["hi"]]
         for column, key in (("symbol", "symbols"), ("subject", "subjects")):
             if scope[key]:
@@ -63,6 +66,30 @@ class Source:
                 "from": rows[0]["business_date"],
                 "to": rows[-1]["business_date"],
             }
+        return rows
+
+    def classified_pools(self, *, start=None, at=None):
+        """六类池只提供行情。同日同股仅展示唯一可确认的同花顺行业与概念。"""
+        rows = self.read("六类池", start=start)
+        if not rows:
+            return rows
+        for kind, key in (("行业", "industry"), ("概念", "theme")):
+            labels = defaultdict(set)
+            for member in self.read(
+                f"同花顺{kind}成员",
+                market="SH",
+                start=start,
+                fields="business_date,provider,stock_code,subject,updated_at",
+            ):
+                if at is None or member["updated_at"] <= at:
+                    labels[member["business_date"], member["stock_code"]].add(
+                        member["subject"]
+                    )
+            for row in rows:
+                names = labels.get(
+                    (row["business_date"], row["security_id"][3:]), set()
+                )
+                row[key] = next(iter(names)) if len(names) == 1 else None
         return rows
 
     def universe(self, days):
@@ -143,7 +170,9 @@ class Source:
         result = defaultdict(dict)
         previous = dict(zip(self.days[1:], self.days[:-1], strict=True))
         fields = "opening,closing,high,low,volume,amount,turnover,previous_close,reference_price,change_pct"
-        for r in self.facts("日线", symbols, start or self.days[-61:][0], fields, full=full):
+        for r in self.facts(
+            "日线", symbols, start or self.days[-61:][0], fields, full=full
+        ):
             if not (r["volume"] or 0) > 0 or r["day"] not in self.days:
                 continue
             ref = r["reference_price"] or r["previous_close"]

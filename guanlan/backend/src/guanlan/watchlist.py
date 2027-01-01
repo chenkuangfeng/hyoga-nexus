@@ -389,8 +389,8 @@ def _latest_dataset_rows(
     # 公开板块表按板块采集，成员代码保存在 record_id，不能按证券列过滤。
     predicate, key = "symbol = %s", symbol
     order = "business_date DESC, id DESC"
-    if dataset in ("行业成员", "概念成员"):
-        predicate, key = "record_id = %s", symbol.split(".")[1]
+    if dataset in ("同花顺行业成员", "同花顺概念成员"):
+        predicate, key = "provider='ths' AND record_id = %s", symbol.split(".")[1]
     elif dataset == "分钟":
         order = "end_at DESC, id DESC"
     elif dataset == "港股分钟":
@@ -518,27 +518,27 @@ def _stock_heat(db: Connection, symbol: str) -> dict:
         (f"eastmoney_hot_{market}", today, symbol),
     ).fetchone()
     day = db.execute(
-        "SELECT max(business_date) AS day FROM theme_rank WHERE business_date <= %s",
-        (today,),
+        """SELECT max(business_date) AS day FROM public_ths_concept_snapshot
+           WHERE provider='ths' AND business_date <= %s""", (today,),
     ).fetchone()["day"]
-    # 每个概念独立更新，不能用所有概念的最大日期，也不能先按股票过滤再取最新。
+    # 先取每板最新名单，再匹配个股。仅按名称和详情代码共同关联原始涨幅排名。
     concepts = db.execute(
         """WITH recent AS (
                SELECT subject, max(business_date) AS day
-               FROM public_stock_board_concept_cons_em
-               WHERE business_date <= %s GROUP BY subject),
-           memberships AS (
-               SELECT DISTINCT r.subject, r.day FROM recent r
-               JOIN public_stock_board_concept_cons_em m
-                 ON m.subject = r.subject AND m.business_date = r.day
-               WHERE m.record_id ~ '^[0-9]{1,6}$' AND lpad(m.record_id,6,'0') = %s)
-           SELECT coalesce(t.theme_name, m.subject) AS name, max(m.day) AS member_day,
-                  t.heat_rank AS rank, t.change_ratio
-           FROM memberships m LEFT JOIN theme_rank t
-             ON t.business_date = %s AND m.subject IN (t.theme_id,t.theme_name)
-           GROUP BY 1, t.heat_rank, t.change_ratio
-           ORDER BY t.heat_rank NULLS LAST, 1""",
-        (today, code, day),
+               FROM public_ths_concept_members
+               WHERE provider='ths' AND business_date <= %s GROUP BY subject)
+           SELECT m.subject AS name, r.day AS member_day,
+                  CASE WHEN t.gain_rank ~ '^[0-9]+/[0-9]+$'
+                       THEN split_part(t.gain_rank,'/',1)::integer END AS rank,
+                  t.change_pct / 100 AS change_ratio
+           FROM recent r JOIN public_ths_concept_members m
+             ON m.subject=r.subject AND m.business_date=r.day
+           LEFT JOIN public_ths_concept_snapshot t
+             ON t.provider='ths' AND t.business_date=%s
+             AND t.subject=m.subject AND t.board_code=m.board_code
+           WHERE m.provider='ths' AND m.stock_code=%s
+           ORDER BY rank NULLS LAST, name""",
+        (today, day, code),
     ).fetchall()
     return {"popularity": rank, "theme_day": day, "concepts": concepts}
 
@@ -646,7 +646,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
     if minutes:
         minutes = [r for r in minutes if r["business_date"] == minutes[0]["business_date"]]
     if not sym.startswith("HK."):
-        for dataset in ("行业成员", "概念成员"):
+        for dataset in ("同花顺行业成员", "同花顺概念成员"):
             events[dataset] = _latest_dataset_rows(db, sym, dataset, limit=80)
 
     # 统计每个独立业务表的真实覆盖
