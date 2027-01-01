@@ -1,5 +1,7 @@
 # 观澜工作台设计
 
+[前端代码规范](design/frontend.md)统一列表与详情的标题、操作位置、筛选行为、响应式布局和评审核对项。
+
 ## 已实现的独立基础
 
 - backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe、browser 与 quant 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。

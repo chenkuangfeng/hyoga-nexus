@@ -2,6 +2,8 @@
 
 本文适用于 `apps/web` 的页面、组件、路由、状态管理和 API 接入。项目总约束见根目录 [AGENTS.md](../../AGENTS.md)。
 
+`guanlan/frontend` 为独立的 React 与 Ant Design 工作台，界面开发和评审遵循[观澜前端代码规范](../../guanlan/docs/design/frontend.md)。下文的 Vue、TDesign 和构建约定仅适用于 `apps/web`。
+
 ## 技术栈与组织
 
 - 使用 Vue 3、TypeScript、TDesign（`tdesign-vue-next`）、pinia、vue-router、vue-i18n、axios 和 Vite 工具链，与 WeKnora 前端一致（2026-11-03 确认）。新组件优先使用 `<script setup lang="ts">` 与 Composition API；避免无必要引入第二套组件库或状态方案。
