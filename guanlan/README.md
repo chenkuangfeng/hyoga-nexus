@@ -120,7 +120,7 @@ HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 
 升级到迁移 042 后，先在「基础数据」采集证券、日历和板块目录，再配置[全市场行情](docs/design/grouped-collection.md#全市场行情)。在「计划任务」点击「立即执行」即可[按配置范围自动查缺](docs/design/incremental-collection.md)。定时执行遵循相同规则。按需勾选交易状态、估值、股本、指标和资金分档。要按板块筛选，可在「基础数据」勾选行业成员或概念成员并开启「全部目录成员」。条件选股切换至「全市场 A 股」即可使用本地名录。
 
-[分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。单表管理六个采集计划。左侧[游资分析](docs/design/dragon.md)提供龙虎榜总览和游资看板。迁移 048 增加[同花顺免费板块](docs/design/ths-boards.md)。采集提供 101 项来源采集和两项本地计算，自选技术指标与全市场自动计算共用评分服务，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
+[分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。单表管理六个采集计划。左侧[游资分析](docs/design/dragon.md)提供龙虎榜总览和游资看板。迁移 048、049 增加[同花顺免费板块](docs/design/ths-boards.md)。采集提供 103 项来源采集和两项本地计算，自选技术指标与全市场自动计算共用评分服务，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
 
 已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到最新版本（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。本机 Compose 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
 

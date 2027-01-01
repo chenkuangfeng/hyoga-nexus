@@ -113,6 +113,37 @@ def test_legacy_full_members_requires_eastmoney():
         Selection(source="ths", years=1, datasets=["行业成员"], all_members=True)
 
 
+def fund_page(count=50):
+    """构造净额与逐项舍入差值不同的即时榜。"""
+    header = "序号 行业 行业指数 涨跌幅 流入资金(亿) 流出资金(亿) 净额(亿) 公司家数 领涨股 涨跌幅 当前价(元)"
+    html = '<a class="cur J-board-item">即时</a><span class="page_info">1/8</span><table class="J-ajax-table"><thead><tr>'
+    html += "".join(f"<th>{v}</th>" for v in header.split()) + "</tr></thead><tbody>"
+    for i in range(count):
+        name = f"板块{i}" if i else "绿色电力"
+        board = (
+            f'<a href="https://q.10jqka.com.cn/gn/detail/code/{308760 + i}/">{name}</a>'
+        )
+        leader = '<a href="https://stockpage.10jqka.com.cn/600519/">测试</a>'
+        cells = [i + 1, board, 110, "2%", 547.79, 440.68, 107.10, 20, leader, "3%", 15]
+        html += "<tr>" + "".join(f"<td>{v}</td>" for v in cells) + "</tr>"
+    return (html + "</tbody></table>").encode("gb18030")
+
+
+def test_fund_incomplete():
+    from guanlan.collection.ths_funds import first_page
+
+    for content in (
+        fund_page(49),
+        fund_page().replace(b"308761", b"308760"),
+        fund_page().replace(b"1/8", b"2/8"),
+    ):
+        with pytest.raises(ValueError):
+            first_page(
+                lambda *a, content=content, **kw: httpx.Response(200, content=content),
+                "同花顺概念资金首页",
+            )
+
+
 def test_ths_pipeline(cfg, monkeypatch):
     """真实任务、迁移与 API。隔离数据，快照绝不向过去填充，重采替换退榜成员。"""
     from datetime import timedelta
@@ -127,7 +158,9 @@ def test_ths_pipeline(cfg, monkeypatch):
     count = 2
 
     def request(self, method, url, **kw):
-        if "stockpage" in url:
+        if "/funds/gnzjl/" in url:
+            content = fund_page()
+        elif "stockpage" in url:
             html = '<html><head><meta charset="utf-8"><title>测试(600519)</title></head><body><dl><dt>涉及概念：</dt><dd title="绿色电力，未收录">绿色...</dd></dl></body></html>'
             content = html.encode()
         elif "/thshy/" in url:
@@ -150,6 +183,13 @@ def test_ths_pipeline(cfg, monkeypatch):
     monkeypatch.setattr(engine.CollectionClient, "request", request)
     monkeypatch.setattr(engine, "reserve", lambda *_: True)
     with cfg.db() as db:
+        schedules.update_task(
+            db,
+            "flows",
+            collection=Selection(
+                source="auto", years=1, datasets=["同花顺概念资金首页"]
+            ),
+        )
         schedules.update_task(
             db,
             "reference",
@@ -195,6 +235,10 @@ def test_ths_pipeline(cfg, monkeypatch):
         assert client.get(path + str(now.date() - timedelta(days=1))).json() == []
         rows = client.get(path + str(now.date())).json()
         assert len(rows) == 2, rows
+        assert (
+            float(rows[0]["flow_net_yi"]) == 107.10 and rows[1]["flow_net_yi"] is None
+        )
+        assert rows[0]["flow_leader"] == "测试"
         assert rows[0]["gain_rank"] == "20/390" and rows[0]["net_yi"] == 0
         assert (
             rows[0]["rising"] == 13

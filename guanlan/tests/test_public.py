@@ -20,7 +20,7 @@ def test_catalog_sdk_contract():
     """全部入口均可绑定锁定版 SDK，字典与投影名称一一对应。"""
     import akshare
 
-    assert len(DATASETS) == 53
+    assert len(DATASETS) == 55
     for name, spec in DATASETS.items():
         assert OWNER[name] == spec.group
         assert (name in PUBLIC) == (spec.scope != "stock")

@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 
 from ..market.windows import ZONE
 from . import public, ths_observations
-from .public_catalog import DATASETS, DEFAULTS
+from .public_catalog import DATASETS, DEFAULTS, THS_FLOWS
 
 ROOT = "https://q.10jqka.com.cn/"
 KINDS = {"industry": ("thshy", "881121"), "concept": ("gn", "308760")}
@@ -202,6 +202,12 @@ def extract(call, ds, start, end, cache, symbols=()):
     spec = DATASETS[ds]
     if spec.day == "-" and end != datetime.now(ZONE).date():
         raise ValueError("invalid_period")
+    if ds in THS_FLOWS:
+        from .ths_funds import first_page
+
+        for row in first_page(call, ds):
+            yield public.map_row(ds, "即时首页", end, row)
+        return
     if ds == "同花顺板块目录":
         for kind in KINDS:
             for name, code in _directory(call, kind, cache).items():

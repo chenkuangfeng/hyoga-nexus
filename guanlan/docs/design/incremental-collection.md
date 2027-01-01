@@ -1,6 +1,6 @@
 # 计划自动查缺
 
-十三组计划共用[采集引擎](../../backend/src/guanlan/collection/engine.py)。[策略表](../../backend/src/guanlan/collection/tables.py)覆盖 113 个数据集，新增数据集必须指定策略。水位用于计算后续请求范围，实际覆盖以入库事实为准。
+十三组计划共用[采集引擎](../../backend/src/guanlan/collection/engine.py)。[策略表](../../backend/src/guanlan/collection/tables.py)覆盖 115 个数据集，新增数据集必须指定策略。水位用于计算后续请求范围，实际覆盖以入库事实为准。
 
 ## 计划任务 → 立即执行
 

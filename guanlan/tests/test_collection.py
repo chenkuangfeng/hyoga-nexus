@@ -109,7 +109,7 @@ def test_protocols():
         row = next(func(lambda *a, data=data, **k: response(data), "利润表", *args))
         assert row["revenue"] == 100 and row["report_id"] == "SH.600519/2025-12-31"
 
-    assert len(OWNER) == 113
+    assert len(OWNER) == 115
     for ds in OWNER:
         assert set(SCHEMA[ds]["keys"]) <= set(SCHEMA[ds]["fields"]) | {"adjust"}
 
@@ -299,7 +299,7 @@ def test_upgrade_keeps_settings(cfg):
 
 
 def test_all_dictionary_keys(cfg, browser, tmp_path):
-    """所有 113 项用最小 CSV 经过计划、队列、落库和授权查询。"""
+    """所有 115 项用最小 CSV 经过计划、队列、落库和授权查询。"""
     import csv
 
     cfg.inbox = str(tmp_path)
@@ -802,7 +802,7 @@ def test_adjust_factor_catalog_and_prices():
     choices = query.catalog()
     assert "日历" in choices["online_groups"]["reference"]
     assert "复权因子" in choices["online_groups"]["prices"]
-    assert len(set().union(*choices["online_groups"].values())) == 103
+    assert len(set().union(*choices["online_groups"].values())) == 105
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]

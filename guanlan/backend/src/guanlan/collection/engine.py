@@ -39,8 +39,8 @@ from . import (
     universe,
 )
 from .catalog import (
-    EASTMONEY_ROUTES,
     DERIVED,
+    EASTMONEY_ROUTES,
     OWNER,
     OWNERS,
     SCHEMA,
@@ -869,8 +869,14 @@ def store(db, task, ds, market, source, rows, *, changes=None):
             replace=source != "csv" and (ds in DERIVED or ds == "交易状态"),
         )
 
-    # 同一日的完整名单可能有删除项。只有完整解析后的单板批次才能替换。
-    if source == "ths" and ds in ("同花顺行业成员", "同花顺概念成员", "同花顺板块目录"):
+    # 同一日的完整名单可能有删除项。仅在名单或资金首页完整解析后替换。
+    if source == "ths" and ds in (
+        "同花顺行业成员",
+        "同花顺概念成员",
+        "同花顺板块目录",
+        "同花顺行业资金首页",
+        "同花顺概念资金首页",
+    ):
         subjects = sorted({r["subject"] for r in payload_rows})
         db.execute(
             f"""DELETE FROM "{tbl}" WHERE market=%s AND business_date=%s

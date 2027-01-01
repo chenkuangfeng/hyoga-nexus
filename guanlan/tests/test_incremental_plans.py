@@ -25,7 +25,7 @@ def run(cfg, code, key, now=NOW):
 
 
 def test_every_plan_has_incremental_policy():
-    assert len(GROUPS) == 13 and len(OWNER) == 113
+    assert len(GROUPS) == 13 and len(OWNER) == 115
     assert set(INCREMENTAL_STRATEGY) == set(OWNER)
     for ds, strategy in INCREMENTAL_STRATEGY.items():
         if strategy == "period_upsert":

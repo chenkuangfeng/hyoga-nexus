@@ -10,6 +10,10 @@ type Board = {
   quote_code: string | null;
   change_pct: number | null;
   gain_rank: string | null;
+  inflow_yi: number | null;
+  outflow_yi: number | null;
+  flow_net_yi: number | null;
+  flow_leader: string | null;
   net_yi: number | null;
   amount_yi: number | null;
   rising: number | null;
@@ -57,7 +61,7 @@ export function BoardEvidence({
             key={day + symbol}
             rowKey={(r) => r.kind + r.name}
             size="small"
-            scroll={{ x: 880 }}
+            scroll={{ x: 1430 }}
             pagination={{
               pageSize: 6,
               hideOnSinglePage: true,
@@ -91,7 +95,7 @@ export function BoardEvidence({
                 render: value,
               },
               {
-                title: "净流入（亿）",
+                title: "详情净流入（亿）",
                 align: "right",
                 dataIndex: "net_yi",
                 render: value,
@@ -107,11 +111,23 @@ export function BoardEvidence({
                 align: "right",
                 render: (_, r) => value(r.rising) + " / " + value(r.falling),
               },
-              { title: "领涨股", dataIndex: "leader", render: value },
+              {
+                title: "资金榜流入 / 流出（亿）",
+                align: "right",
+                render: (_, r) => value(r.inflow_yi) + " / " + value(r.outflow_yi),
+              },
+              {
+                title: "资金榜净额（亿）",
+                align: "right",
+                dataIndex: "flow_net_yi",
+                render: value,
+              },
+              { title: "资金榜领涨股", dataIndex: "flow_leader", render: value },
+              { title: "行业页领涨股", dataIndex: "leader", render: value },
             ]}
           />
           <Typography.Text type="secondary">
-            按披露日保存网页快照，来源未标明资金交易日。缺少同日快照的指标显示为“—”。
+            按披露日保存网页快照，来源未标明资金交易日。即时资金榜仅覆盖首页 50 行，净额与详情净流入分别取自原页面。缺失值显示为“—”。
           </Typography.Text>
         </>
       )}

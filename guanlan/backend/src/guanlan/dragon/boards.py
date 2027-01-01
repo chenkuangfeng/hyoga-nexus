@@ -60,15 +60,33 @@ def board_evidence(db: Connection, symbol: str, day: date) -> list[dict]:
                 (day, list(boards), allowed, allowed),
             )
         }
+        funds = "同花顺" + kind + "资金首页"
+        flows = {}
+        if subjects(funds) != []:
+            flows = {
+                (row["name"], row["board_code"]): row
+                for row in db.execute(
+                    f"""SELECT name,board_code,inflow_yi,outflow_yi,flow_net_yi,leader
+                        FROM {table_name(funds)}
+                        WHERE market='SH' AND provider='ths' AND business_date=%s
+                        AND subject='即时首页' AND name=ANY(%s)""",
+                    (day, list(boards)),
+                )
+            }
         for name, code in sorted(
             boards.items(), key=lambda pair: (pair not in quotes, pair[0])
         ):
+            flow = flows.get((name, code), {})
             quote = quotes.get((name, code), {})
             result.append(
                 dict(
                     kind=kind,
                     name=name,
                     code=code,
+                    inflow_yi=flow.get("inflow_yi"),
+                    outflow_yi=flow.get("outflow_yi"),
+                    flow_net_yi=flow.get("flow_net_yi"),
+                    flow_leader=flow.get("leader"),
                     **{
                         key: quote.get(key)
                         for key in (

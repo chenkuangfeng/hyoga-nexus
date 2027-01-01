@@ -15,7 +15,36 @@ class Dataset(NamedTuple):
     columns: tuple[str, ...]
 
 
+THS_FLOWS = {
+    f"同花顺{kind}资金首页": Dataset(
+        "flows",
+        "SH",
+        "public",
+        "-",
+        "详情代码",
+        f"ths_{slug}_flow_page",
+        (
+            "详情代码",
+            "板块名称",
+            "序号",
+            "页码",
+            "指数点位",
+            "涨跌幅",
+            "流入资金(亿)",
+            "流出资金(亿)",
+            "净额(亿)",
+            "公司家数",
+            "领涨股",
+            "领涨代码",
+            "领涨股涨跌幅",
+            "当前价(元)",
+        ),
+    )
+    for kind, slug in (("行业", "industry"), ("概念", "concept"))
+}
+
 THS_DATASETS = {
+    **THS_FLOWS,
     "同花顺板块目录": Dataset(
         "reference",
         "SH",
