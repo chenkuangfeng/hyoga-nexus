@@ -46,8 +46,8 @@ def test_selection_without_markets_and_symbols():
     # 「分钟」允许同时在「实时与盘中」和「日线与分钟」两边配置，由用户自主决定
     assert OWNERS["分钟"] == {"realtime", "prices"}
 
-    # 105 张独立表映射完整且每张表可生成合法 DDL
-    assert len(DATASET_TABLES) == 105 and len(set(DATASET_TABLES.values())) == 105
+    # 113 张独立表映射完整且每张表可生成合法 DDL
+    assert len(DATASET_TABLES) == 113 and len(set(DATASET_TABLES.values())) == 113
     for ds in DATASET_TABLES:
         if ds != "日线":
             ddl = create_table_ddl(ds)
@@ -65,7 +65,7 @@ def test_selection_without_markets_and_symbols():
     assert Selection(source="auto", datasets=["宏观发布"], years=3).markets == []
     online_count = sum(1 for ds in OWNER if markets("auto", ds))
     offline_only = sorted(ds for ds in OWNER if not markets("auto", ds))
-    assert online_count == 95
+    assert online_count == 103
     assert offline_only == [
         "交易时段状态",
         "交易规则",

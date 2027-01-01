@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from ..market.providers.bse import history_start
 from ..market.windows import start_date
-from .catalog import BOARD_KINDS, available_markets
+from .catalog import BOARD_KINDS, THS_KINDS, available_markets
 from .status import suspensions
 
 
@@ -218,6 +218,18 @@ def full_boards(selection):
 def directory(db, selection, end):
     """冻结最新东财目录，兼容未标注分类体系的本地导入。"""
     result = {}
+    for dataset, scope in THS_KINDS.items():
+        if dataset not in selection["datasets"]:
+            continue
+        rows = db.execute(
+            """SELECT name FROM public_ths_directory
+               WHERE provider='ths' AND board_type=%s AND business_date=(
+                 SELECT max(business_date) FROM public_ths_directory
+                 WHERE provider='ths' AND business_date<=%s)
+               GROUP BY name HAVING count(DISTINCT board_code)=1 ORDER BY name""",
+            (scope.removeprefix("ths_"), end),
+        )
+        result[dataset] = [r["name"] for r in rows]
     for dataset, kind in BOARD_KINDS.items():
         if dataset not in selection["datasets"]:
             continue

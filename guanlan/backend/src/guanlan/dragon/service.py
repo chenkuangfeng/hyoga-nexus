@@ -66,6 +66,16 @@ def router(authenticated, cfg: Settings) -> APIRouter:
     """个人登录后可回放或读取已发布报告；模型解释仅连接本机。"""
     api = APIRouter(prefix="/api/v1/dragon")
 
+    @api.get("/boards")
+    def boards(symbol: str, day: date, db: Connection = authenticated):
+        """查询沪深上榜股指定日期的同花顺板块观测。"""
+        from .boards import board_evidence
+        from ..watchlist import is_valid_symbol
+
+        if not is_valid_symbol(symbol) or not symbol.startswith(("SH.", "SZ.")):
+            raise HTTPException(422, "invalid_input")
+        return board_evidence(db, symbol, day)
+
     @api.get("/following")
     def following(db:Connection=authenticated):
         """关注与样本期独立，历史上暂缺的席位仍能取消。"""

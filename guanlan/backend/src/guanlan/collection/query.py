@@ -44,7 +44,7 @@ def catalog(db=None):
     if db is not None:
         # 两类目录可能在不同日期更新，缺少一类不影响另一类。
         end = datetime.now(ZONE).date()
-        for name, kind in universe.MEMBERS.items():
+        for name, kind in {**universe.MEMBERS, "同花顺行业成员": "ths_industry", "同花顺概念成员": "ths_concept"}.items():
             choices[kind] = universe.directory(db, {"datasets": [name]}, end).get(name, [])
 
     return {

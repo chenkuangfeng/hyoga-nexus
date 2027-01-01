@@ -168,26 +168,23 @@ def _freeze_members(db: Connection, task: dict) -> None:
     """在首次领取时固定同批目录结果。租约接管复用原名单，目录失败不回退到示例。"""
     payload = task["payload"]
     parent = db.execute(
-        "SELECT state,result FROM job WHERE id=%s AND schedule_code='reference'",
+        "SELECT state,result,payload FROM job WHERE id=%s AND schedule_code='reference'",
         (payload["directory_job"],),
     ).fetchone()
-    records = (
-        [r for r in (parent["result"] or []) if r.get("dataset") == "板块目录"]
-        if parent
-        else []
-    )
-    ready = (
-        parent
-        and parent["state"] in ("succeeded", "partial")
-        and records
-        and not any(r.get("error") for r in records)
-    )
-    members = universe.full_boards(payload["selection"])
+
+    def names(ds):
+        # 两个平台分别判断前置结果，失败不能借用另一个平台的目录。
+        directory = "同花顺板块目录" if ds in universe.THS_KINDS else "板块目录"
+        if not parent:
+            return []
+        if directory in parent["payload"]["selection"]["datasets"]:
+            rows = [r for r in parent["result"] or [] if r.get("dataset") == directory]
+            if not rows or parent["state"] not in ("succeeded", "partial") or any(r.get("error") for r in rows):
+                return []
+        return universe.directory(db, {"datasets": [ds]}, end).get(ds, [])
+
     end = date.fromisoformat(payload["end"])
-    payload["member_targets"] = {
-        ds: universe.directory(db, {"datasets": [ds]}, end).get(ds, []) if ready else []
-        for ds in members
-    }
+    payload["member_targets"] = {ds: names(ds) for ds in universe.full_boards(payload["selection"])}
     db.execute("UPDATE job SET payload=%s WHERE id=%s", (Jsonb(payload), task["id"]))
 
 

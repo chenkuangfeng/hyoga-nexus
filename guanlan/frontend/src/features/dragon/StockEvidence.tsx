@@ -11,6 +11,7 @@ import {
 } from "antd";
 import { useState } from "react";
 import { usePanel, type RecordSeat } from "../overview/data";
+import { BoardEvidence } from "./BoardEvidence";
 import { percent } from "./Performance";
 
 export const amount = (v: number | null) =>
@@ -197,6 +198,7 @@ export function StockEvidence({
           />
           <Tag>{summary}</Tag>
         </Flex>
+        <BoardEvidence symbol={symbol} day={day} />
         {query.error ? (
           <Alert
             type="error"

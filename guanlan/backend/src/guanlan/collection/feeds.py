@@ -707,10 +707,12 @@ def sina(call, ds, market, symbols, start, end, cache):
 
 def ths(call, ds, market, symbols, start, end, cache):
     """同花顺板块按独立主体保存，财务矩阵按报告期转行。"""
-    if ds in ("板块目录", "行业成员", "概念成员", "行业日线", "概念日线"):
+    from .public_catalog import THS_DATASETS
+
+    if ds in THS_DATASETS:
         from . import ths_boards
 
-        yield from ths_boards.extract(call, ds, start, end, cache)
+        yield from ths_boards.extract(call, ds, start, end, cache, symbols)
         return
     for symbol in symbols:
         code = symbol.split(".")[1]

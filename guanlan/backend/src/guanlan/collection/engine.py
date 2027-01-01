@@ -869,6 +869,15 @@ def store(db, task, ds, market, source, rows, *, changes=None):
             replace=source != "csv" and (ds in DERIVED or ds == "交易状态"),
         )
 
+    # 同一日的完整名单可能有删除项。只有完整解析后的单板批次才能替换。
+    if source == "ths" and ds in ("同花顺行业成员", "同花顺概念成员", "同花顺板块目录"):
+        subjects = sorted({r["subject"] for r in payload_rows})
+        db.execute(
+            f"""DELETE FROM "{tbl}" WHERE market=%s AND business_date=%s
+                AND provider='ths' AND subject=ANY(%s) AND NOT (identity_key=ANY(%s))""",
+            (market, payload_rows[0]["_d"], subjects, [r["_k"] for r in payload_rows]),
+        )
+
     recordset_defs = ", ".join(
         [
             "_k text",
@@ -905,7 +914,7 @@ def store(db, task, ds, market, source, rows, *, changes=None):
         ]
     )
     # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
-    replace_row = ds in ("行情快照", "日历", "市场汇总", "六类池") or (
+    replace_row = ds.startswith("同花顺") or ds in ("行情快照", "日历", "市场汇总", "六类池") or (
         source != "csv" and (ds in DERIVED or ds in ("热门题材榜", "题材龙头"))
     )
     values = {
@@ -1573,10 +1582,19 @@ def run(cfg, task):
                 parts.append((ds, m, syms[offset : offset + size], None))
             continue
         provider = plan.get("rules", {}).get(ds, {}).get("source") or plan["source"]
-        if provider == "ths" and ds in universe.BOARD_KINDS:
+        if ds in universe.THS_KINDS and provider in ("auto", "ths"):
             # 同花顺按名称独立提交，某个板块分页失败不影响同批其他已确认的板块。
-            kind = universe.BOARD_KINDS[ds]
-            names = plan.get("targets", {}).get(kind, DEFAULTS[kind])
+            kind = universe.THS_KINDS[ds]
+            names = task["payload"].get("member_targets", {}).get(
+                ds, plan.get("targets", {}).get(kind, DEFAULTS[kind])
+            )
+            if not names:
+                results.append({
+                    "symbol": f"{m} · {ds}", "dataset": ds, "market": m,
+                    "mode": "collection", "years": plan["years"], "written": 0,
+                    "received": 0, "attempts": [], "error": "directory_unavailable",
+                })
+                continue
             if retry:
                 failed = retry["scope"][ds].get(m, [])
                 if "*" not in failed:
@@ -1799,7 +1817,7 @@ def run(cfg, task):
                 name = ths_names[index]
                 item["members"] = [name]
                 item["symbol"] = f"同花顺 · {name}"
-                cache["targets"] = {universe.BOARD_KINDS[ds]: [name]}
+                cache["targets"] = {universe.THS_KINDS[ds]: [name]}
             if index in member_batches:
                 batch_names = item["members"] = member_batches[index]
                 cache["targets"] = {universe.BOARD_KINDS[ds]: batch_names}
@@ -2407,10 +2425,10 @@ def run(cfg, task):
                         if index in ths_names and ds in feeds.public.RANGED and not force:
                             from . import ths_boards
 
-                            subject = item["symbol"]
+                            subject = ths_names[index]
                             observed = feeds.public.observed_days(
                                 db, ds, market, [], start, window_end,
-                                {universe.BOARD_KINDS[ds]: [subject]},
+                                {universe.THS_KINDS[ds]: [subject]},
                             )
                             calendar = {
                                 row["business_date"]: row["is_open"] for row in db.execute(

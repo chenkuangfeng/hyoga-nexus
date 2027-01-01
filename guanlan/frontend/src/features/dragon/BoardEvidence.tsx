@@ -1,0 +1,120 @@
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, Card, Table, Typography } from "antd";
+import { request } from "../../api";
+
+type Board = {
+  kind: string;
+  leader: string | null;
+  name: string;
+  code: string | null;
+  quote_code: string | null;
+  change_pct: number | null;
+  gain_rank: string | null;
+  net_yi: number | null;
+  amount_yi: number | null;
+  rising: number | null;
+  falling: number | null;
+};
+
+const value = (n: number | string | null) => n ?? "—";
+
+/** 只查看披露日采集的同花顺原值。未建立映射的概念也保留名称。 */
+export function BoardEvidence({
+  symbol,
+  day,
+}: {
+  symbol: string;
+  day: string;
+}) {
+  const supported = /^(SH|SZ)\./.test(symbol);
+  const query = useQuery({
+    queryKey: ["dragon", "boards", symbol, day],
+    enabled: supported,
+    queryFn: () =>
+      request<Board[]>("dragon/boards?" + new URLSearchParams({ symbol, day })),
+  });
+  if (!supported) return null;
+  return (
+    <Card
+      size="small"
+      title="同花顺板块"
+      extra={<Typography.Text type="secondary">{day} 观测</Typography.Text>}
+      loading={query.isLoading}
+    >
+      {query.isError ? (
+        <Alert
+          type="error"
+          message="板块数据读取失败"
+          action={<Button onClick={() => query.refetch()}>重试</Button>}
+        />
+      ) : !query.data?.length ? (
+        <Typography.Text type="secondary">
+          暂无披露日观测。可在资金流向与市场情绪计划采集同花顺个股概念及概念快照。
+        </Typography.Text>
+      ) : (
+        <>
+          <Table<Board>
+            key={day + symbol}
+            rowKey={(r) => r.kind + r.name}
+            size="small"
+            scroll={{ x: 880 }}
+            pagination={{
+              pageSize: 6,
+              hideOnSinglePage: true,
+              showSizeChanger: false,
+            }}
+            dataSource={query.data}
+            columns={[
+              {
+                title: "行业 / 概念",
+                render: (_, r) => r.kind + " · " + r.name,
+                dataIndex: "name",
+                fixed: "left",
+                width: 146,
+                ellipsis: true,
+              },
+              {
+                title: "指数代码",
+                align: "right",
+                render: (_, r) => (r.code ? value(r.quote_code) : "未匹配"),
+              },
+              {
+                title: "涨幅（%）",
+                align: "right",
+                dataIndex: "change_pct",
+                render: value,
+              },
+              {
+                title: "涨幅排名",
+                align: "right",
+                dataIndex: "gain_rank",
+                render: value,
+              },
+              {
+                title: "净流入（亿）",
+                align: "right",
+                dataIndex: "net_yi",
+                render: value,
+              },
+              {
+                title: "成交额（亿）",
+                align: "right",
+                dataIndex: "amount_yi",
+                render: value,
+              },
+              {
+                title: "涨 / 跌家数",
+                align: "right",
+                render: (_, r) => value(r.rising) + " / " + value(r.falling),
+              },
+              { title: "领涨股", dataIndex: "leader", render: value },
+            ]}
+          />
+          <Typography.Text type="secondary">
+            按披露日保存网页快照，来源未标明资金交易日。缺少同日快照的指标显示为“—”。
+          </Typography.Text>
+        </>
+      )}
+    </Card>
+  );
+}

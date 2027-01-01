@@ -3,18 +3,16 @@
 import json
 import re
 from datetime import datetime, timedelta
-from decimal import Decimal
 
 import httpx
 from bs4 import BeautifulSoup
 
 from ..market.windows import ZONE
-from . import public
+from . import public, ths_observations
 from .public_catalog import DATASETS, DEFAULTS
 
 ROOT = "https://q.10jqka.com.cn/"
 KINDS = {"industry": ("thshy", "881121"), "concept": ("gn", "308760")}
-PREFIX = "同花顺 · "
 
 
 def _html(call, path, referer, *, paging=False):
@@ -51,6 +49,21 @@ def _directory(call, kind, cache):
             names[name] = match[1]
         if seed not in names.values():
             raise ValueError("incomplete")
+        if kind == "concept":
+            # 新增概念可能只在首页出现。严格校验双向映射，冲突不合并。
+            home = _html(call, "gn/", "gn/")
+            for link in home.select('a[href*="/gn/detail/code/"]'):
+                match = re.fullmatch(
+                    r"https?://q\.10jqka\.com\.cn/gn/detail/code/(\d{6})/", link["href"]
+                )
+                name = link.get_text(strip=True)
+                if not match or not name:
+                    continue
+                if names.get(name, match[1]) != match[1] or (
+                    name not in names and match[1] in names.values()
+                ):
+                    raise ValueError("identity")
+                names[name] = match[1]
         saved[kind] = names
         cache.setdefault("ths_seeds", {})[kind] = page
     return saved[kind]
@@ -81,13 +94,14 @@ def _detail(call, kind, name, cache):
 
 def _members(call, kind, name, cache):
     """按公开分页核对页码、序号、证券及前后总页数，最后一页完成后才返回。"""
-    first, code, _ = _detail(call, kind, name, cache)
+    first, code, quote = _detail(call, kind, name, cache)
     path = KINDS[kind][0]
     info = first.select_one(".page_info")
     match = re.fullmatch(r"1/(\d+)", info.get_text(strip=True) if info else "1/1")
     if not match or not 1 <= int(match[1]) <= 500:
         raise ValueError("incomplete")
     pages = int(match[1])
+    size = 10 if kind == "concept" else 20
     records = {}
     for index in range(1, pages + 1):
         page = first
@@ -103,9 +117,9 @@ def _members(call, kind, name, cache):
                 raise ValueError("incomplete")
         rows = page.select(".m-pager-table tbody tr")
         if (
-            not 1 <= len(rows) <= 20
-            or (index < pages and len(rows) != 20)
-            or (not info and len(rows) == 20)
+            not 1 <= len(rows) <= size
+            or (index < pages and len(rows) != size)
+            or (not info and len(rows) == size)
         ):
             raise ValueError("incomplete")
         for row in rows:
@@ -120,7 +134,8 @@ def _members(call, kind, name, cache):
                 "名称": title,
                 "最新价": price,
                 "涨跌幅": change,
-                "板块代码": code,
+                "详情代码": code,
+                "指数代码": quote,
             }
     return records.values()
 
@@ -167,9 +182,8 @@ def _history(call, kind, name, start, end, cache):
             if len(values) < 7:
                 raise ValueError("incomplete")
             day = datetime.strptime(values[0], "%Y%m%d").date()
-            if day.year != year or (previous and day <= previous[0]):
+            if day.year != year or (previous and day <= previous):
                 raise ValueError("identity")
-            close = Decimal(values[4])
             if start <= day <= end:
                 row = dict(
                     zip(
@@ -178,35 +192,49 @@ def _history(call, kind, name, start, end, cache):
                         strict=True,
                     )
                 )
-                row.update(日期=str(day), 板块代码=code, 指数代码=quote)
-                if previous and previous[1]:
-                    row["涨跌幅"] = str(round((close / previous[1] - 1) * 100, 4))
+                row.update(日期=str(day), 详情代码=code, 指数代码=quote)
                 yield row
-            previous = day, close
+            previous = day
 
 
-def extract(call, ds, start, end, cache):
-    """仅在明确选择同花顺时使用，成员按观测日保存，指数按实际交易日保存。"""
-    if ds == "板块目录":
+def extract(call, ds, start, end, cache, symbols=()):
+    """按计划提取免费板块数据。日线以交易日为准，其他来源不允许倒签。"""
+    spec = DATASETS[ds]
+    if spec.day == "-" and end != datetime.now(ZONE).date():
+        raise ValueError("invalid_period")
+    if ds == "同花顺板块目录":
         for kind in KINDS:
             for name, code in _directory(call, kind, cache).items():
-                yield {
-                    "group_id": "THS." + code,
-                    "valid_from": str(end),
-                    "taxonomy": "ths",
-                    "group_type": kind,
-                    "name": name,
-                }
+                yield public.map_row(
+                    ds, kind, end, {"详情代码": code, "类别": kind, "板块名称": name}
+                )
         return
-    kind = DATASETS[ds].scope
-    snapshot = ds.endswith("成员")
-    if snapshot and end != datetime.now(ZONE).date():
-        raise ValueError("invalid_period")
-    for name in cache.get("targets", {}).get(kind, DEFAULTS[kind]):
-        rows = (
-            _members(call, kind, name, cache)
-            if snapshot
-            else _history(call, kind, name, start, end, cache)
-        )
+    if ds == "同花顺个股概念":
+        directory = _directory(call, "concept", cache)
+        for symbol in symbols:
+            row = ths_observations.stock_concepts(call, symbol, directory)
+            yield public.map_row(ds, symbol, end, row)
+        return
+
+    scope = spec.scope
+    kind = scope.removeprefix("ths_")
+    for name in cache.get("targets", {}).get(scope, DEFAULTS[scope]):
+        if ds.endswith("成员"):
+            rows = _members(call, kind, name, cache)
+        elif ds.endswith("快照"):
+            page, code, quote = _detail(call, kind, name, cache)
+            if kind == "industry" and "ths_leaders" not in cache:
+                try:
+                    cache["ths_leaders"] = ths_observations.industry_leaders(
+                        _html(call, "thshy/", "thshy/")
+                    )
+                except httpx.NetworkError:
+                    cache["ths_leaders"] = {}
+            leader = (
+                cache.get("ths_leaders", {}).get(code) if kind == "industry" else None
+            )
+            rows = [ths_observations.snapshot(page, code, quote, leader)]
+        else:
+            rows = _history(call, kind, name, start, end, cache)
         for row in rows:
-            yield public.map_row(ds, PREFIX + name, end, row)
+            yield public.map_row(ds, name, end, row)

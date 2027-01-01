@@ -25,6 +25,7 @@ interface Props {
 
 /** 每个数据集独立选择是否遍历目录。弹窗草稿只在确定时写回计划。 */
 export function BoardTargets(p: Props) {
+  const provider = p.dataset.startsWith("同花顺") ? "同花顺" : "东方财富";
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<string[]>([]);
@@ -55,7 +56,7 @@ export function BoardTargets(p: Props) {
       </Checkbox>
       {p.all ? (
         <Typography.Text type="secondary">
-          东方财富目录 ·{" "}
+          {provider}目录 ·{" "}
           {p.directory?.length ? p.directory.length + " 项" : "待采集目录"}
         </Typography.Text>
       ) : (
@@ -95,7 +96,7 @@ export function BoardTargets(p: Props) {
         <Flex vertical gap={12}>
           <Typography.Text type="secondary">
             {p.directory?.length
-              ? "东方财富本地目录"
+              ? provider + "本地目录"
               : "暂无本地目录，以下为参考名称"}{" "}
             · 同类手选名单共用，最多 20 项
           </Typography.Text>

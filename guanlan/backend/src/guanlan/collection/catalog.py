@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 from ..service import TaskScope
 from . import licensed, tushare
 from .events import REPORTS, STOCK_FILTERS
-from .public_catalog import DATASETS, DEFAULTS
+from .public_catalog import DATASETS, DEFAULTS, THS_DATASETS
 
 BOARD_KINDS = {n: d.scope for n, d in DATASETS.items() if d.scope in {"industry", "concept"}}
 
@@ -21,6 +21,7 @@ EASTMONEY_ROUTES = {
     **dict.fromkeys(("板块目录", "热门题材榜", "题材龙头", "六类池", "龙虎榜", "席位"), "eastmoney"),
 }
 
+THS_KINDS = {n: d.scope for n, d in THS_DATASETS.items() if d.scope.startswith("ths_")}
 GROUPS = {
     # 保留各数据集原本的主计划，扩展授权仅由全市场计划显式选择。
     "universe": "日线 复权因子 交易状态 估值 股本 指标 资金分档",
@@ -62,7 +63,7 @@ STATEMENTS = {"利润表": "benefit", "资产负债表": "debt", "现金流量�
 FEEDS = {
     "ifind": {"日线": STOCK},
     "tushare_pro": tushare.MARKETS,
-    "akshare": {n: spec.markets for n, spec in DATASETS.items() if spec.scope != "notice"},
+    "akshare": {n: spec.markets for n, spec in DATASETS.items() if spec.scope != "notice" and n not in THS_DATASETS},
     "csindex": {"中证调样公告": "SH"},
     "cninfo": {
         "证券": ALL,
@@ -108,6 +109,7 @@ FEEDS = {
     },
     "sina": {"盘口快照": STOCK, "行情快照": STOCK, "日线": STOCK, "分钟": STOCK, **dict.fromkeys(STATEMENTS, STOCK)},
     "ths": {
+        **{n: spec.markets for n, spec in THS_DATASETS.items()},
         **dict.fromkeys(STATEMENTS, STOCK),
     },
     "baostock": dict.fromkeys(
@@ -186,7 +188,7 @@ class Selection(TaskScope, extra="forbid"):
     exchanges: list[Literal["SH", "SZ", "BJ"]] = Field(
         default_factory=list, max_length=3
     )
-    all_boards: list[str] = Field(default_factory=list, max_length=6)
+    all_boards: list[str] = Field(default_factory=list, max_length=12)
     all_members: bool = Field(default=False, strict=True)
     targets: dict[str, list[str]] = Field(default_factory=dict)
     retries: int = Field(default=1, strict=True, ge=0, le=3)
@@ -194,7 +196,7 @@ class Selection(TaskScope, extra="forbid"):
     markets: list[Literal["SH", "SZ", "BJ", "HK"]] = Field(
         default_factory=list, max_length=4
     )
-    datasets: list[str] = Field(min_length=1, max_length=16)
+    datasets: list[str] = Field(min_length=1, max_length=18)
 
     @model_validator(mode="after")
     def check(self):
@@ -206,7 +208,10 @@ class Selection(TaskScope, extra="forbid"):
         for ds in full:
             rule = self.rules.get(ds)
             provider = (rule and rule.source) or self.source
-            if ds not in self.datasets or ds not in BOARD_KINDS or provider not in ("auto", "akshare"):
+            if ds not in self.datasets or not (
+                (ds in BOARD_KINDS and provider in ("auto", "akshare"))
+                or (ds in THS_KINDS and provider in ("auto", "ths"))
+            ):
                 raise ValueError("invalid_input")
         for ds, rule in self.rules.items():
             provider = rule.source or self.source
@@ -230,7 +235,7 @@ class Selection(TaskScope, extra="forbid"):
             TaskScope(years=1, symbols=rule.stocks)
         for kind, items in self.targets.items():
             pattern = r"[0-9]{6}" if kind in ("index", "fund", "bond") else r"[一-鿿a-zA-Z0-9 +&()（）.-]{1,32}"
-            if kind in ("industry", "concept"):
+            if kind in ("industry", "concept", "ths_industry", "ths_concept"):
                 pattern = r"[一-鿿a-zA-Z0-9Ⅰ-Ⅻ +&()（）._/-]{1,32}"
             if kind not in DEFAULTS or not 1 <= len(items) <= 20 or any(
                 not t.strip() or not re.fullmatch(pattern, t) for t in items
@@ -266,6 +271,8 @@ class Selection(TaskScope, extra="forbid"):
 
 def markets(provider: str, ds: str) -> list[str]:
     """本地文件也按数据字典区分 A 股和港股特有项目。"""
+    if ds in THS_DATASETS and provider not in ("auto", "ths", "csv"):
+        return []
     if ds in EASTMONEY_ROUTES and provider not in ("auto", "csv", EASTMONEY_ROUTES[ds]):
         return []
     if ds in DERIVED and provider == "local":

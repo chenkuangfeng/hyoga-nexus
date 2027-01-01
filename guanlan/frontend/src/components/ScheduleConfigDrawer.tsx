@@ -175,7 +175,10 @@ export function Configure({
             legacy,
             enabled:
               !!old?.datasets.includes(ds) ||
-              (initial && !wide && selectable({ legacy, ds })),
+              (initial &&
+                !ds.startsWith("同花顺") &&
+                !wide &&
+                selectable({ legacy, ds })),
             ...rule,
             source:
               rule?.source ||
@@ -304,13 +307,21 @@ export function Configure({
   }
   const base = plan.code === "base";
   const canExpand = (r: Draft) =>
-    ["auto", "akshare"].includes(r.source ?? "auto");
+    ["auto", r.ds.startsWith("同花顺") ? "ths" : "akshare"].includes(
+      r.source ?? "auto",
+    );
   const expanded = (r: Draft) => full.includes(r.ds) && canExpand(r);
   const fullDirectory =
     base &&
     items.some((i) => i.enabled && members.includes(i.ds) && expanded(i));
   const needsDirectory = (i: Draft) =>
-    fullDirectory && i.ds === "板块目录" && selectable(i);
+    selectable(i) &&
+    ((fullDirectory && i.ds === "板块目录") ||
+      (base &&
+        i.ds === "同花顺板块目录" &&
+        items.some(
+          (r) => r.enabled && r.ds.startsWith("同花顺") && expanded(r),
+        )));
   const selected = items.filter((i) => i.enabled || needsDirectory(i));
   const kinds = [
     ...new Set(
@@ -337,16 +348,16 @@ export function Configure({
     const linked = Object.keys(catalog.target_kinds ?? {}).filter(
       (ds) => ds !== r.ds && catalog.target_kinds?.[ds] === k,
     );
-    if (k === "industry" || k === "concept")
+    if (["industry", "concept", "ths_industry", "ths_concept"].includes(k))
       return (
         <BoardTargets
           dataset={r.ds}
-          label={k === "industry" ? "行业" : "概念板块"}
+          label={k.endsWith("industry") ? "行业" : "概念板块"}
           disabled={!r.enabled}
           all={expanded(r)}
           canUseDirectory={canExpand(r)}
           directory={catalog.target_choices?.[k]}
-          examples={examples[k]}
+          examples={examples[k] ?? catalog.target_defaults?.[k]}
           selected={values(k)}
           onAll={(value) =>
             setFull((prev) =>

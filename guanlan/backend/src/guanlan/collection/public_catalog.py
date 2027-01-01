@@ -15,7 +15,99 @@ class Dataset(NamedTuple):
     columns: tuple[str, ...]
 
 
+THS_DATASETS = {
+    "同花顺板块目录": Dataset(
+        "reference",
+        "SH",
+        "public",
+        "-",
+        "详情代码",
+        "ths_directory",
+        ("详情代码", "类别", "板块名称"),
+    ),
+    "同花顺个股概念": Dataset(
+        "boards", "SH SZ", "stock", "-", "-", "ths_stock_concepts", ("涉及概念",)
+    ),
+    "同花顺行业成员": Dataset(
+        "boards",
+        "SH",
+        "ths_industry",
+        "-",
+        "代码",
+        "ths_industry_members",
+        ("详情代码", "指数代码", "代码", "名称", "最新价", "涨跌幅"),
+    ),
+    "同花顺行业日线": Dataset(
+        "boards",
+        "SH",
+        "ths_industry",
+        "日期",
+        "-",
+        "ths_industry_daily",
+        ("详情代码", "指数代码", "开盘", "最高", "最低", "收盘", "成交量", "成交额"),
+    ),
+    "同花顺行业快照": Dataset(
+        "boards",
+        "SH",
+        "ths_industry",
+        "-",
+        "-",
+        "ths_industry_snapshot",
+        (
+            "详情代码",
+            "指数代码",
+            "板块涨幅",
+            "涨幅排名",
+            "上涨家数",
+            "下跌家数",
+            "资金净流入(亿)",
+            "成交额(亿)",
+            "成交量(万手)",
+            "领涨股",
+        ),
+    ),
+    "同花顺概念成员": Dataset(
+        "boards",
+        "SH",
+        "ths_concept",
+        "-",
+        "代码",
+        "ths_concept_members",
+        ("详情代码", "指数代码", "代码", "名称", "最新价", "涨跌幅"),
+    ),
+    "同花顺概念日线": Dataset(
+        "boards",
+        "SH",
+        "ths_concept",
+        "日期",
+        "-",
+        "ths_concept_daily",
+        ("详情代码", "指数代码", "开盘", "最高", "最低", "收盘", "成交量", "成交额"),
+    ),
+    "同花顺概念快照": Dataset(
+        "boards",
+        "SH",
+        "ths_concept",
+        "-",
+        "-",
+        "ths_concept_snapshot",
+        (
+            "详情代码",
+            "指数代码",
+            "板块涨幅",
+            "涨幅排名",
+            "上涨家数",
+            "下跌家数",
+            "资金净流入(亿)",
+            "成交额(亿)",
+            "成交量(万手)",
+            "领涨股",
+        ),
+    ),
+}
+
 DATASETS = {
+    **THS_DATASETS,
     "中证指数估值": Dataset(
         "boards",
         "SH",
@@ -413,6 +505,8 @@ DATASETS = {
 
 TABLES = {name: "public_" + item.function for name, item in DATASETS.items()}
 DEFAULTS = {
+    "ths_industry": ["半导体"],
+    "ths_concept": ["绿色电力"],
     "industry": ["半导体"],
     "concept": ["绿色电力"],
     "index": ["000300", "000905", "000016"],

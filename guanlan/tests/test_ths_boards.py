@@ -28,7 +28,7 @@ def test_concept_line():
     """概念详情代码与指数代码不同，按日期截取，不能按行业代码拼接。"""
 
     def call(url, **kwargs):
-        if url.endswith("/308760/"):
+        if url.endswith(("/308760/", "/gn/")):
             return httpx.Response(
                 200,
                 content=page_html("绿色电力", "885936", "gn", [("308760", "绿色电力")]),
@@ -40,15 +40,31 @@ def test_concept_line():
         )
 
     day = date(2026, 1, 6)
-    (row,) = ths_boards.extract(call, "概念日线", day, day, {})
-    assert row["subject"] == "同花顺 · 绿色电力"
+    (row,) = ths_boards.extract(call, "同花顺概念日线", day, day, {})
+    assert row["subject"] == "绿色电力"
     assert row["original"]["收盘"] == "11"
-    assert row["original"]["涨跌幅"] == "10.0000"
+    assert "涨跌幅" not in row["original"]
     assert candidates("auto", "概念成员", "SH") == ["akshare"]
     assert candidates("auto", "板块目录", "SH") == ["eastmoney"]
 
 
-@pytest.mark.parametrize("ds", "板块目录 行业成员 概念成员 行业日线 概念日线 行业资金历史 概念资金历史 热门题材榜 题材龙头 六类池 龙虎榜 席位".split())
+@pytest.mark.parametrize(
+    "ds",
+    [
+        "板块目录",
+        "行业成员",
+        "概念成员",
+        "行业日线",
+        "概念日线",
+        "行业资金历史",
+        "概念资金历史",
+        "热门题材榜",
+        "题材龙头",
+        "六类池",
+        "龙虎榜",
+        "席位",
+    ],
+)
 def test_fixed_eastmoney(ds):
     """自动和手选共用东财路由，旧计划及逐项覆盖都不能切换分类。"""
     route = "akshare" if ds.startswith(("行业", "概念")) else "eastmoney"
@@ -62,7 +78,12 @@ def test_fixed_eastmoney(ds):
         with pytest.raises(ValueError, match="invalid_input"):
             Selection(source=source, years=1, datasets=[ds])
         with pytest.raises(ValueError, match="invalid_input"):
-            Selection(source="auto", years=1, datasets=[ds], rules={ds: {"source": source, "years": 1}})
+            Selection(
+                source="auto",
+                years=1,
+                datasets=[ds],
+                rules={ds: {"source": source, "years": 1}},
+            )
 
 
 def test_bad_page():
@@ -75,7 +96,7 @@ def test_bad_page():
     with pytest.raises(ValueError, match="incomplete"):
         list(
             ths_boards.extract(
-                call, "行业成员", date.today(), datetime.now(ZONE).date(), {}
+                call, "同花顺行业成员", date.today(), datetime.now(ZONE).date(), {}
             )
         )
 
@@ -90,3 +111,138 @@ def test_missing_years():
 def test_legacy_full_members_requires_eastmoney():
     with pytest.raises(ValueError, match="invalid_input"):
         Selection(source="ths", years=1, datasets=["行业成员"], all_members=True)
+
+
+def test_ths_pipeline(cfg, monkeypatch):
+    """真实任务、迁移与 API。隔离数据，快照绝不向过去填充，重采替换退榜成员。"""
+    from datetime import timedelta
+
+    from fastapi.testclient import TestClient
+    from guanlan import jobs, schedules
+    from guanlan.api import create_app
+    from guanlan.collection import engine
+    from guanlan.collection.plans import dispatch
+
+    now = datetime.now(ZONE)
+    count = 2
+
+    def request(self, method, url, **kw):
+        if "stockpage" in url:
+            html = '<html><head><meta charset="utf-8"><title>测试(600519)</title></head><body><dl><dt>涉及概念：</dt><dd title="绿色电力，未收录">绿色...</dd></dl></body></html>'
+            content = html.encode()
+        elif "/thshy/" in url:
+            content = page_html(
+                "半导体", "881121", "thshy", [("881121", "半导体")], count
+            )
+        elif "/gn/" in url:
+            content = page_html(
+                "绿色电力", "885936", "gn", [("308760", "绿色电力")], count
+            )
+            content += (
+                "<dl><dt>涨幅排名</dt><dd>20/390</dd><dt>资金净流入(亿)</dt><dd>0</dd>"
+                "<dt>板块涨幅</dt><dd>-2.1%</dd><dt>涨跌家数</dt><dd>"
+                '<span class="arr-rise-s">13</span><span class="arr-fall-s">20</span></dd></dl>'
+            ).encode("gb18030")
+        else:
+            raise AssertionError(url)
+        return httpx.Response(200, request=httpx.Request(method, url), content=content)
+
+    monkeypatch.setattr(engine.CollectionClient, "request", request)
+    monkeypatch.setattr(engine, "reserve", lambda *_: True)
+    with cfg.db() as db:
+        schedules.update_task(
+            db,
+            "reference",
+            collection=Selection(source="auto", years=1, datasets=["同花顺板块目录"]),
+        )
+        schedules.update_task(
+            db,
+            "boards",
+            collection=Selection(
+                source="auto",
+                years=1,
+                datasets=["同花顺行业成员", "同花顺概念快照", "同花顺个股概念"],
+                all_boards=["同花顺行业成员", "同花顺概念快照"],
+                rules={"同花顺个股概念": {"scope": "stocks", "stocks": ["SH.600519"]}},
+            ),
+        )
+    for key, plan in [("a", "base"), ("b", "capital"), ("c", "base")]:
+        with cfg.db() as db:
+            ids = dispatch(db, plan, key, now, manual=True)
+            assert ids
+        for job in ids:
+            assert jobs.run_one(cfg)
+            with cfg.db() as db:
+                state = db.execute(
+                    "SELECT state,result FROM job WHERE id=%s", (job,)
+                ).fetchone()
+                assert state["state"] == "succeeded", str(state)
+        count = 1
+    with cfg.db() as db:
+        assert query.catalog(db)["target_choices"]["ths_concept"] == ["绿色电力"]
+        assert (
+            db.execute("SELECT count(*) n FROM public_ths_industry_members").fetchone()[
+                "n"
+            ]
+            == 1
+        )
+        assert db.execute("SELECT count(*) n FROM board_catalog").fetchone()["n"] == 0
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
+        client.headers["X-Guanlan"] = "1"
+        path = "dragon/boards?symbol=SH.600519&day="
+        assert client.get(path + str(now.date())).status_code == 401
+        assert client.post("login", json={"password": "test-password"}).is_success
+        assert client.get(path + str(now.date() - timedelta(days=1))).json() == []
+        rows = client.get(path + str(now.date())).json()
+        assert len(rows) == 2, rows
+        assert rows[0]["gain_rank"] == "20/390" and rows[0]["net_yi"] == 0
+        assert (
+            rows[0]["rising"] == 13
+            and rows[0]["falling"] == 20
+            and rows[0]["change_pct"] == -2.1
+        )
+        assert rows[1]["name"] == "未收录" and rows[1]["code"] is None
+        industry = client.get(
+            "dragon/boards?symbol=SH.600001&day=" + str(now.date())
+        ).json()
+        assert [(r["kind"], r["name"]) for r in industry] == [("行业", "半导体")]
+        assert industry[0]["gain_rank"] is None
+
+
+def test_concept_pagination_and_missing_page():
+    """概念每页十条，末页缺失不能输出已读取的头十条。"""
+    first = page_html(
+        "绿色电力",
+        "885936",
+        "gn",
+        [("308760", "绿色电力")],
+        10,
+        '<span class="page_info">1/2</span>',
+    )
+    last = '<table class="m-pager-table"><tbody><tr><td>11</td><td>600011</td><td>测试</td><td>1</td><td>0</td></tr></tbody></table><span class="page_info">2/2</span>'
+    day = datetime.now(ZONE).date()
+
+    def call(url, **kwargs):
+        return httpx.Response(
+            200, content=last.encode("gb18030") if "/page/2/" in url else first
+        )
+
+    assert len(list(ths_boards.extract(call, "同花顺概念成员", day, day, {}))) == 11
+    last = last.replace("2/2", "1/2")
+    with pytest.raises(ValueError, match="incomplete"):
+        next(ths_boards.extract(call, "同花顺概念成员", day, day, {}))
+
+
+def test_observation_date_and_source():
+    """旧日期不能用当前页面补齐，同花顺不降级到其他平台。"""
+    from datetime import timedelta
+
+    from guanlan.collection.public_catalog import THS_DATASETS
+
+    old = datetime.now(ZONE).date() - timedelta(days=1)
+    for ds, spec in THS_DATASETS.items():
+        assert candidates("auto", ds, "SH", prefer_tushare=True) == ["ths"]
+        assert candidates("eastmoney", ds, "SH") == []
+        if spec.day == "-":
+            with pytest.raises(ValueError, match="invalid_period"):
+                next(ths_boards.extract(None, ds, old, old, {}))

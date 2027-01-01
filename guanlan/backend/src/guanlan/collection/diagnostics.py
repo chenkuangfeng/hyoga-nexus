@@ -22,7 +22,7 @@ def scope_label(plan, name, settings):
         spec = DATASETS.get(name)
         kind = spec.scope if spec else None
         if name in universe.full_boards(plan):
-            label = "全部行业" if kind == "industry" else "全部概念"
+            label = "全部行业" if kind in ("industry", "ths_industry") else "全部概念"
         elif kind in DEFAULTS:
             label = "、".join(plan.get("targets", {}).get(kind) or DEFAULTS[kind])
         else:
