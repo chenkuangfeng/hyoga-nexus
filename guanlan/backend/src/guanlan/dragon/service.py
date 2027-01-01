@@ -14,6 +14,7 @@ from ..config import Settings
 from ..market.windows import ZONE, cutoff
 from ..review.source import Source
 from .study import research, stats
+from .radar import latest_day, snapshot
 
 Market = Literal["SH", "SZ", "BJ"]
 
@@ -65,6 +66,15 @@ class Alias(BaseModel):
 def router(authenticated, cfg: Settings) -> APIRouter:
     """个人登录后可回放或读取已发布报告；模型解释仅连接本机。"""
     api = APIRouter(prefix="/api/v1/dragon")
+
+    @api.get("/radar")
+    def radar(market: Market | None = None, day: date | None = None, db: Connection = authenticated):
+        """查询本地已披露龙虎榜及截至观察日的历史走势。"""
+
+        today = datetime.now(ZONE).date()
+        if day and day > today:
+            raise HTTPException(422, "invalid_input")
+        return snapshot(db, [market] if market else ["SH", "SZ", "BJ"], day or today, day is None)
 
     @api.get("/boards")
     def boards(symbol: str, day: date, db: Connection = authenticated):
@@ -185,6 +195,7 @@ def router(authenticated, cfg: Settings) -> APIRouter:
         return {
             "rows": rows,
             "performance": performance(rows),
+            "latest": latest_day(db, [market], cutoff(datetime.now(ZONE))),
             "llm": bool(cfg.dragon_model),
         }
 

@@ -19,7 +19,12 @@ import { Grid, show } from "../review/shared";
 
 type Row = Record<string, unknown>;
 type Entry = { day: string; edition: string; settlement: Row[] | null };
-type Directory = { rows: Entry[]; performance: Row[]; llm: boolean };
+type Directory = {
+  latest?: string | null;
+  rows: Entry[];
+  performance: Row[];
+  llm: boolean;
+};
 type PickRow = {
   symbol: string;
   scenarios: Row[];
@@ -170,11 +175,18 @@ function Report({
 }
 
 /** 选择已发布版本或按日期只读回放。 */
-export function DragonPage({ active }: { active: boolean }) {
+export function DragonPage({
+  active,
+  review = false,
+}: {
+  active: boolean;
+  review?: boolean;
+}) {
   const [market, setMarket] = useState("SH");
   return (
     <MarketView
       key={market}
+      review={review}
       active={active}
       market={market}
       setMarket={setMarket}
@@ -182,12 +194,14 @@ export function DragonPage({ active }: { active: boolean }) {
   );
 }
 function MarketView({
+  review,
   market,
   active,
   setMarket,
 }: {
   market: string;
   active: boolean;
+  review: boolean;
   setMarket: (market: string) => void;
 }) {
   const [choice, setChoice] = useState("");
@@ -197,8 +211,16 @@ function MarketView({
     queryFn: () => request<Directory>("dragon?market=" + market),
   });
   const rows = directory.data?.rows ?? [];
+  const latest = directory.data?.latest;
   const key = (r: Entry) => r.day + " " + r.edition;
-  const value = choice || (rows[0] ? key(rows[0]) : "");
+  const value =
+    choice ||
+    (review || !rows.length
+      ? ""
+      : key(
+          rows.find((r) => r.day === rows[0].day && r.edition === "18:15") ??
+            rows[0],
+        ));
   const [day, edition] = value.split(" ");
   const query = new URLSearchParams({ market, day, edition }).toString();
   const result = useQuery({
@@ -227,11 +249,18 @@ function MarketView({
           options={rows.map((r) => ({ value: key(r), label: key(r) }))}
           onChange={setChoice}
         />
-        <DatePicker
-          placeholder="选择日期回放"
-          value={null}
-          onChange={(_, value) => value && setChoice(value + " replay")}
-        />
+        {!review && latest && (
+          <Button type="primary" onClick={() => setChoice(latest + " replay")}>
+            回放最新披露 · {latest}
+          </Button>
+        )}
+        {!review && (
+          <DatePicker
+            placeholder="选择日期回放"
+            value={null}
+            onChange={(_, value) => value && setChoice(value + " replay")}
+          />
+        )}
         <Button
           loading={directory.isFetching || result.isFetching}
           onClick={() => {
@@ -248,8 +277,14 @@ function MarketView({
           message="读取失败，请检查迁移、服务和日期是否已到 18 点"
         />
       )}
-      {!value && !directory.isFetching && (
-        <Empty description="尚无报告。请在计划任务配置日历、龙虎榜、席位、六类池和日线，或选择历史日期回放。" />
+      {!rows.length && !value && !directory.isFetching && (
+        <Empty
+          description={
+            review
+              ? "暂无已发布记录，回放不参与统计"
+              : "暂无已发布报告，可选择日期回放本地数据。"
+          }
+        />
       )}
       {result.data && (
         <Report
@@ -260,7 +295,7 @@ function MarketView({
           llm={!!directory.data?.llm}
         />
       )}
-      {rows.length > 0 && (
+      {review && rows.length > 0 && (
         <>
           <Typography.Title level={5}>发布记录与验证</Typography.Title>
           <Grid

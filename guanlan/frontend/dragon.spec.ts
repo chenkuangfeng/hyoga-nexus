@@ -8,16 +8,15 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
   test.skip(!url || !password, "需要龙虎榜隔离样本");
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(url + "/#/dragon");
+  await page.goto(url + "/#/dragon/picks");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await page.getByText("龙虎榜原始报告", { exact: true }).click();
   await expect(page.getByText("样本题材", { exact: true })).toBeVisible();
   await page.locator(".ant-table-row-expand-icon").first().click();
   await expect(
     page.getByRole("columnheader", { name: "相似日期", exact: true }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/#\/picks$/);
+  await expect(page).toHaveURL(/#\/dragon\/picks$/);
   await page.goto(url + "/#/quant/backtests");
   await page.getByText("历史样本回放", { exact: true }).click();
   await expect(page.getByText("历史版本验证")).toBeVisible();
@@ -51,7 +50,7 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("游资资料单入口与席位看板", async ({ page }) => {
+test("席位分析单入口与席位看板", async ({ page }) => {
   const url = process.env.GUANLAN_DRAGON_URL,
     password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!url || !password, "需要龙虎榜隔离样本");
@@ -60,12 +59,12 @@ test("游资资料单入口与席位看板", async ({ page }) => {
   await page.keyboard.press("Enter");
   await page
     .locator(".ant-menu-submenu-title")
-    .getByText("游资分析", { exact: true })
+    .getByText("龙虎榜研究", { exact: true })
     .click();
   const menu = page.locator(".ant-menu");
-  for (const name of ["龙虎榜总览", "游资看板"])
-    await expect(menu.getByRole("link", { name })).toHaveCount(0);
-  await menu.getByRole("link", { name: "游资资料" }).first().click();
+  for (const name of ["龙虎榜总览", "每日龙虎榜", "量化精选"])
+    await expect(menu.getByRole("link", { name }).first()).toBeVisible();
+  await menu.getByRole("link", { name: "席位分析" }).first().click();
   await page.getByPlaceholder("搜索网名、营业部或席位代码").fill("样本A");
   const row = page.locator('tr[data-row-key="A"]');
   await expect(row).toContainText("15 个样本");
@@ -83,24 +82,32 @@ test("游资资料单入口与席位看板", async ({ page }) => {
     .getByRole("button", { name: "SH.600001", exact: true })
     .first()
     .click();
-  await expect(page.getByText("规则综合分", {exact:false})).toBeVisible();
-  await page.getByRole("button",{name:"个股游资",exact:true}).click();
+  await expect(page.getByText("规则综合分", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "个股游资", exact: true }).click();
   const detail = page.locator(".stock-evidence");
   await expect(detail.getByText(/买入席位 · 原始披露/)).toBeVisible();
   await expect(detail.getByText(/卖出席位 · 原始披露/)).toBeVisible();
   await expect(detail.getByText("最大席位买入占比")).toBeVisible();
   await expect(detail.getByText(/无法判断是否离场/)).toBeVisible();
-  await page.getByRole("dialog",{name:"个股游资"}).locator(".ant-drawer-close").click();
-  for (const name of ["资金流向","财务估值","资讯公告","总览"]) {
-    await page.locator(".stock-study").getByRole("tab",{name,exact:true}).click();
-    await expect(page.locator(".stock-study").getByRole("tab",{name,exact:true})).toHaveAttribute("aria-selected","true");
+  await page
+    .getByRole("dialog", { name: "个股游资" })
+    .locator(".ant-drawer-close")
+    .click();
+  for (const name of ["资金流向", "财务估值", "资讯公告", "总览"]) {
+    await page
+      .locator(".stock-study")
+      .getByRole("tab", { name, exact: true })
+      .click();
+    await expect(
+      page.locator(".stock-study").getByRole("tab", { name, exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
   }
   await page.getByText("返回游资看板").click();
   await expect(panel).toBeVisible();
 });
 
 /** 只改写隔离样例的最新一日，核对减仓提示和历史日期切换。 */
-test("游资资料后续净卖不推断清仓", async ({ page }) => {
+test("席位分析后续净卖不推断清仓", async ({ page }) => {
   const url = process.env.GUANLAN_DRAGON_URL,
     password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!url || !password, "需要龙虎榜隔离样本");
@@ -119,8 +126,8 @@ test("游资资料后续净卖不推断清仓", async ({ page }) => {
   await page.keyboard.press("Enter");
   await page.locator('tr[data-row-key="A"]').click();
   await page.getByText("后续净卖", { exact: true }).click();
-  await expect(page.getByText("规则综合分", {exact:false})).toBeVisible();
-  await page.getByRole("button",{name:"个股游资",exact:true}).click();
+  await expect(page.getByText("规则综合分", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "个股游资", exact: true }).click();
   const detail = page.locator(".stock-evidence");
   await expect(detail.getByText(/存在减仓迹象/)).toBeVisible();
   await expect(detail.getByText(/无法确认清仓/)).toBeVisible();
@@ -128,7 +135,7 @@ test("游资资料后续净卖不推断清仓", async ({ page }) => {
 });
 
 /** 使用本地模拟响应验证资料列表，避免触及个人关注记录。 */
-test("游资资料筛选、关注与席位抽屉", async ({ page }) => {
+test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
   const url = process.env.GUANLAN_PREVIEW_URL;
   test.skip(!url, "需提供本地前端预览服务");
   const following = new Set<string>();
@@ -171,7 +178,7 @@ test("游资资料筛选、关注与席位抽屉", async ({ page }) => {
     return route.fulfill({ json: {} });
   });
   await page.goto(url! + "/#/hot-money/profiles");
-  await expect(page.getByRole("heading", { name: "游资资料" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "席位分析" })).toBeVisible();
   const row = page.getByRole("row").filter({ hasText: "样本甲" });
   await row.getByRole("button", { name: "+ 关注" }).click();
   await expect(row.getByText("取消关注")).toBeVisible();
@@ -196,4 +203,61 @@ test("游资资料筛选、关注与席位抽屉", async ({ page }) => {
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
   expect(errors).toEqual([]);
+});
+
+test("全榜观察、席位证据与个股追踪", async ({ page }) => {
+  const url = process.env.GUANLAN_PREVIEW_URL;
+  test.skip(!url, "需本地前端");
+  const day = "2026-12-25";
+  const rows = [1, -1].map((i, index) => ({
+    day,
+    symbol: "SH.60000" + index,
+    name: ["样本甲", "样本乙"][index],
+    watch: i > 0,
+    net: i * 200000,
+    change: i * 0.08,
+    industry: "电子",
+    hits: 2,
+    window: "单日",
+    reasons: ["换手率偏离"],
+    repeat: ["A"],
+    gains: [0.03, null, null, null],
+    kinds: ["营业部"],
+    seats: [
+      {
+        name: "样本营业部",
+        code: "A",
+        net: i * 150000,
+        window: "单日",
+        details: [{ side: "buy", rank: 1 }],
+      },
+    ],
+  }));
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({
+      json: path.endsWith("/workspace")
+        ? { jobs: [], schedules: [], credentials: [], audit: [] }
+        : path.endsWith("/dragon/radar")
+          ? { day, rows, coverage: { SH: { days: 20, count: 2 } }, picks: [] }
+          : path.endsWith("/dragon")
+            ? { rows: [], performance: [] }
+            : {},
+    });
+  });
+  await page.goto(url + "/#/dragon/overview");
+  await expect(page.getByText("当日上榜 · 2 条")).toBeVisible();
+  await page.getByRole("button", { name: /净卖出/ }).click();
+  await expect(page.getByText("当日上榜 · 1 条")).toBeVisible();
+  await page.getByRole("button", { name: /样本乙/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("样本营业部");
+  await page.keyboard.press("Escape");
+  await page.getByText("每日龙虎榜 →").click();
+  await expect(page.getByRole("heading", { name: "每日龙虎榜" })).toBeVisible();
+  await page.goto(url + "/#/dragon/tracking");
+  await expect(page.getByText("3.00%").first()).toBeVisible();
+  await page.goto(url + "/#/dragon/picks");
+  await expect(page.getByPlaceholder("选择日期回放")).toBeVisible();
+  await page.goto(url + "/#/dragon/review");
+  await expect(page.getByText(/暂无已发布记录/)).toBeVisible();
 });

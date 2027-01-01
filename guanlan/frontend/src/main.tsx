@@ -7,6 +7,7 @@ import {Smart} from "./features/selection/Smart";
 
 import { GlobalSettingsPage } from "./pages/GlobalSettingsPage";
 import {origins} from "./features/stock/origin";
+import { ResearchPage } from "./features/dragon/ResearchPage";
 import { ProfilesPage } from "./features/dragon/Dashboard";
 import { ReviewPage } from "./review/ReviewPage";
 import { SentimentPage } from "./pages/SentimentPage";
@@ -86,8 +87,13 @@ const MENU_GROUPS:MenuGroupDef[]=[
  {key:"/watchlist",title:"我的自选",icon:<StarOutlined/>},
  {key:"/picks",title:"每日精选",icon:<FundOutlined/>},
  {key:"/selection",title:"智能选股",icon:<FilterOutlined/>}]},
- {path:"/radar",name:"游资分析",icon:<FundOutlined/>,children:[
- {key:"/hot-money/profiles",title:"游资资料",icon:<FundOutlined/>}]},
+ {path:"/radar",name:"龙虎榜研究",icon:<FundOutlined/>,children:[
+ {key:"/dragon/overview",title:"龙虎榜总览",icon:<FundOutlined/>},
+ {key:"/dragon/daily",title:"每日龙虎榜",icon:<FundOutlined/>},
+ {key:"/hot-money/profiles",title:"席位分析",icon:<FundOutlined/>},
+ {key:"/dragon/tracking",title:"个股追踪",icon:<FundOutlined/>},
+ {key:"/dragon/picks",title:"量化精选",icon:<FundOutlined/>},
+ {key:"/dragon/review",title:"推荐复盘",icon:<FundOutlined/>}]},
  {path:"/lab",name:"量化研究",icon:<FundOutlined/>,children:Object.entries(modules).map(([key,title])=>({key:key==="home"?"/quant":`/quant/${key}` as const,title,icon:<FundOutlined/>}))},
   {
     path: "/collection",
@@ -150,7 +156,7 @@ const TABS_STORAGE_KEY = "guanlan:open-tabs:v1";
 function parseHashKey(): TabKey | null {
   if (typeof window === "undefined") return null;
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-  if(["/dragon","/hot-money"].includes(raw))return "/picks";
+  if(["/dragon","/hot-money"].includes(raw))return "/dragon/overview";
   if(raw==="/market"||raw==="/analysis")return HOME_TAB.key;
   const leaf=STATIC_MENUS.find(m=>m.key===raw)
   if(leaf)return leaf.key
@@ -657,6 +663,7 @@ function WorkspaceShell({
 
           {tabs.some(t=>t.key==="/overview")&&<div hidden={activeKey!=="/overview"}><Overview active={activeKey==="/overview"}/></div>}
           {activeKey==="/picks"&&<Picks/>}
+          {activeKey.startsWith("/dragon/")&&<ResearchPage key={activeKey} view={activeKey.split("/")[2]} open={openStockTab}/>}
           {activeKey==="/hot-money/profiles"&&<ProfilesPage/>}
           {(activeKey==="/quant"||activeKey.startsWith("/quant/"))&&<QuantPage key={activeKey} page={activeKey.split("/")[2]??"home"}/>}
           {tabs.some((tab) => tab.key === "/reviews") && (

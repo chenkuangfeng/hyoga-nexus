@@ -26,7 +26,7 @@ import { Bars, sums } from "../shared/Charts";
 
 import { returning, clearReturn, visitStock } from "../stock/origin";
 import { amount, RecentBuys } from "./StockEvidence";
-/** 单一游资资料入口，切换市场时清空上一个市场的选中席位。 */
+/** 单一席位分析入口，切换市场时清空上一个市场的选中席位。 */
 export function ProfilesPage() {
   const [market, setMarket] = useState(returning?.market ?? "SH");
   useEffect(clearReturn, []);
@@ -72,8 +72,13 @@ export function ProfilesPage() {
       {favorites.includes(key) ? "取消关注" : "+ 关注"}
     </Button>
   );
+  const [category, setCategory] = useState("全部类型");
   const listed = profiles.filter(
     (r) =>
+      (category === "全部类型" ||
+        (category.endsWith("标注")
+          ? r.label?.includes(category.slice(0, 2))
+          : r.name?.includes(category))) &&
       (mode === "全部席位" || favorites.includes(r.code)) &&
       [r.name, r.label, r.code].join(" ").includes(search.trim()),
   );
@@ -264,7 +269,7 @@ export function ProfilesPage() {
   );
   return (
     <ListPage
-      title="游资资料"
+      title="席位分析"
       tabs={{
         activeKey: mode,
         onChange: modeChange,
@@ -294,6 +299,19 @@ export function ProfilesPage() {
               label: ["沪市 SH", "深市 SZ", "北交所 BJ"][i],
             }))}
           />
+          <Select
+            aria-label="席位类型"
+            style={{ width: 116 }}
+            value={category}
+            onChange={setCategory}
+            options={[
+              "全部类型",
+              "营业部",
+              "股通专用",
+              "游资标注",
+              "量化标注",
+            ].map((value) => ({ value, label: value }))}
+          />
           <DatePicker
             aria-label="截至日期"
             placeholder="最新交易日"
@@ -318,6 +336,7 @@ export function ProfilesPage() {
         </>
       }
       onReset={() => {
+        setCategory("全部类型");
         setSearch("");
         setMarket("SH");
         setWindow(20);

@@ -120,9 +120,12 @@ def test_history_and_replay(cfg, local_plan):
         )
         assert jobs.run_one(cfg)
         with cfg.db() as db:
-            db.execute("""INSERT INTO dragon_report(market,day,edition,payload)
+            db.execute(
+                """INSERT INTO dragon_report(market,day,edition,payload)
                        SELECT 'SH',%s,edition,'{"selected":[],"warnings":["历史样本"]}'
-                       FROM (VALUES ('18:00'),('18:15')) AS t(edition)""", (now.date(),))
+                       FROM (VALUES ('18:00'),('18:15')) AS t(edition)""",
+                (now.date(),),
+            )
         rows = client.get("dragon?market=SH").json()["rows"]
         assert len(rows) == 2 and rows[0]["warnings"]
         assert (
@@ -265,3 +268,34 @@ def test_performance():
     result = performance([row, {**row, "edition": "18:15"}])
     assert len(result) == 2 and result[0]["brier"] == 0.09
     assert result[1]["n"] == result[1]["excluded"] == 1
+
+
+def test_radar(cfg):
+    """全榜按明确日期展示，跨日追踪不引用未来开市日。"""
+    day = datetime.now(ZONE).date() - timedelta(days=1)
+    with cfg.db() as db:
+        seed(db, day)
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
+        client.headers["X-Guanlan"] = "1"
+        assert client.post("login", json={"password": "test-password"}).is_success
+        assert client.get("dragon?market=SH").json()["latest"] == str(day)
+        result = client.get("dragon/radar").json()
+        assert result["day"] == str(day)
+        assert len(result["rows"]) == 20
+        last = result["rows"][-1]
+        assert last["hits"] == 20 and last["repeat"] == ["A", "B"]
+        assert last["net"] == 20000 and last["gains"] == [None] * 4
+        empty = client.get(
+            "dragon/radar?market=SH&day=" + str(day + timedelta(days=1))
+        ).json()
+        assert empty["coverage"]["SH"]["count"] == 0
+
+
+def test_radar_totals():
+    from guanlan.dragon.radar import summarize
+
+    sale = dict(reason="换手", net=-100)
+    multi = dict(reason="连续三个交易日", net=500)
+    assert summarize([sale, sale, multi])["net"] == -100
+    assert summarize([multi])["net"] is None
+    assert summarize([sale, dict(sale, net=5)])["window"] == "金额冲突"

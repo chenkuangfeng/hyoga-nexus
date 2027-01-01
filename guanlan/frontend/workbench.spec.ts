@@ -57,8 +57,8 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
   await page.getByText("历史样本分析", { exact: true }).click();
   await expect(page.getByText("选择已发布报告")).toBeVisible();
   await page.keyboard.press("Escape");
-  await group("游资分析");
-  await menu("游资资料");
+  await group("龙虎榜研究");
+  await menu("席位分析");
   await expect(
     page.getByPlaceholder("搜索网名、营业部或席位代码"),
   ).toBeVisible();

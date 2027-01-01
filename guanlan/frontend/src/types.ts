@@ -293,7 +293,7 @@ export interface Bar {
 }
 
 /** 四个一级业务模块固定路由键。 */
-export type StaticTabKey = "/overview" | "/picks" | `/quant/${string}` | "/stocks" | "/watchlist" | "/hot-money" | "/hot-money/profiles" | "/reviews" | "/sentiment" | "/quant" | "/selection" | "/screening" | "/monitor" | "/datasets" | "/jobs" | "/global-settings" | "/tasks" | "/security";
+export type StaticTabKey = `/dragon/${string}` | "/overview" | "/picks" | `/quant/${string}` | "/stocks" | "/watchlist" | "/hot-money" | "/hot-money/profiles" | "/reviews" | "/sentiment" | "/quant" | "/selection" | "/screening" | "/monitor" | "/datasets" | "/jobs" | "/global-settings" | "/tasks" | "/security";
 
 /** 个股历史日线独立动态页签路由键，格式为 `/market/SH.600519`。 */
 export type StockTabKey = `/market/${string}`;
