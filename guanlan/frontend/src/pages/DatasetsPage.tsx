@@ -1,6 +1,6 @@
+import { PageFrame, FilterBar } from "../features/shared/PageFrame";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { PageContainer, ProCard } from "@ant-design/pro-components";
 import {
   Alert,
   Button,
@@ -160,9 +160,8 @@ export function DatasetsPage({ tasks = [], preview }: {
   const content = (
     <>
       {coverage && configured && <CoverageDrawer dataset={ds} filters={query.toString()} close={() => setCoverage(false)} />}
-      <ProCard>
         <Space direction="vertical" size={16} style={{ width: "100%" }}>
-          <Space wrap>
+          <FilterBar label="数据浏览筛选">
             {preview ? refresh : <>
             <Select
               aria-label="任务分组"
@@ -239,7 +238,7 @@ export function DatasetsPage({ tasks = [], preview }: {
               aria-label="显示全部定义字段"
             />
             显示全部定义字段
-          </Space>
+          </FilterBar>
           {effectiveOn && ds !== "六类池" && (
             <Alert
               type="info"
@@ -352,7 +351,6 @@ export function DatasetsPage({ tasks = [], preview }: {
           />
           </>}
         </Space>
-      </ProCard>
       <Drawer
         title={datasetLabel(ds) + " · 记录详情"}
         open={Boolean(detail)}
@@ -386,10 +384,10 @@ export function DatasetsPage({ tasks = [], preview }: {
   );
   if (preview) return content;
   return (
-    <PageContainer
+    <PageFrame
       title="数据浏览"
-      subTitle="质量报告按已配置的计划统计各市场 P0 基础字段，不受当前筛选影响。"
-      extra={[
+      description="质量报告按已配置的计划统计各市场 P0 基础字段，不受当前筛选影响。"
+      actions={[
         <Button key="quality" href="/api/v1/research/quality.csv">导出质量报告</Button>,
         <FieldDictionary key="fields" />,
         <Button key="coverage" disabled={!configured || Boolean(effectiveOn)} onClick={() => setCoverage(true)}>数据覆盖</Button>,
@@ -397,6 +395,6 @@ export function DatasetsPage({ tasks = [], preview }: {
       ]}
     >
       {content}
-    </PageContainer>
+    </PageFrame>
   );
 }

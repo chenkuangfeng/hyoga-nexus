@@ -1,3 +1,4 @@
+import { PageFrame } from "../shared/PageFrame";
 import { useState } from "react";
 import {
   Alert,
@@ -10,7 +11,6 @@ import {
   Segmented,
   Statistic,
   Tag,
-  Typography,
 } from "antd";
 import { Bars, sums } from "../shared/Charts";
 import { usePanel } from "./data";
@@ -59,12 +59,7 @@ export function Overview({ active }: { active: boolean }) {
     location.hash = path;
   };
   return (
-    <Flex vertical gap={16}>
-      <Card
-        title="市场总览"
-        extra={<Button onClick={() => setDate("")}>最近交易日</Button>}
-      >
-        <Flex gap={12} align="center" wrap>
+    <PageFrame title="市场总览" filters={<>
           <Segmented
             value={market}
             onChange={setMarket}
@@ -80,11 +75,10 @@ export function Overview({ active }: { active: boolean }) {
             style={{ width: 168 }}
             onChange={(e) => setDate(e.target.value)}
           />
+          <Button onClick={() => setDate("")}>最近交易日</Button>
           <Tag>{summary?.universe_id ?? "暂无同日汇总"}</Tag>
-          <Typography.Text type="secondary">
-            本地数据 · 点击图表查看明细
-          </Typography.Text>
-        </Flex>
+    </>}>
+      <Flex vertical gap={16}>
         <div className="gl-stats">
           {Object.entries(metrics).map(([title, value]) => (
             <Statistic key={title} title={title} value={value ?? "—"} />
@@ -97,7 +91,6 @@ export function Overview({ active }: { active: boolean }) {
             action={<Button onClick={() => marketData.refetch()}>重试</Button>}
           />
         )}
-      </Card>
       <div className="gl-dash">
         <Card
           title="市场情绪 · 涨跌家数差"
@@ -237,6 +230,7 @@ export function Overview({ active }: { active: boolean }) {
           </p>
         ))}
       </Drawer>
-    </Flex>
+      </Flex>
+    </PageFrame>
   );
 }

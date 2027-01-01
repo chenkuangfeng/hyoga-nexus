@@ -54,7 +54,7 @@ export function LoginPage({
             primaryColor={themeSettings.primaryColor}
             lightText={isDark}
           />
-          <Typography.Title level={3} style={{ margin: "24px 0 6px" }}>
+          <Typography.Title level={1} style={{ fontSize: 20, margin: "16px 0 4px" }}>
             登录个人工作台
           </Typography.Title>
           <Typography.Text type="secondary">

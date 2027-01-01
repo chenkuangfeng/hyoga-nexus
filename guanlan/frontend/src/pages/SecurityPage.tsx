@@ -1,3 +1,4 @@
+import { PageFrame } from "../features/shared/PageFrame";
 import { useState } from "react";
 import {
   Button,
@@ -11,7 +12,7 @@ import {
   Typography,
 } from "antd";
 import { KeyOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
-import { PageContainer, ProCard } from "@ant-design/pro-components";
+import { ProCard } from "@ant-design/pro-components";
 import type { AuditEntry } from "../types";
 
 const AUDIT_LABELS: Record<string, string> = {
@@ -62,10 +63,10 @@ export function SecurityPage({
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   return (
-    <PageContainer
-      title="数据源凭据与安全审计"
-      subTitle="凭据由部署主密钥经 Fernet 加密入库，前端仅展示凭据标识；保存同名凭据将原地轮换旧值。"
-      extra={[
+    <PageFrame
+      title="凭据与审计"
+      description="仅展示凭据标识。保存同名凭据将替换原凭据。"
+      actions={[
         <Button
           key="save-key"
           type="primary"
@@ -193,7 +194,10 @@ export function SecurityPage({
             name="value"
             rules={[{ required: true, message: "请输入凭据密钥" }]}
           >
-            <Input.Password autoComplete="off" placeholder="保存后不可回显明文" />
+            <Input.Password
+              autoComplete="off"
+              placeholder="保存后不可回显明文"
+            />
           </Form.Item>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
             <Button onClick={() => setDrawerOpen(false)}>取消</Button>
@@ -203,6 +207,6 @@ export function SecurityPage({
           </div>
         </Form>
       </Drawer>
-    </PageContainer>
+    </PageFrame>
   );
 }

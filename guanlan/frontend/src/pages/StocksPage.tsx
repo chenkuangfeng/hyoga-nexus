@@ -1,11 +1,7 @@
+import { PageFrame } from "../features/shared/PageFrame";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import {
-  PageContainer,
-  ProCard,
-  ProTable,
-  type ProColumns,
-} from "@ant-design/pro-components";
+import { ProTable, type ProColumns } from "@ant-design/pro-components";
 import {
   Alert,
   App,
@@ -353,18 +349,18 @@ export function StocksPage({
     },
   ];
   return (
-    <PageContainer
+    <PageFrame
       title="股票信息"
-      extra={<Button onClick={onJobs}>配置全市场快照</Button>}
+      actions={<Button onClick={onJobs}>配置全市场快照</Button>}
     >
-      <ProCard style={{ marginBottom: 16 }}>
+      <div className="gl-list-filters" role="search" aria-label="股票信息筛选">
         <Space direction="vertical" size="middle" style={{ width: "100%" }}>
           <div
             style={{
               display: "grid",
               gridTemplateColumns:
                 "repeat(auto-fit,minmax(min(148px,100%),1fr))",
-              gap: 12,
+              gap: 8,
             }}
           >
             <Input
@@ -407,7 +403,7 @@ export function StocksPage({
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: 12,
+              gap: 8,
               flexWrap: "wrap",
             }}
           >
@@ -432,9 +428,10 @@ export function StocksPage({
             </Space>
           </div>
         </Space>
-      </ProCard>
+      </div>
       {error && <Alert type="error" message={error.message} showIcon />}
       <ProTable<Stock>
+        cardProps={false}
         rowKey="symbol"
         className="gl-stock-directory"
         size="small"
@@ -524,6 +521,6 @@ export function StocksPage({
           onChange={setGroupIds}
         />
       </Modal>
-    </PageContainer>
+    </PageFrame>
   );
 }

@@ -1,3 +1,4 @@
+import { PageFrame } from "../features/shared/PageFrame";
 import {drill} from "../features/overview/context";
 import { useEffect, useState } from "react";
 import {
@@ -146,7 +147,7 @@ export function ReviewPage({ active }: { active: boolean }) {
   }
   if (!data && index.isError)
     return (
-      <Alert
+      <PageFrame title="盘后复盘"><Alert
         type="error"
         showIcon
         message="复盘目录读取失败"
@@ -160,9 +161,9 @@ export function ReviewPage({ active }: { active: boolean }) {
             重新加载
           </Button>
         }
-      />
+      /></PageFrame>
     );
-  if (!data) return <Card loading>正在载入</Card>;
+  if (!data) return <PageFrame title="盘后复盘"><Card loading>正在载入</Card></PageFrame>;
   const id = snapshot?.id,
     r = snapshot?.payload;
   const patch = (next: Partial<Scope>) => setSpec({ ...spec, ...next });
@@ -300,15 +301,27 @@ export function ReviewPage({ active }: { active: boolean }) {
     </Flex>
   );
   return (
-    <Flex vertical gap="middle">
-      <Flex align="center" justify="space-between" wrap gap="small">
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          盘后复盘
-        </Typography.Title>
-        <Hint type="secondary">仅查询本地数据 · 生成后保存版本</Hint>
-      </Flex>
-      <Card size="small">
-        <Flex wrap gap="small">
+    <PageFrame title="盘后复盘" description="仅查询本地数据 · 生成后保存版本"
+      actions={<>
+          {id && (
+            <Button onClick={() => download("复盘-" + id, snapshot)}>
+              导出当前版
+            </Button>
+          )}
+          <Button
+            type="primary"
+            loading={busy}
+            onClick={() => open()}
+            disabled={
+              !spec.day ||
+              spec.day > today ||
+              (spec.mode === "pool" && !spec.symbols.length)
+            }
+          >
+            生成复盘
+          </Button>
+      </>}
+      filters={<>
           <Select
             aria-label="复盘市场"
             style={{ width: 110 }}
@@ -355,24 +368,8 @@ export function ReviewPage({ active }: { active: boolean }) {
             value={spec.window}
             onChange={(window) => patch({ window })}
           />
-          <Button
-            type="primary"
-            loading={busy}
-            onClick={() => open()}
-            disabled={
-              !spec.day ||
-              spec.day > today ||
-              (spec.mode === "pool" && !spec.symbols.length)
-            }
-          >
-            生成复盘
-          </Button>
-          {id && (
-            <Button onClick={() => download("复盘-" + id, snapshot)}>
-              导出当前版
-            </Button>
-          )}
-        </Flex>
+      </>}>
+      <Flex vertical gap="middle">
         <Collapse
           ghost
           items={[
@@ -445,7 +442,6 @@ export function ReviewPage({ active }: { active: boolean }) {
             },
           ]}
         />
-      </Card>
       {r && (
         <>
           <Flex align="center" wrap gap="small">
@@ -497,7 +493,7 @@ export function ReviewPage({ active }: { active: boolean }) {
       {r && JSON.stringify(spec) !== JSON.stringify(r.spec) && (
         <Alert type="info" message="筛选设置已变更，下方仍为上次生成的版本。" />
       )}
-      <Tabs
+      <Tabs size="small" className="gl-list-tabs"
         key={id ?? "index"}
         activeKey={views[tab] ? tab : Object.keys(views)[0]}
         onChange={setTab}
@@ -507,6 +503,7 @@ export function ReviewPage({ active }: { active: boolean }) {
           children,
         }))}
       />
-    </Flex>
+      </Flex>
+    </PageFrame>
   );
 }

@@ -1,3 +1,4 @@
+import { FilterBar } from "../features/shared/PageFrame";
 import { type LabSnapshot } from "./FactorLab";
 import { useState } from "react";
 import {
@@ -172,24 +173,23 @@ function Report({
 export function DragonPage({ active }: { active: boolean }) {
   const [market, setMarket] = useState("SH");
   return (
-    <Card
-      title="每日精选"
-      extra={
-        <Select
-          value={market}
-          onChange={setMarket}
-          options={["SH", "SZ", "BJ"].map((value, i) => ({
-            value,
-            label: ["沪市", "深市", "北交所"][i],
-          }))}
-        />
-      }
-    >
-      <MarketView key={market} active={active} market={market} />
-    </Card>
+    <MarketView
+      key={market}
+      active={active}
+      market={market}
+      setMarket={setMarket}
+    />
   );
 }
-function MarketView({ market, active }: { market: string; active: boolean }) {
+function MarketView({
+  market,
+  active,
+  setMarket,
+}: {
+  market: string;
+  active: boolean;
+  setMarket: (market: string) => void;
+}) {
   const [choice, setChoice] = useState("");
   const directory = useQuery({
     queryKey: ["dragon", market],
@@ -209,8 +209,17 @@ function MarketView({ market, active }: { market: string; active: boolean }) {
   });
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-      <Typography.Text type="secondary">历史研究报告</Typography.Text>
-      <Flex gap={10} wrap>
+      <FilterBar label="历史研究报告">
+        <Select
+          aria-label="报告市场"
+          style={{ width: 116 }}
+          value={market}
+          onChange={setMarket}
+          options={["SH", "SZ", "BJ"].map((value, i) => ({
+            value,
+            label: ["沪市", "深市", "北交所"][i],
+          }))}
+        />
         <Select
           style={{ minWidth: 224 }}
           placeholder="选择已发布报告"
@@ -232,7 +241,7 @@ function MarketView({ market, active }: { market: string; active: boolean }) {
         >
           刷新
         </Button>
-      </Flex>
+      </FilterBar>
       {(result.error || directory.error) && (
         <Alert
           type="error"

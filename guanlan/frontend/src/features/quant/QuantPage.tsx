@@ -1,3 +1,4 @@
+import { PageFrame } from "../shared/PageFrame";
 import { ModuleTabs } from "./ModuleTabs";
 import { SetList, SetHistory } from "./FactorSets";
 import { FactorStudy } from "./FactorStudy";
@@ -132,14 +133,18 @@ export function QuantPage({ page = "home" }: { page?: string }) {
   };
   const data = dir.data;
   if (!data)
-    return dir.error ? (
-      <Alert
-        type="error"
-        message="研究记录读取失败"
-        action={<Button onClick={() => dir.refetch()}>重试</Button>}
-      />
-    ) : (
-      <Card loading />
+    return (
+      <PageFrame title={headings[page]}>
+        {dir.error ? (
+          <Alert
+            type="error"
+            message="研究记录读取失败"
+            action={<Button onClick={() => dir.refetch()}>重试</Button>}
+          />
+        ) : (
+          <Card loading />
+        )}
+      </PageFrame>
     );
   const jobs = data.jobs.filter(
     (j) => page === "home" || kinds[page]?.includes(j.request.params.kind),
@@ -274,7 +279,10 @@ export function QuantPage({ page = "home" }: { page?: string }) {
     </Flex>
   );
   return (
-    <Card size="small" title={headings[page]}>
+    <PageFrame
+      title={headings[page]}
+      actions={page !== "models" && !views[page] ? toolbar : undefined}
+    >
       {page === "models" ? (
         <ModelList datasets={data.datasets ?? []} show={show} />
       ) : views[page] ? (
@@ -294,7 +302,6 @@ export function QuantPage({ page = "home" }: { page?: string }) {
               {page === "datasets" ? (data.datasets?.length ?? 0) : jobs.length}{" "}
               条记录
             </span>
-            {toolbar}
           </Flex>
           {content}
         </Flex>
@@ -411,6 +418,6 @@ export function QuantPage({ page = "home" }: { page?: string }) {
           </Flex>
         )}
       </Drawer>
-    </Card>
+    </PageFrame>
   );
 }

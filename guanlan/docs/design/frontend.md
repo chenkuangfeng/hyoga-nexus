@@ -52,7 +52,7 @@
 
 ## 4. 组件、尺寸与状态
 
-- 应用外框和工作台页签由应用入口负责。完整页面优先使用 `PageContainer` 的 `title`、`tags`、`extra`、`onBack`。嵌入页签的内容直接渲染区块。单页仅一个一级标题，卡片只承载有独立主题的区块，避免整页套卡和重复页头。
+- 应用外框和工作台页签由应用入口负责。完整业务页面使用 [PageFrame](../../frontend/src/features/shared/PageFrame.tsx) 的 `title`、`tags`、`actions` 和 `back`。嵌入页签的内容直接渲染区块。单页仅一个一级标题，卡片只承载有独立主题的区块，避免整页套卡和重复页头。
 - 参照[因子中心](../../frontend/src/features/quant/QuantPage.tsx)的[页签与操作排列](../../frontend/src/features/quant/ModuleTabs.tsx)。简单表格用 `Table`，需要列设置、密度或批量工具时用 `ProTable`。自建筛选区时设置 `search={false}`，使用 `headerTitle` 和 `toolBarRender` 分配工具栏两侧内容。跨业务复用时只提取布局和事件接口，筛选规则、请求与权限留在业务模块。
 - 颜色、字号、圆角和密度沿用[主题配置](../../frontend/src/theme.ts)与 `theme.useToken()`。页标题、区块标题、正文默认分别采用 20、16、14 px 的视觉层级，紧凑表格可用 13 px。区域间距 16 px，区块内 12 px，控件间 8 px。同行控件同尺寸。链接跟随主色，涨跌遵循用户配色并保留正负号。
 - 宽度不足时先收低频操作，再让筛选控件按组折行。低于 768 px，页头操作另起一行，页签操作移到页签栏上方，摘要改为一至两列，解除遮挡正文的固定列。只有表格、页签等局部区域允许横向滚动。图标按钮提供可访问名称，关键操作支持键盘和触屏。
@@ -60,7 +60,9 @@
 
 ## 5. 实施和评审核对
 
-[共享列表组件](../../frontend/src/features/shared/ListPage.tsx)由我的自选和游资资料使用。通过 `actions`、`tabs`、`filters` 和 `onReset` 提供页面操作、受控页签、筛选控件和重置事件。结果计数用 `ListSummary`，内嵌 `ProTable` 设置 `cardProps={false}`。其他页面按业务逐步迁移，保留原有查询、采集、权限与导航行为，行为变更按仓库 OpenSpec 流程处理。
+工作台菜单、专题和个股详情共用 `PageFrame`。通过 `tabs`、`filters` 和 `onReset` 提供受控页签、筛选控件和重置事件。页签内的独立查询使用 `FilterBar`。登录页保留独立表单。我的自选和游资资料使用基于同一页头的[紧凑列表组件](../../frontend/src/features/shared/ListPage.tsx)，结果计数用 `ListSummary`，内嵌 `ProTable` 设置 `cardProps={false}`。
+
+[页面布局回归](../../frontend/layout.spec.ts)通过 `GUANLAN_LAYOUT_URL` 和 `GUANLAN_E2E_PASSWORD` 连接独立测试工作台，需在测试自选中预置 `SH.600001`。在前端目录执行 `pnpm test layout.spec.ts`。
 
 - [ ] 能从标题、当前页签、已应用条件和已选数量判断每个按钮影响哪些对象，操作入口无重复。
 - [ ] 在 1440、1024、390 px 检查长标题、多条件、长代码和多板块；页面无横向溢出，关键数值和操作可见或可滚动到达。

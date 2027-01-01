@@ -1,3 +1,4 @@
+import { PageFrame, FilterBar } from "../features/shared/PageFrame";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -11,14 +12,12 @@ import {
   Progress,
   Segmented,
   Space,
-  Tabs,
   Select,
   Switch,
   Table,
   Tag,
   Typography,
 } from "antd";
-import { PageContainer } from "@ant-design/pro-components";
 import { request } from "../api";
 import { DailyBarsTable } from "../Market";
 import { MarketCoverage } from "../components/MarketCoverage";
@@ -114,9 +113,9 @@ export function MonitorPage({
       (filter === "全部" || (filter === "采集失败" ? r.failed : !r.latest)),
   );
   return (
-    <PageContainer
+    <PageFrame
       title="数据监控"
-      extra={[
+      actions={[
         <Button key="browse" onClick={() => navigate("/datasets")}>
           数据浏览
         </Button>,
@@ -138,22 +137,19 @@ export function MonitorPage({
           检查本地数据
         </Button>,
       ]}
+      tabs={{
+        activeKey: tab,
+        onChange: (k) => (k === "个股完整度" ? jump() : change(k)),
+        items: ["概览", "个股完整度", "数据集状态"].map((k) => ({
+          key: k,
+          label: k === "概览" ? "监控概览" : k,
+        })),
+      }}
     >
       {snapshot.error && (
         <Alert type="error" message={snapshot.error.message} />
       )}
       {check.error && <Alert type="error" message={check.error.message} />}
-      <Tabs
-        activeKey={tab}
-        onChange={(k) => {
-          if (k === "个股完整度") jump();
-          else change(k);
-        }}
-        items={["概览", "个股完整度", "数据集状态"].map((k) => ({
-          key: k,
-          label: k === "概览" ? "监控概览" : k,
-        }))}
-      />
       {tab === "数据集状态" && (market || watch || sector) && (
         <Alert
           type="info"
@@ -172,7 +168,14 @@ export function MonitorPage({
         />
       )}
       {tab !== "数据集状态" && (
-        <Space wrap style={{ marginBottom: 16 }}>
+        <FilterBar
+          label="监控范围"
+          onReset={() => {
+            setMarket("");
+            setSector("");
+            setWatch(false);
+          }}
+        >
           <Segmented
             value={market}
             onChange={(v) => {
@@ -206,7 +209,7 @@ export function MonitorPage({
           <Typography.Text type="secondary">
             {q?.lo} 至 {q?.hi} · 最近核查 {time(q?.updated)}
           </Typography.Text>
-        </Space>
+        </FilterBar>
       )}
       {tab === "概览" && (
         <div className="qm">
@@ -247,7 +250,11 @@ export function MonitorPage({
               </Button>
             }
           >
-            <Space wrap style={{ marginBottom: 12 }}>
+            <Space
+              className="gl-list-filters"
+              wrap
+              style={{ marginBottom: 12 }}
+            >
               <Input
                 allowClear
                 aria-label="搜索数据集"
@@ -366,7 +373,7 @@ export function MonitorPage({
           </Card>
         </div>
       )}
-    </PageContainer>
+    </PageFrame>
   );
 }
 
@@ -465,7 +472,7 @@ function Stocks({
   return (
     <>
       <Card>
-        <Space wrap style={{ marginBottom: 16 }}>
+        <Space className="gl-list-filters" wrap style={{ marginBottom: 16 }}>
           <Button
             loading={summary.isFetching}
             onClick={() => {

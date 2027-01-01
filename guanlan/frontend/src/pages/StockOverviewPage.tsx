@@ -1,3 +1,5 @@
+import { origins, visitProfile } from "../features/stock/origin";
+import { PageFrame } from "../features/shared/PageFrame";
 import { ValuationPanel } from "./ValuationPanel";
 import { TechnicalPanel } from "./TechnicalPanel";
 import { Documents } from "./Documents";
@@ -24,14 +26,13 @@ import {
   Typography,
 } from "antd";
 import {
-  ArrowLeftOutlined,
   EditOutlined,
   LinkOutlined,
   PlusOutlined,
   ReloadOutlined,
   ScheduleOutlined,
 } from "@ant-design/icons";
-import { PageContainer, ProCard } from "@ant-design/pro-components";
+import { ProCard } from "@ant-design/pro-components";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { queryClient, request } from "../api";
 import { useCatalog } from "../collection";
@@ -273,29 +274,26 @@ export function StockOverviewPage({
     onError: (e: Error) => message.error(e.message),
   });
 
+  const origin = origins.get(symbol);
+  const back = origin
+    ? { label: "返回游资看板", open: () => visitProfile(origin) }
+    : { label: "返回我的自选", open: onBackToWatchlist };
+
   if (isPending) {
     return (
-      <PageContainer title={stockName ? `${stockName}（${symbol}）` : symbol}>
+      <PageFrame back={back} title={stockName ? `${stockName}（${symbol}）` : symbol}>
         <div style={{ padding: 48, textAlign: "center" }}>
           <Spin size="large" />
         </div>
-      </PageContainer>
+      </PageFrame>
     );
   }
 
   if (error || !data) {
     return (
-      <PageContainer
+      <PageFrame
         title={stockName ? `${stockName}（${symbol}）` : symbol}
-        extra={[
-          <Button
-            key="back"
-            icon={<ArrowLeftOutlined />}
-            onClick={onBackToWatchlist}
-          >
-            返回我的自选
-          </Button>,
-        ]}
+        back={back}
       >
         <Alert
           type="warning"
@@ -318,7 +316,7 @@ export function StockOverviewPage({
             </Space>
           }
         />
-      </PageContainer>
+      </PageFrame>
     );
   }
 
@@ -385,9 +383,10 @@ export function StockOverviewPage({
   };
 
   return (
-    <PageContainer
+    <PageFrame
       title={resolvedName === symbol ? symbol : `${resolvedName}（${symbol}）`}
-      subTitle={item.note ? `备注：${item.note}` : "本地行情与研究数据"}
+      back={back}
+      description={item.note ? `备注：${item.note}` : undefined}
       tags={
         <Space size={6} wrap>
           <Tag color="blue">{MARKET_NAMES[item.market] ?? item.market}</Tag>
@@ -399,13 +398,20 @@ export function StockOverviewPage({
           ))}
         </Space>
       }
-      extra={[
+      actions={[
         <Button
           key="refresh"
           icon={<ReloadOutlined spin={isFetching} />}
           onClick={() => {void refetch(); void queryClient.invalidateQueries({queryKey:["workbench","overview"]})}}
         >
           刷新
+        </Button>,
+        <Button
+          key="schedules"
+          icon={<ScheduleOutlined />}
+          onClick={onGoToSchedules}
+        >
+          计划任务
         </Button>,
         item.in_watchlist ? (
           <Button key="edit" icon={<EditOutlined />} onClick={openEditDrawer}>
@@ -422,20 +428,6 @@ export function StockOverviewPage({
             {item.archived_at ? "恢复自选" : "加入我的自选"}
           </Button>
         ),
-        <Button
-          key="schedules"
-          icon={<ScheduleOutlined />}
-          onClick={onGoToSchedules}
-        >
-          计划任务
-        </Button>,
-        <Button
-          key="back"
-          icon={<ArrowLeftOutlined />}
-          onClick={onBackToWatchlist}
-        >
-          返回我的自选
-        </Button>,
       ]}
     >
       {item.archived_at && (
@@ -576,6 +568,6 @@ export function StockOverviewPage({
           </Form.Item>
         </Form>
       </Drawer>
-    </PageContainer>
+    </PageFrame>
   );
 }

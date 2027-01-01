@@ -143,12 +143,8 @@ export function SelectionPage({
   const error = dir.error || detail.error;
   return (
     <Flex vertical gap={12}>
-      <Card size="small">
-        <Flex wrap gap={12} align="center" justify="space-between">
+      <Flex className="gl-list-filters" wrap gap={8} align="center" justify="space-between">
           <Space wrap>
-            <Typography.Title level={4} style={{ margin: 0 }}>
-              智能选股
-            </Typography.Title>
             <Tag color="gold">盘后实验</Tag>
             <Tag>{dir.data?.rules.automatic ? "自动执行" : "手动执行"}</Tag>
           </Space>
@@ -179,8 +175,7 @@ export function SelectionPage({
               执行选股
             </Button>
           </Space>
-        </Flex>
-      </Card>
+      </Flex>
       {error && (
         <Alert
           type="error"

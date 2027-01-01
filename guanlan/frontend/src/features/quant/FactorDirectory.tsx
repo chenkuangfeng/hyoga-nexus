@@ -1,3 +1,4 @@
+import { FilterBar } from "../shared/PageFrame";
 import { shortName } from "./featureCatalog";
 import { useState } from "react";
 import { Button, Checkbox, Flex, Input, Select, Table, Typography } from "antd";
@@ -50,16 +51,26 @@ export function FactorDirectory({
       [r.id, r.group, r.formula, r.description, r.alias, r.warning]
         .join(" ")
         .toLowerCase()
-        .includes(search),
+        .includes(search.toLowerCase()),
   );
   return (
     <Flex vertical gap={12}>
-      <Flex wrap gap={12} align="center">
+      <FilterBar
+        label="因子目录筛选"
+        onReset={() => {
+          setSearch("");
+          setGroup(undefined);
+          setFlag(undefined);
+          setOnly(false);
+        }}
+      >
         <Input.Search
-          style={{ maxWidth: 320 }}
+          className="gl-list-search"
+          aria-label="搜索因子"
+          value={search}
           placeholder="搜索中文说明、编号、来源或公式"
           allowClear
-          onChange={(e) => setSearch(e.target.value.toLowerCase())}
+          onChange={(e) => setSearch(e.target.value)}
         />
         <Select
           showSearch
@@ -87,8 +98,8 @@ export function FactorDirectory({
         <Checkbox checked={only} onChange={(e) => setOnly(e.target.checked)}>
           只看收藏
         </Checkbox>
-        <Typography.Text type="secondary">{visible.length} 项</Typography.Text>
-      </Flex>
+      </FilterBar>
+      <Typography.Text type="secondary">共 {visible.length} 项</Typography.Text>
       {selected.length > 0 && (
         <Flex gap={8} wrap align="center">
           已选 {selected.length} 项

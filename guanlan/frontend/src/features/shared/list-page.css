@@ -1,4 +1,4 @@
-.gl-list-page {
+.gl-work-page {
   margin-bottom: 16px;
   padding: 16px;
   min-width: 0;
@@ -12,6 +12,62 @@
   font-size: 20px;
   line-height: 32px;
   font-weight: 600;
+}
+.gl-page-identity,
+.gl-page-actions,
+.gl-page-body,
+.gl-page-body > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.gl-page-identity h1,
+.gl-page-description {
+  overflow-wrap: anywhere;
+}
+.gl-page-description {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+.gl-list-heading + .gl-page-body:not(:empty),
+.gl-list-heading + .gl-list-filters,
+.gl-page-description + .gl-page-body:not(:empty),
+.gl-page-description + .gl-list-filters,
+.gl-work-page > .gl-list-filters + .gl-page-body:not(:empty) {
+  margin-top: 16px;
+}
+.gl-list-page .gl-work-page > .gl-list-filters + .gl-page-body:not(:empty) {
+  margin-top: 0;
+}
+.gl-page-body .ant-card-head {
+  padding-inline: 16px;
+  min-height: 44px;
+}
+.gl-page-body .ant-card-head-title {
+  font-size: 16px;
+}
+.gl-page-body .ant-card:not(.ant-card-small) > .ant-card-body {
+  padding: 16px;
+}
+.gl-page-body .ant-table-cell {
+  font-variant-numeric: tabular-nums;
+}
+.gl-page-body .ant-table-content {
+  overflow-x: auto;
+}
+.gl-page-body .ant-tabs,
+.gl-page-body .ant-card,
+.gl-page-body .ant-space-item,
+.gl-page-body .ant-flex > * {
+  min-width: 0;
+}
+.gl-list-filters {
+  width: 100%;
+}
+.gl-list-filters > *,
+.gl-page-body .ant-select,
+.gl-page-body .ant-picker {
+  max-width: 100%;
 }
 .gl-list-tabs {
   margin-top: 12px;
@@ -36,7 +92,7 @@
   font-size: 13px;
   font-weight: 400;
 }
-.gl-list-page .ant-pro-table-list-toolbar-container {
+.gl-work-page .ant-pro-table-list-toolbar-container {
   padding-block: 8px;
 }
 .gl-list-page .ant-table-cell {
@@ -61,18 +117,34 @@
   }
 }
 @media (max-width: 767px) {
-  .gl-list-page {
+  .gl-work-page {
     padding: 12px;
     margin-block: 0;
   }
-  .gl-list-heading h1,
+  .gl-list-heading .gl-page-identity,
   .gl-list-filters .gl-list-search {
     width: 100%;
   }
-  .gl-list-heading > .ant-flex {
+  .gl-list-heading > .gl-page-actions {
     display: grid;
     width: 100%;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gl-list-heading .gl-page-actions > :only-child {
+    grid-column: 1 / -1;
+  }
+  .gl-page-body .ant-card-head-wrapper {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-block: 8px;
+  }
+  .gl-page-body .ant-card-extra {
+    max-width: 100%;
+    white-space: normal;
+  }
+  .gl-page-body .ant-card-head-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .gl-list-heading .ant-btn {
     padding-inline: 6px;
@@ -81,31 +153,34 @@
     padding: 8px;
   }
   /* 取消固定列时同时关闭边缘阴影，防止其延伸到卡片之外。 */
-  .gl-list-page .ant-table-cell-fix-left-last::after,
-  .gl-list-page .ant-table-cell-fix-right-first::after {
+  .gl-work-page .ant-table-cell-fix-left-last::after,
+  .gl-work-page .ant-table-cell-fix-right-first::after {
     display: none;
   }
-  .gl-list-page .ant-pro-table-list-toolbar-container {
+  .gl-work-page .ant-pro-table-list-toolbar-container {
     flex-flow: row nowrap;
     align-items: center;
   }
-  .gl-list-page .ant-pro-table-list-toolbar-left {
+  .gl-work-page .ant-pro-table-list-toolbar-left {
     min-width: 0;
     margin-bottom: 0;
     width: auto;
   }
-  .gl-list-page .ant-pro-table-list-toolbar-right {
+  .gl-work-page .ant-pro-table-list-toolbar-right {
     flex: none;
     width: auto;
   }
   .gl-list-summary {
     row-gap: 0 !important;
   }
-  .gl-list-page .ant-table .ant-table-cell-fix-left,
-  .gl-list-page .ant-table .ant-table-cell-fix-right {
+  .gl-work-page .ant-table .ant-table-cell-fix-left,
+  .gl-work-page .ant-table .ant-table-cell-fix-right {
     position: static !important;
   }
 }
-.gl-list-page > .ant-alert {
+.gl-page-body > .ant-alert {
   margin-top: 12px;
+}
+.gl-page-body > .gl-list-filters:not(:last-child) {
+  margin-bottom: 12px;
 }

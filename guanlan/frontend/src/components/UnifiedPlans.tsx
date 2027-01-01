@@ -139,6 +139,8 @@ export function UnifiedPlans({
   return (
     <>
       <ProTable<Item>
+        cardProps={false}
+        size="small"
         headerTitle="计划调度管理"
         tooltip="手动和定时执行都会按计划年限自动查缺，快照和名录更新到最新状态。"
         rowKey="code"

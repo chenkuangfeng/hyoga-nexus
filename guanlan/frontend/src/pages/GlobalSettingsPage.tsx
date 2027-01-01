@@ -1,3 +1,4 @@
+import { PageFrame } from "../features/shared/PageFrame";
 import {
   App,
   Alert,
@@ -32,8 +33,7 @@ export function GlobalSettingsPage() {
     onError: (e) => message.error(e.message),
   });
   return (
-    <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-      <Typography.Title level={3}>全局配置</Typography.Title>
+    <PageFrame title="全局配置">
       <Card title="股票池范围">
         <Typography.Paragraph type="secondary">
           龙虎榜天数在各采集项目中设置。每日精选共用以下天数，按各市场开市日计算。只影响已勾选的股票池，多个名单自动去重。
@@ -86,6 +86,6 @@ export function GlobalSettingsPage() {
           </Form>
         )}
       </Card>
-    </Space>
+    </PageFrame>
   );
 }

@@ -1,3 +1,4 @@
+import { PageFrame } from "../features/shared/PageFrame";
 import {drill} from "../features/overview/context";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -103,12 +104,13 @@ export function SentimentPage({ active }: { active: boolean }) {
   const b = query.data?.breadth;
   const boards = query.data?.boards;
   return (
-    <Flex vertical gap="middle">
-      <Flex wrap gap="small" align="center">
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          市场情绪
-        </Typography.Title>
-        <Tag>轻量 · 本地数据 v{query.data?.version ?? "2"}</Tag>
+    <PageFrame title="市场情绪" tags={<Tag>轻量 · 本地数据 v{query.data?.version ?? "2"}</Tag>} actions={<Button
+          disabled={!day || day > today}
+          loading={query.isFetching}
+          onClick={() => query.refetch()}
+        >
+          刷新
+        </Button>} filters={<>
         <Select
           aria-label="交易所"
           options={markets}
@@ -124,14 +126,8 @@ export function SentimentPage({ active }: { active: boolean }) {
           onChange={(e) => setDay(e.target.value)}
           style={{ width: 170 }}
         />
-        <Button
-          disabled={!day || day > today}
-          loading={query.isFetching}
-          onClick={() => query.refetch()}
-        >
-          刷新
-        </Button>
-      </Flex>
+    </>}>
+    <Flex vertical gap="middle">
       {(!day || day > today) && (
         <Alert message="请选择今天或更早的日期" type="info" />
       )}
@@ -252,6 +248,7 @@ export function SentimentPage({ active }: { active: boolean }) {
         </>
       )}
     </Flex>
+    </PageFrame>
   );
 }
 

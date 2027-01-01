@@ -23,7 +23,7 @@ export function ModuleTabs({
       {!wide && actions}
       <Tabs
         size="small"
-        className={className}
+        className={["gl-list-tabs", className].filter(Boolean).join(" ")}
         activeKey={active}
         onChange={onChange}
         destroyOnHidden

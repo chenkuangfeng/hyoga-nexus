@@ -337,9 +337,8 @@ export function ScreenerPage({
   );
   return (
     <div ref={area} className="sc-page">
-      <div className="sc-flex">
+      <div className="sc-flex gl-list-filters">
         <Space>
-          <h2>策略选股</h2>
           <Button
             icon={compact || folded ? <FilterOutlined /> : <MenuFoldOutlined />}
             aria-label={compact || folded ? "筛选条件" : "收起条件"}

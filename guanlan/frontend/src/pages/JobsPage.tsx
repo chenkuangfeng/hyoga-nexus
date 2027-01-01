@@ -1,3 +1,4 @@
+import { PageFrame, FilterBar } from "../features/shared/PageFrame";
 import { TaskSummary } from "../features/shared/TaskSummary";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../api";
@@ -9,8 +10,7 @@ import { JobPoller } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
 import { useCatalog } from "../collection";
 import { useState } from "react";
-import { Button, Drawer, Select, Space } from "antd";
-import { PageContainer } from "@ant-design/pro-components";
+import { Button, Drawer, Select } from "antd";
 import {
   IndicatorLogs,
   ScheduleLogsDrawer,
@@ -69,13 +69,12 @@ export function JobsPage({
     enabled: logsOnly && !!clocks?.some((c) => c.code === logFilter),
     refetchInterval: 10000,
   });
-  const filteredJobs =
-    logFilter === "all" ? jobs : (byPlan.data ?? []);
+  const filteredJobs = logFilter === "all" ? jobs : (byPlan.data ?? []);
 
   return (
-    <PageContainer
+    <PageFrame
       title={logsOnly ? "任务中心" : "计划任务"}
-      extra={
+      actions={
         logsOnly
           ? undefined
           : [
@@ -107,19 +106,17 @@ export function JobsPage({
         />
       ) : (
         <div>
-          <Space style={{ marginBottom: 12 }}>
+          <FilterBar label="执行日志筛选" onReset={() => setLogFilter("all")}>
             <strong>最近执行日志</strong>
             <Select
               key="filter"
               aria-label="按计划任务筛选日志"
-              size="small"
               style={{ width: 170 }}
               value={logFilter}
               onChange={setLogFilter}
               options={[{ label: "全部计划任务", value: "all" }, ...options]}
             />
             <Button
-              size="small"
               onClick={() => {
                 onRefresh();
 
@@ -129,16 +126,18 @@ export function JobsPage({
             >
               刷新日志
             </Button>
-          </Space>
-          <IndicatorLogs
-            key={logFilter}
-            names={names}
-            jobs={filteredJobs}
-            loading={byPlan.isLoading}
-            busy={busy}
-            pendingPath={pendingPath}
-            onCancelJob={onCancelJob}
-          />
+          </FilterBar>
+          <div style={{ marginTop: 12 }}>
+            <IndicatorLogs
+              key={logFilter}
+              names={names}
+              jobs={filteredJobs}
+              loading={byPlan.isLoading}
+              busy={busy}
+              pendingPath={pendingPath}
+              onCancelJob={onCancelJob}
+            />
+          </div>
         </div>
       )}
 
@@ -158,6 +157,6 @@ export function JobsPage({
         onClose={() => setLogTask(null)}
         onCancelJob={onCancelJob}
       />
-    </PageContainer>
+    </PageFrame>
   );
 }

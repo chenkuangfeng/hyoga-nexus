@@ -1,3 +1,4 @@
+import { PageFrame } from "./features/shared/PageFrame";
 import {modules} from "./features/quant/modules";
 import {QuantPage} from "./features/quant/QuantPage";
 import {Overview} from "./features/overview/Overview";
@@ -672,10 +673,9 @@ function WorkspaceShell({
           {tabs.some((tab) => tab.key === "/selection") && <div hidden={currentTab.key !== "/selection"}><Smart active={activeKey==="/selection"} open={openStockTab}/></div>}
           {tabs.some((tab) => tab.key === "/screening") && (
             <div hidden={currentTab.key !== "/screening"}>
-              <ScreenerPage
-                active={currentTab.key === "/screening"}
-                onOpenStock={openStockTab}
-              />
+              <PageFrame title="策略筛选">
+                <ScreenerPage active={currentTab.key === "/screening"} onOpenStock={openStockTab} />
+              </PageFrame>
             </div>
           )}
 

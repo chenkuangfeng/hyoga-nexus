@@ -519,9 +519,6 @@ export function Workspace({
               set(scenes[v]);
             }}
           />
-          {origin && (
-            <Button onClick={() => visitProfile(origin)}>返回游资看板</Button>
-          )}
         </Space>
       </div>
       {(seats.isError || mood.isError) && (
@@ -531,6 +528,8 @@ export function Workspace({
         />
       )}
       <Tabs
+        size="small"
+        className="gl-list-tabs"
         destroyOnHidden
         activeKey={tab}
         onChange={go}
