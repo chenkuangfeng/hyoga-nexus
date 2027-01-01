@@ -24,6 +24,7 @@ export const poolOptions = [
 /** 旧的龙虎榜包含精选和待结算。展开时保留原有授权，上榜天数随规则保存。 */
 export function poolDraft(rule?: Rule): Rule {
   const scope = rule?.scope;
+  if (scope === "market") return { scope, pools: [] };
   if (scope === "dragon" || scope === "union" || scope === "picks") {
     const pools: Pool[] = ["picks", "pending"];
     if (scope !== "picks") pools.unshift("dragon");

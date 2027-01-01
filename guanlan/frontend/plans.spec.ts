@@ -29,7 +29,7 @@ test("六项采集计划与动态范围预览", async ({ page }) => {
   await expect(page.getByLabel("执行时间")).toHaveValue("16:00");
   const all = page.getByRole("checkbox", { name: "全选可用项" });
   await all.check();
-  await expect(page.getByLabel("全市场范围")).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "全市场范围" })).toBeVisible();
   await page.keyboard.press("Escape");
   // 演示库其他计划保留 CSV 导入记录，宏观计划为空白草稿。
   await page
@@ -51,7 +51,7 @@ test("六项采集计划与动态范围预览", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: /财务与公司事件/ });
   const item = dialog.getByRole("checkbox", { name: "事件索引", exact: true });
   if (!(await item.isChecked())) await item.check();
-  await dialog.locator('.ant-select[aria-label="事件索引范围"]').click();
+  await dialog.getByRole("combobox", { name: "事件索引范围" }).press("Enter");
   const optionsList = page.locator(".ant-select-item-option:visible");
   await expect(
     optionsList.filter({ hasText: /指定股票|指定板块/ }),
@@ -229,35 +229,38 @@ test("六个计划的指标逐项唯一，全市场与个股只提交一种范�
       expect(seen.has(name), name).toBe(false);
       seen.add(name);
     }
-    if (code === "live" || code === "close") {
-      const name = code === "live" ? "行情快照" : "日线";
-      expect(names).toContain(name);
-      const stock = drawer.locator(
-        '.ant-select[aria-label="' + name + '范围"]',
-      );
-      for (const pool of ["我的自选", "龙虎榜", "每日精选"])
-        await expect(stock).toContainText(pool);
-      await drawer
-        .locator('.ant-select[aria-label="' + name + '范围"]')
-        .click();
-      await page
-        .locator(".ant-select-item-option:visible")
-        .filter({ hasText: /^全市场$/ })
-        .click();
-      await expect(
-        drawer.locator('.ant-select[aria-label="全市场范围"]'),
-      ).toBeVisible();
-      const post = page.waitForRequest(
-        (r) => r.url().endsWith("/plans/" + code) && r.method() === "PUT",
-      );
-      await drawer.getByRole("button", { name: "保存配置" }).click();
-      const parts = (await post).postDataJSON().parts;
-      expect(parts[code === "live" ? "quotes" : "universe"].datasets).toEqual([
-        name,
-      ]);
-      const ds = Object.values(parts).flatMap((p: any) => p.datasets);
-      expect(new Set(ds).size).toBe(ds.length);
-    } else await page.keyboard.press("Escape");
+    const scopes = drawer.locator('tbody .ant-select[aria-label$="范围"]');
+    for (const stock of await scopes.all()) {
+      if (code === "finance") {
+        for (const pool of ["我的自选", "龙虎榜", "每日精选"])
+          await expect(stock).toContainText(pool);
+      } else await expect(stock).toContainText("全市场");
+    }
+    if (code === "finance" || code === "live") {
+      const name = code === "finance" ? "利润表" : "分钟";
+      const stock = drawer.locator('.ant-select[aria-label="' + name + '范围"]');
+      await stock.locator("input").press("Enter");
+      const label = code === "finance" ? "全市场" : "我的自选";
+      await page.locator(".ant-select-item-option:visible")
+        .filter({ hasText: new RegExp("^" + label + "$") }).click({ timeout: 6000 });
+      await page.keyboard.press("Escape");
+      await expect(stock).toContainText(label);
+      await expect(stock).not.toContainText(code === "finance" ? "我的自选" : "全市场");
+    }
+    const post = page.waitForRequest(
+      (r) => r.url().endsWith("/plans/" + code) && r.method() === "PUT",
+    );
+    await drawer.getByRole("button", { name: "保存配置" }).click();
+    const parts = (await post).postDataJSON().parts;
+    if (code === "live") {
+      expect(parts.quotes.datasets).toEqual(["行情快照"]);
+      expect(parts.realtime.rules["分钟"].scope).toBe("inherit");
+    }
+    if (code === "close") expect(parts.universe.datasets).toContain("日线");
+    if (code === "finance") expect(parts.reports.rules["利润表"].scope).toBe("market");
+    if (code === "base") expect(parts.boards.rules["同花顺个股行业"].scope).toBe("market");
+    const ds = Object.values(parts).flatMap((p: any) => p.datasets);
+    expect(new Set(ds).size).toBe(ds.length);
     await expect(drawer).toHaveCount(0);
   }
 });

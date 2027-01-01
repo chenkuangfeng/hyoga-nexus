@@ -155,7 +155,7 @@ class Rule(BaseModel, extra="forbid"):
     """数据集局部覆盖，空值继承计划默认值。"""
 
     scope: Literal[
-        "inherit", "watch", "dragon", "union", "picks", "stocks", "board", "mix"
+        "inherit", "watch", "dragon", "union", "picks", "stocks", "board", "mix", "market"
     ] = "inherit"
     pools: list[Literal["watch", "dragon", "picks", "pending", "rotation"]] = Field(
         default_factory=list, max_length=5
@@ -210,6 +210,7 @@ class Selection(TaskScope, extra="forbid"):
                 or not available_markets(provider, ds)
                 or (ds in PUBLIC and rule.scope != "inherit")
                 or ("rotation" in rule.pools and ds not in ("同花顺个股行业","同花顺个股概念"))
+                or (rule.scope == "market" and (rule.stocks or rule.board))
                 or ((rule.scope == "mix") != bool(rule.pools))
                 or len(set(rule.pools)) != len(rule.pools)
                 or (rule.scope == "board" and not rule.board.strip())

@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import date
 
 from ..market.windows import start_date
-from .catalog import PUBLIC, resolve_targets
+from .catalog import PUBLIC, available_markets, resolve_targets
 from .tables import table_name
 
 
@@ -170,6 +170,28 @@ def _rotation(db, ds, end, excluded, browse):
     }
 
 
+def _market_roster(db, market, end):
+    """按交易所读取本地已上市股票。港股用最新证券记录判定退市，空名录不回退自选。"""
+    if market == "HK":
+        rows = db.execute(
+            """SELECT symbol FROM (
+                SELECT DISTINCT ON (symbol) symbol,list_date,delist_date
+                FROM security_master
+                WHERE market='HK' AND symbol ~ '^HK[.][0-9]{5}$' AND business_date<=%s
+                ORDER BY symbol,business_date DESC,updated_at DESC,id DESC
+            ) latest WHERE (list_date IS NULL OR list_date<=%s)
+                AND (delist_date IS NULL OR delist_date>%s) ORDER BY symbol""",
+            (end, end, end),
+        )
+    else:
+        rows = db.execute(
+            """SELECT symbol FROM a_share WHERE market=%s
+                AND (list_date IS NULL OR list_date<=%s) ORDER BY symbol""",
+            (market, end),
+        )
+    return [r["symbol"] for r in rows]
+
+
 def resolve(db, plan, watch, end, *, browse=False, shared=None):
     """正常执行和补齐共用当前名单，仅数据浏览允许查询历史名单。无规则时完全沿用旧计划。"""
     rules = plan.get("rules", {})
@@ -183,6 +205,17 @@ def resolve(db, plan, watch, end, *, browse=False, shared=None):
         rule = rules.get(ds, {})
         scope = rule.get("scope", "inherit")
         sub = {**plan, "datasets": [ds], "source": rule.get("source") or plan["source"]}
+        if scope == "market":
+            # 名录只在当前解析中共享。按数据集限制市场，执行时使用派发冻结的 resolved。
+            for market in available_markets(sub["source"], ds):
+                if market not in cache:
+                    cache[market] = _market_roster(db, market, end)
+                roster = cache[market]
+                if roster:
+                    output.append((ds, market, roster))
+                    if shared is not None:
+                        shared.setdefault(ds, set()).update(roster)
+            continue
         if scope == "inherit":
             output.extend(resolve_targets(sub, watch))
             continue

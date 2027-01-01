@@ -27,6 +27,8 @@ def scope_label(plan, name, settings):
             label = "、".join(plan.get("targets", {}).get(kind) or DEFAULTS[kind])
         else:
             label = "公共数据"
+    elif rule.get("scope") == "market":
+        label = "全市场"
     elif rule.get("scope") == "board":
         label = rule["board"]
     elif rule.get("scope") == "stocks" or plan.get("symbols"):

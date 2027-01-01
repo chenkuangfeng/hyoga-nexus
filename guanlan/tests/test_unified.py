@@ -193,7 +193,7 @@ def test_legacy_and_auction(cfg):
 
 def test_default_plan_selection(cfg):
     """六个时钟全选联网项目后可依次保存，不启动采集。"""
-    from guanlan.collection.catalog import available_markets
+    from guanlan.collection.catalog import PUBLIC, available_markets
 
     times = {
         "base": "07:00",
@@ -210,21 +210,32 @@ def test_default_plan_selection(cfg):
             config = plan["config"]
             assert config.get("time", config.get("expression")) == times[plan["code"]]
             parts = {}
+            wide = {"行情快照", "日线", "复权因子", "交易状态", "估值"}
             for owner, names in plan["owners"].items():
-                if owner in ("quotes", "universe"):
-                    continue
+                dedicated = owner in ("quotes", "universe")
                 datasets = [
                     d
                     for d in names
-                    if available_markets("auto", d) and (owner, d) != ("prices", "分钟")
+                    if available_markets("auto", d)
+                    and (owner, d) != ("prices", "分钟")
+                    and (d in wide) == dedicated
                 ]
                 if not datasets:
                     continue
                 part = {"source": "auto", "years": 3, "datasets": datasets}
-                part["rules"] = {
-                    d: {"scope": "inherit", "source": "auto", "years": 3}
-                    for d in datasets
-                }
+                if dedicated:
+                    part["exchanges"] = ["SH", "SZ", "BJ"]
+                else:
+                    part["rules"] = {
+                        d: (
+                            {"scope": "inherit"}
+                            if d in PUBLIC
+                            else {"scope": "mix", "pools": ["watch", "dragon", "picks"]}
+                            if plan["code"] == "finance"
+                            else {"scope": "market"}
+                        )
+                        for d in datasets
+                    }
                 parts[owner] = part
             result = c.put(
                 "plans/" + plan["code"],

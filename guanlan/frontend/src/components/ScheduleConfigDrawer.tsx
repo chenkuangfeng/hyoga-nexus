@@ -129,10 +129,15 @@ export function Configure({
       ?.exchanges ?? ["SH", "SZ", "BJ"],
   );
   // 只有空白草稿使用预设，用户明确清空后也应保留空选择。
+  const marketDefault = plan.code !== "finance";
   const initial = !plan.managed && !row.selected.length;
   const selectable = (r: Pick<Draft, "legacy" | "ds">) =>
     !r.legacy && !!catalog.options[r.ds]?.auto?.length;
   const [items, setItems] = useState<Draft[]>(() => {
+    // 日线附加项在其他计划已有主配置，首次全选不重复派发或扩大财务范围。
+    const primary = new Set(row.tasks
+      .filter(t => !["quotes", "universe"].includes(t.code))
+      .flatMap(t => plan.owners[t.code]));
     const drafts: Draft[] = row.tasks.flatMap((t) => {
       const old = t.collection,
         wide = ["quotes", "universe"].includes(t.code);
@@ -160,9 +165,8 @@ export function Configure({
             enabled:
               !!old?.datasets.includes(ds) ||
               (initial &&
-                !ds.startsWith("同花顺") &&
-                !wide &&
-                selectable({ legacy, ds })),
+                selectable({ legacy, ds }) &&
+                (!wide || (marketDefault && primary.has(ds)))),
             ...rule,
             source:
               rule?.source ||
@@ -176,7 +180,7 @@ export function Configure({
                 !wide &&
                 !catalog.public.includes(ds) &&
                 !old?.datasets.includes(ds)
-                ? defaultStockRule
+                ? (marketDefault ? { scope: "market" } : defaultStockRule)
                 : rule,
             ),
           };
@@ -230,7 +234,7 @@ export function Configure({
             { value: "rotation", label: "名录轮换（每次另取最多 50 股）" },
           ]
         : poolOptions;
-    const value = r.wide
+    const value = r.wide || r.scope === "market"
       ? ["wide"]
       : r.legacy || custom
         ? ["original"]
@@ -249,23 +253,21 @@ export function Configure({
           labelRender={({ value, label }) =>
             value === "original" ? "原有范围" : label
           }
-          options={
-            wide ? [...options, { value: "wide", label: "全市场" }] : options
-          }
+          options={[...options, { value: "wide", label: "全市场" }]}
           onChange={(values) => {
             // 全市场与个股共用一个指标，最后选择的模式生效，避免同批重复派发。
-            const all = wide && values.at(-1) === "wide" ? wide : undefined;
+            const all = values.at(-1) === "wide";
             const pools = values.filter((v): v is Pool =>
               options.some((o) => o.value === v),
             );
             if (!all && stock.legacy) return;
-            const target = all ?? stock;
+            const target = all && wide ? wide : stock;
             setItems(
               items.map((i) => {
                 if (i.ds !== r.ds) return i;
                 if (i !== target) return { ...i, enabled: false };
                 return all
-                  ? { ...i, enabled: true }
+                  ? { ...i, enabled: true, scope: i.wide ? "inherit" : "market", pools: [] }
                   : {
                       ...i,
                       enabled: true,
@@ -586,6 +588,9 @@ export function Configure({
           message="17:30、17:50 检查当日龙虎榜、席位、六类池，仅补采已选的缺失项目。"
         />
       )}
+      {selected.some(r => r.scope === "market") && (
+        <Alert type="warning" message="全市场个股项按各自来源支持的市场读取本地证券名录，可能产生大量请求。名录为空的市场会跳过。"/>
+      )}
       {wide && (
         <Alert
           type="warning"
@@ -756,7 +761,7 @@ export function Configure({
                       仅在本项轮换，优先补未采集股票。个股反查仅覆盖已观测范围。
                     </Typography.Text>
                   )}
-                  {r.scope === "mix" &&
+                  {(r.scope === "mix" || r.scope === "market") &&
                     r.enabled &&
                     !r.pools?.includes("rotation") && (
                       <>
@@ -769,6 +774,7 @@ export function Configure({
                               items.map((item) =>
                                 item.enabled &&
                                 !item.wide &&
+                                !(r.scope === "market" && variants.get(item.ds)?.some(i => i.wide)) &&
                                 !item.pools?.includes("rotation") &&
                                 !item.legacy &&
                                 !catalog.public.includes(item.ds) &&

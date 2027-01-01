@@ -245,3 +245,54 @@ def test_plan_diagnostics_fill(cfg):
             assert payload["operation"] == "history"
             assert payload["selection"]["datasets"] == ["日线"]
             assert payload["resolved"] == [["日线", "SH", ["SH.600001", "SH.600010"]]]
+
+
+def test_market_scope(cfg):
+    """本地名录按来源过滤，空名录不退回自选，派发只冻结当时有效的股票。"""
+    from guanlan.collection.diagnostics import scope_label
+
+    now = datetime.now(ZONE)
+    day = now.date()
+    plan = Selection(
+        source="auto",
+        years=1,
+        datasets=["分钟", "港股分钟"],
+        rules={ds: {"scope": "market"} for ds in ("分钟", "港股分钟")},
+    )
+    data = plan.model_dump()
+    for rule in (
+        {"scope": "market", "pools": ["watch"]},
+        {"scope": "market", "stocks": ["SH.600001"]},
+    ):
+        with pytest.raises(ValidationError):
+            Selection(source="auto", years=1, datasets=["分钟"], rules={"分钟": rule})
+    with cfg.db() as db:
+        assert pools.resolve(db, data, ["SH.600001"], day)[0] == []
+        db.execute("""INSERT INTO job(kind,request_key,payload,state)
+            VALUES ('collection','sample','{}','succeeded')""")
+        for symbol, listed, delisted in [
+            ("SH.600002", day, None),
+            ("HK.00700", day, None),
+            ("HK.01234", day, day),
+            ("SZ.000001", day + timedelta(days=1), None),
+        ]:
+            db.execute(
+                """INSERT INTO security_master
+                (market,symbol,business_date,provider,identity_key,job_id,name,list_date,delist_date)
+                VALUES (%s,%s,%s,'csv',%s,1,'样本',%s,%s)""",
+                (symbol[:2], symbol, day, symbol, listed, delisted),
+            )
+        assert scope_label(data, "分钟", {}) == "全市场 · 1 年"
+        assert pools.estimate(db, data, day)["港股分钟"]["stocks"] == 1
+        schedules.update_task(db, "prices", collection=plan)
+        assert query.browse_scope(db, "港股分钟", "", None, None, 1)["symbols"] == [
+            "HK.00700"
+        ]
+        job = engine.enqueue(db, "prices", "market-test", "manual", now=now)
+        payload = db.execute("SELECT payload FROM job WHERE id=%s", (job,)).fetchone()[
+            "payload"
+        ]
+        assert payload["resolved"] == [
+            ["分钟", "SH", ["SH.600002"]],
+            ["港股分钟", "HK", ["HK.00700"]],
+        ]
