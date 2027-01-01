@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Query
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..market.windows import ZONE, cutoff
 from ..service import audit
 from .configuration import Dataset, Experiment, Learning, ModelOptions
+from .preference import RUBRIC, prioritize
 from .universe import freeze_pool
 
 
@@ -77,19 +78,26 @@ def register(api, authenticated):
     """保存模型与入队共用单次请求事务，名称冲突不得隐式覆盖。"""
 
     @api.get("/definitions")
-    def list_models(db: Connection = authenticated):
+    def list_models(
+        db: Connection = authenticated, max_drawdown: int = Query(20, ge=1, le=100)
+    ):
         """按模型聚合历史版本，不受全局任务页最近百条的限制。"""
         return {
             "items": db.execute(
                 "SELECT * FROM quant_plan WHERE params->'learning'->>'batch' IS NOT NULL ORDER BY updated_at DESC"
             ).fetchall(),
-            "runs": db.execute("""SELECT e.id,e.state,jsonb_build_object('params',jsonb_build_object(
+            "rubric": RUBRIC,
+            "runs": prioritize(
+                db.execute("""SELECT e.id,e.state,jsonb_build_object('params',jsonb_build_object(
           'end',e.request->'params'->'end','learning',jsonb_build_object(
           'series',e.request->'params'->'learning'->'series','algorithm',e.request->'params'->'learning'->'algorithm',
           'batch',(e.request->'params'->'learning'->'batch')-'values'-'pool'))) request,
-          e.error,e.created_at,e.finished_at,m.active,
+          e.error,e.created_at,e.finished_at,m.active,live.id live_id,
           e.result->'progress' progress,e.result->'completed' completed,e.result->'passed' passed,
           e.result->'rank_ic' rank_ic,e.result->'icir' icir,e.result->'accuracy' accuracy,e.result->'mae' mae,
+          e.result#>'{evaluation,periods}' periods,e.result#>'{evaluation,portfolio,monthly}' months,
+          e.result#>'{evaluation,portfolio,blocked}' blocked,
+          jsonb_array_length(e.result#>'{evaluation,portfolio,curve}') trade_days,
           e.result#>>'{evaluation,identity}' evaluation_id,
           e.result#>'{evaluation,ic}' ic,e.result#>'{evaluation,icir}' pearson_ir,
           e.result#>'{evaluation,positive}' positive,e.result#>'{evaluation,baskets,1,win}' top10,
@@ -98,7 +106,10 @@ def register(api, authenticated):
           e.result#>'{evaluation,portfolio,drawdown}' drawdown,e.result#>'{evaluation,portfolio,sharpe}' sharpe,
           e.result->'seconds' seconds,e.result->>'fingerprint' fingerprint,jsonb_array_length(e.result->'groups') total
           FROM quant_experiment e LEFT JOIN quant_model m USING(id)
+          LEFT JOIN quant_model live ON live.active AND live.scope=m.scope
           WHERE e.request->'params'->>'kind'='market' AND e.request->'params'->'learning'->>'batch' IS NOT NULL ORDER BY e.id DESC""").fetchall(),
+                max_drawdown / 100,
+            ),
         }
 
     @api.post("/definitions")

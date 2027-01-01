@@ -1,3 +1,10 @@
+import {
+  VersionRanking,
+  grade,
+  type Rubric,
+  type Preference,
+  type Measures,
+} from "./VersionRanking";
 import { ModuleTabs } from "./ModuleTabs";
 import {
   Alert,
@@ -18,37 +25,37 @@ import { ModelEditor, modes, type Definition } from "./ModelEditor";
 import { states, type Job } from "./Output";
 import type { Dataset } from "./Datasets";
 
-type Run = Pick<Job, "id" | "state"> & {
-  request: {
-    params: {
-      end: string;
-      learning: Pick<
-        Definition["params"]["learning"],
-        "series" | "algorithm"
-      > & {
-        batch: Pick<
-          Definition["params"]["learning"]["batch"],
-          "mode" | "dataset_id"
-        >;
+export type Run = Pick<Job, "id" | "state"> &
+  Measures & {
+    preference?: Preference;
+    request: {
+      params: {
+        end: string;
+        learning: Pick<
+          Definition["params"]["learning"],
+          "series" | "algorithm"
+        > & {
+          batch: Pick<
+            Definition["params"]["learning"]["batch"],
+            "mode" | "dataset_id"
+          >;
+        };
       };
     };
+    active: boolean | null;
+    completed?: number;
+    total?: number;
+    passed?: boolean;
+    mae?: number;
+    accuracy?: number;
+    seconds?: number;
+    evaluation_id?: string;
+    fingerprint?: string;
+    progress?: { done: number; total: number };
+    created_at: string;
   };
-  active: boolean | null;
-  completed?: number;
-  total?: number;
-  passed?: boolean;
-  rank_ic?: number;
-  icir?: number;
-  mae?: number;
-  accuracy?: number;
-  seconds?: number;
-  evaluation_id?: string;
-  fingerprint?: string;
-  progress?: { done: number; total: number };
-  created_at: string;
-};
-type Catalog = { items: Definition[]; runs: Run[] };
-const value = (v?: number) => (v == null ? "—" : v.toFixed(4));
+type Catalog = { rubric: Rubric; items: Definition[]; runs: Run[] };
+const value = (v?: number | null) => (v == null ? "—" : v.toFixed(4));
 const name = (r: Run) => r.request.params.learning.series;
 const mode = (r: Run) => r.request.params.learning.batch.mode;
 const status = (r: Run) =>
@@ -138,6 +145,7 @@ function Comparison({ runs }: { runs: Run[] }) {
             title: "算法",
             render: (_, r) => r.request.params.learning.algorithm,
           },
+          { title: "得分 · 评级", render: (_, r) => grade(r.preference) },
           ...metrics,
         ]}
       />
@@ -153,6 +161,7 @@ export function ModelList({
   datasets: Dataset[];
   show: (id: number) => void;
 }) {
+  const [limit, changeLimit] = useState(20);
   const [view, setView] = useState("模型列表");
   const [editor, edit] = useState<{ item?: Definition }>();
   const [current, select] = useState<Definition>();
@@ -160,8 +169,8 @@ export function ModelList({
   const { message } = App.useApp();
   const client = useQueryClient();
   const query = useQuery({
-    queryKey: ["quant", "definitions"],
-    queryFn: () => request<Catalog>("quant/definitions"),
+    queryKey: ["quant", "definitions", limit],
+    queryFn: () => request<Catalog>("quant/definitions?max_drawdown=" + limit),
     refetchInterval: (q) =>
       q.state.data?.runs.some((r) => ["queued", "running"].includes(r.state))
         ? 3000
@@ -226,6 +235,7 @@ export function ModelList({
               "未通过"
             ),
         },
+        { title: "得分 · 评级", render: (_, r) => grade(r.preference) },
         { title: "完成 / 总组数", render: (_, r) => status(r) },
         {
           title: "操作",
@@ -264,6 +274,7 @@ export function ModelList({
         labels={{
           模型列表: "模型列表",
           训练记录: "训练记录",
+          版本优选: "版本优选",
           模型对比: "模型对比",
         }}
         active={view}
@@ -278,7 +289,18 @@ export function ModelList({
         }
       >
         {query.error && <Alert type="error" message="读取模型失败" />}
-        {view === "模型对比" ? (
+        {view === "版本优选" ? (
+          <VersionRanking
+            runs={runs}
+            rubric={query.data?.rubric ?? []}
+            limit={limit}
+            changeLimit={changeLimit}
+            show={show}
+            busy={busy || query.isFetching || query.isError}
+            loading={query.isLoading}
+            enable={(id) => action("models/" + id + "/release?enabled=true")}
+          />
+        ) : view === "模型对比" ? (
           <Comparison runs={runs} />
         ) : view === "训练记录" ? (
           history(runs)

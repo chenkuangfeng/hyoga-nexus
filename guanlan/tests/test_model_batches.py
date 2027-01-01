@@ -67,6 +67,9 @@ def test_batch(cfg, monkeypatch, mode):
         assert run["id"] == job
         assert run["evaluation_id"] == evaluation["identity"]
         assert run["ic"] == evaluation["ic"]
+        assert run["preference"]["score"] is None
+        assert "top10" in run["preference"]["missing"]
+        assert c.get("quant/definitions?max_drawdown=101").status_code == 422
         with cfg.db() as db:
             db.execute("UPDATE quant_model SET active=true WHERE id=%s", (job,))
             values = generate(db, sample_panel(241), job)["values"]
@@ -103,6 +106,9 @@ def test_batch(cfg, monkeypatch, mode):
         retrained = c.get(f"quant/runs/{new}").json()["result"]["evaluation"]
         assert retrained["identity"] == evaluation["identity"]
         assert retrained["decay"] == evaluation["decay"]
+        ranked = c.get("quant/definitions?max_drawdown=15").json()["runs"][0]
+        assert ranked["preference"]["reused"]
+        assert ranked["preference"]["group_id"] == job
         assert c.post(f"quant/datasets/{dataset}/preview").status_code == 202
         assert tick(cfg)
         record = c.get("quant").json()["datasets"][0]

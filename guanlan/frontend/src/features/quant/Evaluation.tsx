@@ -190,8 +190,8 @@ export function Evaluation({
             children: (
               <Flex vertical gap={12}>
                 <Alert
-                  message={"研究评级 · " + rating}
-                  description={"审核建议 · " + advice}
+                  message={"单版回测 · " + rating}
+                  description={"回测提示 · " + advice}
                 />
                 {summary({
                   IC: num(d.ic),
