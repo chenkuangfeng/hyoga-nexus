@@ -39,7 +39,7 @@ def test_library():
 def test_quant(cfg):
     day = cutoff(datetime.now(ZONE))
     with cfg.db() as db:
-        seed(db, day, 60)
+        seed(db, day, 100)
         db.merge(
             "security_status",
             [
@@ -96,9 +96,31 @@ def test_quant(cfg):
         }
         ids = [c.post("quant/datasets", json=dataset).json()["id"] for _ in range(2)]
         assert ids[0] != ids[1]
+        fields = {f["token"]: f for f in c.get("quant/feature-fields").json()}
+        assert fields["ps"]["table"] == "valuation_daily"
+        assert fields["roa"]["key"] == "FIN.roa"
+        assert fields["main_net_ratio"]["key"] == "FLOW.net_ratio"
+        path = f"quant/datasets/{ids[0]}"
+        assert c.get(path + "/coverage").json()["latest"] is None
         assert [row["id"] for row in c.get("quant").json()["datasets"]][:2] == ids[::-1]
         dataset["learning"]["features"] = ["dragon.A01"]
         assert c.post("quant/datasets", json=dataset).status_code == 422
+        dataset.update(
+            days=85,
+            rules={"include_bj": True, "amount": 0},
+            learning={"features": ["X.margin=roa/ps", "ROC5"]},
+        )
+        version = c.post("quant/datasets", json=dataset).json()["id"]
+        path = f"quant/datasets/{version}"
+        assert c.post(path + "/preview").is_success
+        assert tick(cfg)
+        coverage = c.get(path + "/coverage").json()
+        assert {r["key"] for r in coverage["sources"]} == {"FIN.roa", "VAL.ps", "bars"}
+        latest = coverage["latest"]
+        assert latest["state"] == "done", latest["error"]
+        assert latest["inputs"]["bars"]["valid"] == latest["total"] > 0
+        assert latest["inputs"]["FIN.roa"]["valid"] == 0
+        assert latest["inputs"]["VAL.ps"]["samples"][-1]["value"] is None
         for kind in ("factor", "optimize", "replay"):
             req = c.post(
                 "quant/runs",
@@ -711,3 +733,33 @@ def test_diagnostic_uses_first_usable_split():
     )
     assert report["end"] == "29"
     assert report["observations"] == 30 * 31
+
+
+def test_factor_input_matches():
+    """按训练池计数，保留零值，过滤无穷值和池外观测。"""
+    from guanlan.quant.configuration import Handler
+    from guanlan.quant.coverage import dependencies, measure
+    from guanlan.quant.custom import Custom, preview
+
+    key = Custom(code="Quality", description="质量估值", formula="roa/ps").key
+    spec = Handler(features=[key, "X.rev=revenue_yoy+close"])
+    assert (
+        len(
+            preview(Custom(code="Y", description="增长", formula="revenue_yoy"))[
+                "sample"
+            ]
+        )
+        == 3
+    )
+    fields = {
+        k: pd.DataFrame({"a": [1.0, 0.0, np.inf], "b": [1.0, 2.0, 3.0]})
+        for k in ("close", "FIN.roa", "VAL.ps", "FIN.revenue_yoy")
+    }
+    pool = pd.DataFrame({"a": [True, True, True], "b": [False] * 3})
+    rows = {r["key"]: r for r in dependencies(spec)}
+    assert rows["FIN.roa"]["users"] == [key]
+    assert rows["close"]["users"] == [spec.features[1]]
+    assert compute(key, fields).iloc[0, 0] == 1
+    report = measure(spec, fields, pool, None)
+    assert report["VAL.ps"]["valid"] == 2
+    assert [s["value"] for s in report["FIN.roa"]["samples"]] == ["1.0", "0.0", None]

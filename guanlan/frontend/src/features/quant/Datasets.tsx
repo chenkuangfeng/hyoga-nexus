@@ -1,3 +1,5 @@
+import { DatasetCoverage } from "./DatasetCoverage";
+import { Tabs } from "antd";
 import { useState } from "react";
 import { request } from "../../api";
 import { ModelEditor } from "./ModelEditor";
@@ -73,71 +75,99 @@ export function DatasetList({
   }
   return (
     <>
-      <Table
-        size="small"
-        rowKey="id"
-        dataSource={items}
-        pagination={{ pageSize: 5, hideOnSinglePage: true }}
-        scroll={{ x: 1150 }}
-        columns={[
-          { title: "数据集版本", render: (_, x) => x.name + " #" + x.id },
+      <Tabs
+        items={[
           {
-            title: "股票池",
-            render: (_, x) => (x.body.rules.include_bj ? "沪深京" : "沪深"),
-          },
-          {
-            title: "样本限制",
-            render: (_, r) =>
-              [
-                poolLabel(r.body.pool),
-                r.body.pool?.age ? "上市 " + r.body.pool.age + " 日" : "",
-              ]
-                .filter(Boolean)
-                .join(" · ") || "不限",
-          },
-          {
-            title: "目标",
-            render: (_, r) =>
-              "T+" + r.body.learning.horizon + " " + target(r.body.learning),
-          },
-          { title: "历史交易日", render: (_, x) => x.body.days },
-          { title: "截止日", render: (_, x) => x.body.end ?? "最新收盘日" },
-          {
-            title: "特征数",
-            render: (_, x) => x.body.learning.features.length,
-          },
-          {
-            title: "分段",
-            render: (_, x) => (x.body.learning.segments ? "固定" : "滚动"),
-          },
-          {
-            title: "最近预览",
-            render: (_, x) =>
-              x.preview_id ? (
-                <Button type="link" onClick={() => show(x.preview_id!)}>
-                  {x.preview_state === "done"
-                    ? x.flagged + " 项提示"
-                    : x.preview_state === "queued"
-                      ? "排队"
-                      : x.preview_state === "running"
-                        ? "检查中"
-                        : "未完成"}
-                </Button>
-              ) : (
-                "未检查"
-              ),
-          },
-          {
-            title: "操作",
-            fixed: "right",
-            width: 245,
-            render: (_, x) => (
-              <Space>
-                <Button onClick={() => preview(x.id)}>预览</Button>
-                <Button onClick={() => edit(x)}>编辑</Button>
-                <Button onClick={() => set(x)}>创建模型</Button>
-              </Space>
+            key: "list",
+            label: "数据集版本",
+            children: (
+              <Table
+                size="small"
+                rowKey="id"
+                dataSource={items}
+                pagination={{ pageSize: 5, hideOnSinglePage: true }}
+                scroll={{ x: 1150 }}
+                columns={[
+                  {
+                    title: "数据集版本",
+                    render: (_, x) => x.name + " #" + x.id,
+                  },
+                  {
+                    title: "股票池",
+                    render: (_, x) =>
+                      x.body.rules.include_bj ? "沪深京" : "沪深",
+                  },
+                  {
+                    title: "样本限制",
+                    render: (_, r) =>
+                      [
+                        poolLabel(r.body.pool),
+                        r.body.pool?.age
+                          ? "上市 " + r.body.pool.age + " 日"
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "不限",
+                  },
+                  {
+                    title: "目标",
+                    render: (_, r) =>
+                      "T+" +
+                      r.body.learning.horizon +
+                      " " +
+                      target(r.body.learning),
+                  },
+                  { title: "历史交易日", render: (_, x) => x.body.days },
+                  {
+                    title: "截止日",
+                    render: (_, x) => x.body.end ?? "最新收盘日",
+                  },
+                  {
+                    title: "特征数",
+                    render: (_, x) => x.body.learning.features.length,
+                  },
+                  {
+                    title: "分段",
+                    render: (_, x) =>
+                      x.body.learning.segments ? "固定" : "滚动",
+                  },
+                  {
+                    title: "最近预览",
+                    render: (_, x) =>
+                      x.preview_id ? (
+                        <Button type="link" onClick={() => show(x.preview_id!)}>
+                          {x.preview_state === "done"
+                            ? x.flagged + " 项提示"
+                            : x.preview_state === "queued"
+                              ? "排队"
+                              : x.preview_state === "running"
+                                ? "检查中"
+                                : "未完成"}
+                        </Button>
+                      ) : (
+                        "未检查"
+                      ),
+                  },
+                  {
+                    title: "操作",
+                    fixed: "right",
+                    width: 245,
+                    render: (_, x) => (
+                      <Space>
+                        <Button onClick={() => preview(x.id)}>预览</Button>
+                        <Button onClick={() => edit(x)}>编辑</Button>
+                        <Button onClick={() => set(x)}>创建模型</Button>
+                      </Space>
+                    ),
+                  },
+                ]}
+              />
             ),
+          },
+          {
+            key: "coverage",
+            label: "数据依赖与覆盖",
+            children: <DatasetCoverage items={items} refresh={refresh} />,
           },
         ]}
       />

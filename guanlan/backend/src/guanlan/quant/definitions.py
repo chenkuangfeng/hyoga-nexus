@@ -161,6 +161,20 @@ def register(api, authenticated):
         audit(db, "quant.train")
         return enqueue(db, plan, cutoff(datetime.now(ZONE)))
 
+    @api.get("/datasets/{version}/coverage")
+    def coverage(version: int, db: Connection = authenticated):
+        """即使预览失败也可查看依赖。仅提取本版本最近预览的输入统计。"""
+        from .coverage import dependencies
+
+        data = dataset(db, version)
+        latest = db.execute(
+            """SELECT id,state,error,result->'inputs' AS inputs,result->>'start' AS start_day,
+               result->>'end' AS end_day,result->'observations' AS total
+               FROM quant_experiment WHERE request->>'dataset'=%s ORDER BY id DESC LIMIT 1""",
+            (str(version),),
+        ).fetchone()
+        return {"sources": dependencies(data.learning), "latest": latest}
+
     @api.post("/datasets/{version}/preview", status_code=202)
     def preview(version: int, db: Connection = authenticated):
         data = dataset(db, version)

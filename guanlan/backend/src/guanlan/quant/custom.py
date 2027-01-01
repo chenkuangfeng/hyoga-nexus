@@ -7,13 +7,12 @@ from functools import lru_cache
 
 from pydantic import BaseModel, Field, model_validator
 
+from .supplement import EXTRA
+
 EXTERNAL = {
     "main_net_inflow": "FLOW.net",
     "main_net_ratio": "FLOW.net_ratio",
-    "market_cap": "VAL.market_cap",
-    "roe": "FIN.roe",
-    "pe": "VAL.pe",
-    "pb": "VAL.pb",
+    **{k.split(".")[1]: k for k in EXTRA if k.startswith(("VAL.", "FIN."))},
 }
 FIELDS = set(EXTERNAL) | {"open", "high", "low", "close", "volume", "vwap"}
 ROLLING = {"ts_mean", "ts_std", "ts_delay", "ts_delta", "ts_max", "ts_min", "ts_sum"}
@@ -146,6 +145,13 @@ def register(api, authenticated):
     """校验与保存共用受限解释器。"""
     from fastapi import HTTPException
     from psycopg import Connection
+
+    @api.get("/feature-fields")
+    def fields(db: Connection = authenticated):
+        """返回公式白名单及实际对应的面板输入。"""
+        from .coverage import describe
+
+        return [dict(token=k, **describe(EXTERNAL.get(k, k))) for k in sorted(FIELDS)]
 
     @api.post("/features")
     def create(body: Custom, save: bool = False, db: Connection = authenticated):

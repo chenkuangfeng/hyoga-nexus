@@ -118,6 +118,10 @@ def diagnose(inputs, spec, db=None, preview=False):
                 "coverage": number(np.mean([r["coverage"] for r in rows])),
             }
         }
+    if preview:
+        from .coverage import measure
+
+        summary["inputs"] = measure(spec, fields, pool, db)
     return {
         **summary,
         "start": str(pool.index[0]),

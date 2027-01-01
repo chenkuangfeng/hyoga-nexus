@@ -44,6 +44,9 @@ def calculate(db, req, rules, parent, request=None, progress=None):
                 *req.learning.features,
                 "VAL.market_cap" if req.learning.transform == "市值中性" else None,
             ],
+            preview=bool(
+                req.kind == "diagnostic" and request and request.get("dataset")
+            ),
         )
     if req.kind == "factor":
         supplement(

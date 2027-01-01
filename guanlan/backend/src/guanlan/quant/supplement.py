@@ -53,17 +53,17 @@ def visibility(extra):
     return max(values, default=None)
 
 
-def supplement(db, inputs, keys):
+def supplement(db, inputs, keys, *, preview=False):
     """缺失特征保留空值。财务按已披露的最新报告期向后填充。"""
     from .library import prepare, requirements
 
     keys = {k for k in keys if k}
     deps = set().union(*(requirements(k) for k in keys))
-    load_extra(db, inputs, keys | deps)
+    load_extra(db, inputs, keys | deps, preview=preview)
     prepare(db, inputs, keys)
 
 
-def load_extra(db, inputs, keys):
+def load_extra(db, inputs, keys, *, preview=False):
     """按业务日期与披露时间展开基础列。"""
     f, _, eligible = inputs
     days = eligible.index
@@ -116,7 +116,7 @@ def load_extra(db, inputs, keys):
                     if row[name] is not None:
                         f[key].at[row["business_date"], s] = float(row[name])
     for key in wanted:
-        if not f[key].notna().any().any():
+        if not preview and not f[key].notna().any().any():
             raise Gap(f"{key} 缺少同期数据或有效披露日期")
 
 

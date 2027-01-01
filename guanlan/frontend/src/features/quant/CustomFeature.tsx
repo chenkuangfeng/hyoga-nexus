@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { Select, type InputRef } from "antd";
+import { useQuery } from "@tanstack/react-query";
+import type { Source } from "./DatasetCoverage";
+import { useState, useRef } from "react";
 import { Alert, Button, Flex, Input, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { request } from "../../api";
@@ -18,6 +21,16 @@ export function CustomFeature({
     [sample, setSample] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const editor = useRef<InputRef>(null);
+  const fields = useQuery({
+    queryKey: ["formula-fields"],
+    queryFn: () =>
+      request<(Source & { token: string })[]>("quant/feature-fields"),
+  });
+  const choices = fields.data ?? [];
+  const used = choices.filter((f) =>
+    formula.match(/[a-zA-Z_][a-zA-Z_0-9]*/g)?.includes(f.token),
+  );
   const client = useQueryClient();
   async function run(save: boolean) {
     setBusy(true);
@@ -51,6 +64,7 @@ export function CustomFeature({
     >
       <Typography.Text strong>自定义日线特征</Typography.Text>
       <Input
+        disabled={busy}
         aria-label="特征编号"
         placeholder="英文编号，字母开头，最多16位"
         maxLength={16}
@@ -58,22 +72,75 @@ export function CustomFeature({
         onChange={(e) => setCode(e.target.value)}
       />
       <Input
+        disabled={busy}
         aria-label="中文说明"
         placeholder="中文名称及含义"
         maxLength={96}
         value={description}
         onChange={(e) => setText(e.target.value)}
       />
+      <Select
+        aria-label="按数据源添加字段"
+        showSearch
+        optionFilterProp="label"
+        disabled={busy}
+        loading={fields.isLoading}
+        placeholder="选择数据源字段，插入光标处或替换选中文字"
+        value={null}
+        options={[...new Set(choices.map((f) => f.source))].map((source) => ({
+          label: source,
+          options: choices
+            .filter((f) => f.source === source)
+            .map((f) => ({ value: f.token, label: f.label + " · " + f.token })),
+        }))}
+        onChange={(token: string) => {
+          const input = editor.current?.input;
+          const start = input?.selectionStart ?? formula.length;
+          const end = input?.selectionEnd ?? start;
+          const next = formula.slice(0, start) + token + formula.slice(end);
+          if (next.length > 176) {
+            setError("公式最多 176 个字符");
+            return;
+          }
+          setFormula(next);
+          requestAnimationFrame(() => {
+            input?.focus();
+            input?.setSelectionRange(
+              start + token.length,
+              start + token.length,
+            );
+          });
+          setSample("");
+          setError("");
+        }}
+      />
+      {fields.error && (
+        <Alert
+          type="error"
+          message="字段加载失败"
+          action={<Button onClick={() => fields.refetch()}>重试</Button>}
+        />
+      )}
       <Input
+        disabled={busy}
+        ref={editor}
+        allowClear
         aria-label="计算表达式"
         value={formula}
         maxLength={176}
-        onChange={(e) => setFormula(e.target.value)}
+        onChange={(e) => {
+          setSample("");
+          setFormula(e.target.value);
+        }}
       />
       <Typography.Text type="secondary">
-        可用
-        open、high、low、close、volume、vwap、main_net_inflow、main_net_ratio、market_cap、roe、pe、pb，四则运算、abs、log、cs_rank
-        及 ts_mean、ts_std、ts_delay、ts_delta、ts_max、ts_min、ts_sum。窗口为
+        {used.map((f) => (
+          <div key={f.token}>
+            {f.token} → {f.source} · {f.table} · {f.key} · {f.rule}
+          </div>
+        ))}
+        支持四则运算、abs、log、cs_rank 及
+        ts_mean、ts_std、ts_delay、ts_delta、ts_max、ts_min、ts_sum。窗口为
         1～60 日，例如 ts_mean(close,5)/close。
       </Typography.Text>
       {error && <Alert message={error} type="error" />}
