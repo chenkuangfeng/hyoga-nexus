@@ -689,3 +689,34 @@ def test_stock_heat_latest_membership_and_ranks(cfg):
         hk = _stock_heat(db, "HK.00001")
         assert hk["popularity"]["rank"] == 5
         assert hk["concepts"] == []
+
+
+def test_stock_capital_window(cfg):
+    """按完整业务日而非行数取数，历史截止日和可见证券范围均生效。"""
+    from guanlan.collection.engine import store
+
+    with cfg.db() as db:
+        db.execute("INSERT INTO watchlist_item(symbol,market) VALUES('SH.600001','SH')")
+        task = db.execute(
+            """INSERT INTO job(kind,request_key,payload,state)
+               VALUES ('collection','capital-test','{}','succeeded') RETURNING id"""
+        ).fetchone()
+        store(db, task, "资金分档", "SH", "csv", [
+            {"s": "SH.600001", "k": f"{day}-{bucket}", "d": date(2026, 1, day).isoformat(),
+             "b": {"bucket": bucket, "net": day}}
+            for day in range(1, 13) for bucket in ("主力", "大单", "中单")
+        ])
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        path = "analysis/stocks/SH.600001/capital"
+        args = {"dataset": "资金分档", "days": 10, "until": "2026-01-11"}
+        assert c.get(path, params=args).status_code == 401
+        c.headers.update({"X-Guanlan": "1"})
+        assert c.post("login", json={"password": "test-password"}).is_success
+        rows = c.get(path, params=args).json()
+        assert len(rows) == 30
+        assert rows[0]["business_date"] == "2026-01-11"
+        assert rows[-1]["business_date"] == "2026-01-02"
+        assert len(c.get(path, params={"dataset": "资金分档"}).json()) == 15
+        assert c.get(path, params={**args, "days": 61}).status_code == 422
+        assert c.get(path, params={"dataset": "日线"}).status_code == 422
+        assert c.get(path.replace("600001", "600002"), params=args).status_code == 404

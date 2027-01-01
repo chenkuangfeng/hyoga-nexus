@@ -13,6 +13,7 @@ from fastapi import (
     FastAPI,
     Header,
     HTTPException,
+    Query,
     Request,
     Response,
 )
@@ -366,6 +367,20 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     ):
         """检索本地已入库的证券名录，用于添加自选时快速筛选。"""
         return watchlist.search_securities(db, q, limit=limit)
+
+    @app.get("/api/v1/analysis/stocks/{symbol}/capital")
+    def stock_capital(
+        symbol: str,
+        dataset: Literal["资金分档", "两融", "南向持股", "大宗交易"],
+        days: int = Query(5, ge=1, le=60),
+        until: date | None = None,
+        db: Connection = authenticated,
+    ):
+        """查询指定资金分类的完整业务日区间，仅使用当前工作台本地记录。"""
+        rows = watchlist.stock_capital(db, symbol, dataset, days, until)
+        if rows is None:
+            raise HTTPException(404, "not_in_watchlist")
+        return rows
 
     @app.get("/api/v1/analysis/stocks/{symbol}")
     def stock_analysis_overview(symbol: str, db: Connection = authenticated):

@@ -1,3 +1,4 @@
+import { ViewChoice } from "../features/stock/Sections";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -12,7 +13,6 @@ import {
   Space,
   Spin,
   Table,
-  Tabs,
   Tag,
 } from "antd";
 import { request } from "../api";
@@ -587,7 +587,8 @@ export function ValuationPanel({ symbol }: { symbol: string }) {
       ) : isFetching || !data ? (
         <Spin />
       ) : (
-        <Tabs
+        <ViewChoice
+          label="估值工具"
           activeKey={tab}
           onChange={setTab}
           items={[

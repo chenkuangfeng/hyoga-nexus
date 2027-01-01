@@ -413,6 +413,11 @@ def _latest_dataset_rows(
         (*params, limit),
         symbols={symbol},
     ).fetchall()
+    return _fact_rows(raw, symbol, dataset, cols)
+
+
+def _fact_rows(raw: list[dict], symbol: str, dataset: str, cols: list[str]) -> list[dict]:
+    """总览和区间查询复用同一字段序列化口径。"""
     result = []
     for r in raw:
         body = dict(r["extra"] or {})
@@ -547,11 +552,11 @@ def _stock_heat(db: Connection, symbol: str) -> dict:
     return {"popularity": rank, "theme_day": day, "concepts": concepts}
 
 
-def stock_overview(db: Connection, symbol: str) -> dict | None:
-    """汇总单只股票的全部已抓取本地数据，供「我的分析」个股总览页展示。"""
+def _stock_scope(db: Connection, symbol: str) -> tuple[str | None, dict | None]:
+    """返回可访问证券代码和可选自选资料，首项为空表示个股不可见。"""
     sym = symbol.strip().upper()
     if not is_valid_symbol(sym):
-        return None
+        return None, None
 
     item_row = db.execute(
         """SELECT symbol, market, alias, note, added_at, NULL::timestamptz AS archived_at,
@@ -568,6 +573,42 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         and not db.execute("SELECT 1 FROM lhb_event WHERE security_id=%s LIMIT 1", (sym,)).fetchone()
         and not db.execute("SELECT 1 FROM a_share WHERE symbol=%s", (sym,)).fetchone()
     ):
+        return None, None
+
+    return sym, item_row
+
+
+def stock_capital(
+    db: Connection, symbol: str, dataset: str, days: int, until: date | None,
+) -> list[dict] | None:
+    """按有记录的业务日截取资金数据。含截止日，保留同日每笔交易与通道。"""
+    if dataset not in {"资金分档", "两融", "南向持股", "大宗交易"} or not 1 <= days <= 60:
+        raise ValueError("invalid_capital_window")
+    sym, _ = _stock_scope(db, symbol)
+    if sym is None:
+        return None
+    tbl = table_name(dataset)
+    cols = [c for c, _ in table_columns(dataset)]
+    col_sql = ", ".join(f'"{c}"' for c in cols)
+    raw = db.facts(
+        tbl,
+        f"""SELECT id, market, symbol, provider, business_date,
+                   updated_at AS fetched_at, job_id, extra, {col_sql}
+            FROM "{tbl}" WHERE symbol = %s AND business_date IN (
+                SELECT DISTINCT business_date FROM "{tbl}"
+                WHERE symbol = %s AND business_date <= %s
+                ORDER BY business_date DESC LIMIT %s
+            ) ORDER BY business_date DESC, id DESC""",
+        (sym, sym, until or date.max, days),
+        symbols={sym},
+    ).fetchall()
+    return _fact_rows(raw, sym, dataset, cols)
+
+
+def stock_overview(db: Connection, symbol: str) -> dict | None:
+    """汇总单只股票的全部已抓取本地数据，供「我的分析」个股总览页展示。"""
+    sym, item_row = _stock_scope(db, symbol)
+    if sym is None:
         return None
 
     groups: list[dict] = []

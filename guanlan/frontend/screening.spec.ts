@@ -96,8 +96,9 @@ test("条件选股、数据不足、加入分组与策略复用", async ({ page 
   await expect(page.getByText(/甲 SH.600001/)).toBeVisible();
   await page.setViewportSize({width:1280,height:900});
   await page.getByText(/甲 SH.600001/).click();
-  await page.getByRole("tab",{name:"原文库"}).click();
-  await page.getByRole("tab",{name:"互动问答"}).click();
+  await page.getByRole("tab",{name:"资讯公告"}).click();
+  await page.getByRole("button",{name:"原文库"}).click();
+  await page.getByRole("button",{name:"互动问答"}).click();
   await expect(page.getByText("项目处于验收阶段")).toBeVisible();
   await page.getByLabel("搜索互动问答").fill("无匹配问题");
   await expect(page.getByText(/未找到可见问答/)).toBeVisible();

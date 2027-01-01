@@ -1,3 +1,4 @@
+import { ViewChoice } from "../features/stock/Sections";
 import { useState } from "react";
 import {
   Alert,
@@ -8,7 +9,6 @@ import {
   Select,
   Space,
   Table,
-  Tabs,
   Typography,
 } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -169,7 +169,8 @@ export function Documents({ symbol }: { symbol: string }) {
           message={(action.error || library.error || hits.error)?.message}
         />
       )}
-      <Tabs
+      <ViewChoice
+        label="原文范围"
         defaultActiveKey="library"
         items={[
           ...(/^(SH|SZ)\./.test(symbol)

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useMemo, useState, useCallback, useRef } from "react";
+import { useMemo, useState, useCallback, useRef, useLayoutEffect } from "react";
 import { Empty, Modal, Segmented } from "antd";
 import { ProCard } from "@ant-design/pro-components";
 import type { StockOverview, CollectedFact } from "../types";
@@ -372,23 +372,10 @@ export function PriceChart({
   );
 }
 
-/** 价格、估值和技术信号各自标注数据时点。 */
-export function QuoteSummary({
-  data,
-  children,
-}: {
-  data: StockOverview;
-  children: ReactNode;
-}) {
-  const {
-    daily: { bars, summary: s },
-    valuation,
-    events,
-  } = data;
-  const b = bars[0],
-    v = valuation[0]?.body,
-    info = events["证券"]?.[0]?.body;
-  const price = (n?: number | null) => formatPrice(n, s.currency);
+/** 页头与行情卡共用同一有效快照，避免涨跌方向混用不同交易日。 */
+export function latestQuote(data: StockOverview) {
+  const { bars, summary: s } = data.daily;
+  const b = bars[0];
   // 详情对比快照与日线日期，跨日时不混用上一交易日的量价。
   const snapshot = data.snapshot;
   const snap =
@@ -419,6 +406,26 @@ export function QuoteSummary({
     (quote?.closing != null && prev ? quote.closing - prev : null);
   const pct = quote?.change_pct ?? (diff != null && prev ? diff / prev : null);
 
+  return { quote, snap, snapshot, prev, diff, pct };
+}
+
+/** 价格、估值和技术信号各自标注数据时点。 */
+export function QuoteSummary({
+  data,
+  children,
+}: {
+  data: StockOverview;
+  children: ReactNode;
+}) {
+  const {
+    daily: { summary: s },
+    valuation,
+    events,
+  } = data;
+  const v = valuation[0]?.body,
+    info = events["证券"]?.[0]?.body;
+  const price = (n?: number | null) => formatPrice(n, s.currency);
+  const { quote, snap, snapshot, prev, diff, pct } = latestQuote(data);
   const metrics = [
     ["今开", price(quote?.opening)],
     ["昨收", price(prev)],
@@ -437,7 +444,7 @@ export function QuoteSummary({
     <div className="gl-stock-focus gl-tabular">
       <ProCard bordered>
         <div className="gl-line">
-          <div className="gl-price" style={{ color: tone(diff) }}>
+          <div className="gl-price" style={{ color: tone(pct ?? diff) }}>
             <strong>{price(quote?.closing)}</strong>{" "}
             {diff != null && diff > 0 ? "+" : ""}
             {price(diff)}　{formatRatioPct(pct, true)}
@@ -486,6 +493,12 @@ export function FactChart({
   period?: string;
   compactDate?: boolean;
 }) {
+  // 长区间保留从左到右的时间顺序，首次展示时定位最新一笔。
+  const timeline = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = timeline.current;
+    if (compactDate && node) node.scrollLeft = node.scrollWidth;
+  }, [compactDate, rows[0]?.id, rows.length]);
   const items = rows
     .slice()
     .reverse()
@@ -508,7 +521,7 @@ export function FactChart({
   return (
     <div className="gl-fact">
       <strong>{title}</strong>
-      <div>
+      <div ref={timeline}>
         {items.map(({ value, date, id }) => (
           <div key={id}>
             <b title={String(value)}>
@@ -695,92 +708,79 @@ function IndicatorValues({
 }) {
   if (!point) return <Empty description="暂无对应周期指标" />;
   const { kdj, rsi, ma, macd } = point;
-  const signal = (value: number | null) => (
-    <b style={{ color: tone(value) }}>
-      {value == null
-        ? "—"
-        : Math.abs(value) < 1e-8
+  function direction(n: number | null) {
+    const text =
+      n == null
+        ? "数据不足"
+        : Math.abs(n) < 1e-8
           ? "中性"
-          : value > 0
+          : n > 0
             ? "看涨"
-            : "看跌"}
-    </b>
-  );
-  function row(
-    label: string,
-    values: [string, number | undefined][],
-    direction: number | null,
-    rule: string,
-  ) {
+            : "看跌";
     return (
-      <div className="gl-study-row" title={rule}>
-        <div className="gl-line">
-          <strong>{label}</strong>
-          {signal(direction)}
-        </div>
-        <div className="gl-study-numbers">
-          {values.map(([key, value], j) => (
-            <span key={key}>
-              <b
-                style={{
-                  color:
-                    label === "RSI14"
-                      ? colors[2]
-                      : key === "柱"
-                        ? tone(value ?? null)
-                        : colors[j],
-                }}
-              >
-                {key}
-              </b>{" "}
-              {display(value)}
-            </span>
-          ))}
-        </div>
-      </div>
+      <b
+        className="gl-direction"
+        style={{ color: tone(n) }}
+        aria-label={text}
+        title={text}
+      >
+        {n == null ? "—" : Math.abs(n) < 1e-8 ? "平" : n > 0 ? "涨" : "跌"}
+      </b>
     );
   }
+  const studies = [
+    {
+      label: "KDJ",
+      value: kdj?.k,
+      sign: kdj ? kdj.k - kdj.d : null,
+      hint:
+        "K " +
+        display(kdj?.k) +
+        " · D " +
+        display(kdj?.d) +
+        " · J " +
+        display(kdj?.j),
+    },
+    {
+      label: "RSI14",
+      value: rsi,
+      sign: rsi == null ? null : rsi - 50,
+      hint: "RSI 与 50 比较",
+    },
+    {
+      label: "MACD",
+      value: macd?.bar,
+      sign: macd?.bar ?? null,
+      hint:
+        "DIF " +
+        display(macd?.dif) +
+        " · DEA " +
+        display(macd?.dea) +
+        " · 柱 " +
+        display(macd?.bar),
+    },
+  ];
   return (
-    <div className="gl-indicators">
-      <div className="gl-study-period">
-        <strong>技术指标</strong>
-        <small>
-          {period} · {point.day}
-        </small>
-      </div>
-      {row(
-        "KDJ",
-        [
-          ["K", kdj?.k],
-          ["D", kdj?.d],
-          ["J", kdj?.j],
-        ],
-        kdj ? kdj.k - kdj.d : null,
-        "K 与 D 比较",
-      )}
-      {row(
-        "RSI14",
-        [["", rsi ?? undefined]],
-        rsi == null ? null : rsi - 50,
-        "RSI 与 50 比较",
-      )}
-      {row(
-        "MACD",
-        [
-          ["DIF", macd?.dif],
-          ["DEA", macd?.dea],
-          ["柱", macd?.bar],
-        ],
-        macd?.bar ?? null,
-        "柱值为 DIF 与 DEA 差值的两倍",
-      )}
+    <div
+      className="gl-indicators"
+      tabIndex={0}
+      aria-label={period + " · " + point.day + " 技术指标"}
+    >
       <div className="gl-ma-strip">
-        {ma.map(({ n, value }, j) => (
-          <div className="gl-ma-value" key={n}>
-            <b style={{ color: colors[j] }}>MA{n}</b>
-            <span>{formatPrice(value, currency)}</span>
-            {signal(value == null ? null : point.close - value)}
-          </div>
+        {ma.map(({ n, value }, i) => (
+          <span key={n}>
+            <b style={{ color: colors[i] }}>MA{n}</b>{" "}
+            {formatPrice(value, currency)}
+            {direction(value == null ? null : point.close - value)}
+          </span>
+        ))}
+      </div>
+      <div className="gl-study-strip">
+        {studies.map(({ label, value, sign, hint }) => (
+          <span key={label} title={hint}>
+            <b>{label}</b> {display(value)}
+            {direction(sign)}
+          </span>
         ))}
       </div>
     </div>
@@ -855,8 +855,7 @@ function StockHeat({ data }: { data: StockOverview }) {
             </div>
             <p>
               仅展示已采集的概念成员。
-              {!heat?.theme_day &&
-                "请在「收盘行情」同步概念日线。"}
+              {!heat?.theme_day && "请在「收盘行情」同步概念日线。"}
             </p>
             {concepts.length ? (
               <table className="gl-heat-list">

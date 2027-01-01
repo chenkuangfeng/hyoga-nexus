@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
-import { Tabs, Empty } from "antd";
+import { useState } from "react";
+import { Empty } from "antd";
 import type { StockOverview } from "../types";
-import { Fundamentals } from "./Fundamentals";
+import { ViewChoice } from "../features/stock/Sections";
 import { FactChart } from "./TrendPanel";
 import { numeric } from "./trend";
 import { financialRows, profitComparison } from "./financial";
@@ -39,15 +39,7 @@ const groups: Record<string, [string, string, string, boolean?][]> = {
 };
 
 /** 指标组与报告周期独立切换，明细保留全部披露数据。 */
-export function FinancialPanel({
-  data,
-  details,
-  fields,
-}: {
-  data: StockOverview;
-  details: ReactNode;
-  fields: Record<string, Record<string, [string, string, string]>>;
-}) {
+export function FinancialPanel({ data }: { data: StockOverview }) {
   const [period, setPeriod] = useState("季度");
   const [group, setGroup] = useState<string>();
   const { reports, item } = data;
@@ -106,41 +98,24 @@ export function FinancialPanel({
   const active = group ?? charts.find((c) => c.available)?.key ?? "经营业绩";
   return (
     <>
-      <div className="gl-line">
-        <Tabs
-          size="small"
+      <div className="stock-controls">
+        <ViewChoice
+          label="报告周期"
           activeKey={period}
           onChange={setPeriod}
-          items={["季度", "年度", "财务明细", "历史基本面"].map((key) => ({
-            key,
-            label: key,
-          }))}
+          items={["季度", "年度"].map((key) => ({ key }))}
         />
-        {(period === "季度" || period === "年度") && (
-          <small>
-            {period === "年度"
-              ? "仅显示已识别的年度报告"
-              : "按报告期展示披露值，累计数据未拆成单季"}{" "}
-            · 最近 6 期
-          </small>
-        )}
-      </div>
-      {period === "历史基本面" ? (
-        <Fundamentals symbol={item.symbol} fields={fields} />
-      ) : period === "财务明细" ? (
-        details
-      ) : (
-        <Tabs
-          size="small"
+        <ViewChoice
+          label="指标组"
           activeKey={active}
           onChange={setGroup}
-          items={charts.map(({ key, label, children }) => ({
-            key,
-            label,
-            children,
-          }))}
+          items={charts.map(({ key }) => ({ key }))}
         />
-      )}
+        <small>
+          {period === "年度" ? "年报" : "按披露值，累计数据未拆季"} · 最近 6 期
+        </small>
+      </div>
+      {charts.find((chart) => chart.key === active)?.children}
     </>
   );
 }

@@ -439,6 +439,21 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
         valuation:{pe:{value:"10",samples:20,percentile:55}},history:[],events:{}
       }});
     }
+    const capitalData = {
+            资金分档: [], 龙虎榜: [],
+            大宗交易: Array.from({length:7},(_,i)=>({id:101+i,provider:"csv",business_date:"2026-12-"+(24-Math.max(0,i-1)),body:{amount:(7-i)*10000,shares:1000,price:12}})),
+            南向持股: ["沪", "深"].map((channel, i) => ({
+              id: i + 1, provider: "csv", business_date: "2026-12-24",
+              body: { channel, holding: 10000000 + i, ratio: i ? 0 : 0.1234 },
+            })),
+          };
+    if(path==="analysis/stocks/HK.00700/capital"){
+      const key=url.searchParams.get("dataset") as keyof typeof capitalData;
+      const until=url.searchParams.get("until")??"9999-12-31";
+      const filtered=capitalData[key].filter(row=>row.business_date<=until);
+      const dates=[...new Set(filtered.map(r=>r.business_date))].slice(0,Number(url.searchParams.get("days")));
+      return route.fulfill({json:filtered.filter(r=>dates.includes(r.business_date))});
+    }
     if (path.startsWith("analysis/stocks/")) {
       const sym = decodeURIComponent(path.slice("analysis/stocks/".length));
       const item = watchlistItems.find((i) => i.symbol === sym);
@@ -494,13 +509,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
           },
           snapshot: {id:1,business_date:"2026-12-25",body:{last:"421.8",prev_close:"418.2",turnover:"0.006"}},
           valuation: [],
-          flows: {
-            资金分档: [], 龙虎榜: [], 大宗交易: [],
-            南向持股: ["沪", "深"].map((channel, i) => ({
-              id: i + 1, provider: "csv", business_date: "2026-12-24",
-              body: { channel, holding: 10000000 + i, ratio: i ? 0 : 0.1234 },
-            })),
-          },
+          flows:capitalData,
           reports: {
             利润表: ["2026-09-30","2026-06-30","2026-03-31","2025-12-31","2025-09-30","2025-06-30"].map((date, i) => ({
               id: i + 1, provider: "csv", business_date: date,
@@ -1102,19 +1111,18 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(indicators).toContainText("MA60");
   await expect(indicators.locator("svg")).toHaveCount(0);
   await expect(page.locator(".gl-readings")).toContainText("76.50亿");
-  const chips = research.getByRole("button",{name:"筹码分布"});
-  await expect(chips).toContainText("60.00%");
-  await expect(indicators).toContainText("看涨");
+  await expect(research.getByRole("button",{name:"筹码分布"})).toHaveCount(0);
+  await expect(study.locator(".gl-direction").first()).toHaveAttribute("aria-label","看涨");
+  await expect(page.locator(".stock-change")).toContainText("+0.86%");
   await chart.press("ArrowLeft");
-  await expect(chips).toContainText("40.00%");
-  await inspect("筹码分布");
+  await inspect("技术指标");
   await expect(page.getByLabel("日 K 截止日")).toHaveValue("2026-12-23");
+  await expect(page.getByRole("dialog")).toContainText("40.00%");
   await dismiss();
-  await expect(indicators).toContainText("日K · 2026-12-23");
+  await expect(indicators).toHaveAccessibleName(/日K · 2026-12-23/);
   await expect(page.locator(".gl-readings")).toContainText("75.50亿");
   await chart.press("ArrowRight");
-  await expect(chips).toContainText("60.00%");
-  await expect(indicators).toContainText("日K · 2026-12-24");
+  await expect(indicators).toHaveAccessibleName(/日K · 2026-12-24/);
   await expect(page.getByText(/数据日期 2026-12-25 · 快照/)).toBeVisible();
   await expect(page.locator(".gl-price strong")).toHaveText("421.800");
   const heat = page.getByRole("button", { name: "查看个股人气与概念日线" });
@@ -1133,21 +1141,22 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   expect(await page.locator(".gl-finance .gl-fact").evaluateAll(cards =>
     cards.every(c => c.scrollWidth <= c.clientWidth && c.scrollHeight <= c.clientHeight)
   )).toBe(true);
-  await page.getByRole("tab", { name: "年度", exact: true }).click();
+  await page.getByRole("button", { name: "年度", exact: true }).click();
   await expect(page.locator(".gl-finance .gl-fact").first().locator("b")).toHaveText("2.00亿");
   const financialCharts = page.locator(".gl-finance:visible .gl-fact");
   await expect(financialCharts.filter({ hasText: "扣非归母净利润（元）" })).toContainText("450.00万");
   await expect(financialCharts.filter({ hasText: "归母与扣非差额" })).toContainText("150.00万");
   await expect(financialCharts.filter({ hasText: "扣非归母净利润同比" })).toContainText("-12.50%");
-  await page.getByRole("tab", { name: "盈利能力" }).click();
+  await page.getByRole("button", { name: "盈利能力" }).click();
   await expect(page.locator(".gl-finance:visible")).toContainText("12.34%");
-  await page.getByRole("tab", { name: "历史基本面" }).click();
+  await page.getByRole("button", { name: "历史基本面" }).click();
   await expect(page.getByText(/期间实收日均汇率/)).toBeVisible();
   await expect(page.getByText(/PE 10 · 分位 55%/)).toBeVisible();
   await page.getByLabel("报告期（可选）").fill("2024-03-31");
   await expect(page.getByText(/本地未见该期披露/)).toBeVisible();
-  await page.getByRole("tab", { name: "季度", exact: true }).click();
-  await page.getByRole("tab", { name: "经营业绩" }).click();
+  await study.getByRole("button",{name:"财务",exact:true}).click();
+  await page.getByRole("button", { name: "季度", exact: true }).click();
+  await page.getByRole("button", { name: "经营业绩" }).click();
   await study.getByRole("tab",{name:"总览",exact:true}).click();
   for (const period of ["周K", "月K", "分时", "日K"]) {
     await page.getByText(period, { exact: true }).click();
@@ -1161,11 +1170,11 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(page.getByRole("tab", { name: /行情明细|板块行业/ })).toHaveCount(0);
 
   await page.getByRole("tab",{name:"财务估值"}).click();
-  await page.getByRole("tab", { name: "财务体检与估值" }).click();
+  await page.getByRole("button", { name: "财务体检与估值" }).click();
   await expect(page.getByText(/杜邦分解.*24.00%/)).toBeVisible();
-  await page.getByRole("tab", { name:"同行对比" }).click();
+  await page.getByRole("button", { name:"同行对比" }).click();
   await expect(page.getByText(/目标分位 100.00%/)).toBeVisible();
-  await page.getByRole("tab", { name:"DCF 估值" }).click();
+  await page.getByRole("button", { name:"DCF 估值" }).click();
   for (const [name,v] of [["基期 FCFF","100"],["总股本（股）","100"],["净债务","150"],["少数股东权益","50"],["首年增长率 (%)","0"],["永续增长率 (%)","0"],["WACC (%)","10"]]) {
     await page.getByRole("spinbutton",{name}).fill(v, {timeout: 8000});
   }
@@ -1173,12 +1182,10 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(page.getByText(/估值快照 #7/)).toBeVisible();
   await expect(page.getByText(/每股估算敏感性/)).toBeVisible();
   await study.getByRole("tab",{name:"总览",exact:true}).click();
-  await inspect("筹码分布");
+  await inspect("技术指标");
   await expect(page.getByRole("img",{name:/筹码价格分布/})).toBeVisible();
   await page.getByLabel("查看筹码价档").press("End");
   await expect(page.getByText(/价格 13.000 · 占比 10.00%/)).toBeVisible();
-  await dismiss();
-  await inspect("技术指标");
   await expect(page.getByText(/20 周新高突破/)).toBeVisible();
   await page.getByText(/周线 · 已确认 1 笔/).click();
   await expect(page.getByText(/候选底分型/)).toBeVisible();
@@ -1187,11 +1194,11 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(page.getByText(/开市日行情缺失/)).toBeVisible();
   await dismiss();
   await page.getByRole("tab",{name:"资讯公告"}).click();
-  await page.getByRole("tab", { name: "原文库" }).click();
-  await page.getByRole("tab", { name: /候选原文/ }).click();
+  await page.getByRole("button", { name: "原文库" }).click();
+  await page.getByRole("button", { name: /候选原文/ }).click();
   await page.getByRole("button", { name: "采集 PDF" }).click();
   await page.getByRole("button", { name: "授权并采集" }).click();
-  await page.getByRole("tab", { name: "已入库（1）" }).click();
+  await page.getByRole("button", { name: "已入库（1）" }).click();
   await page.getByLabel("原文关键词").fill("营收");
   await page.getByLabel("原文关键词").press("Enter");
   await expect(page.getByText("营收下降风险")).toBeVisible();
@@ -1199,13 +1206,23 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(page.getByText("[ID:1.2.1]")).toBeVisible();
   await page.getByRole("button", { name: /撤\s*权/ }).click();
   await page.getByRole("button", { name: "撤销并删除" }).click();
-  await expect(page.getByRole("tab", { name: "已入库（0）" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "已入库（0）" })).toBeVisible();
   await expect(page.getByText("营收下降风险")).toHaveCount(0);
   await page.getByRole("tab", { name: "资金流向", exact: true }).click();
   const capital = page.locator(".gl-capital .gl-fact");
   await expect(capital).toHaveCount(4);
   await expect(capital.filter({ hasText: "南向持股占比 · 沪" })).toContainText("12.34%");
   await expect(capital.filter({ hasText: "南向持股占比 · 深" })).toContainText("0.00%");
+
+  await study.getByRole("button",{name:"大宗交易",exact:true}).click();
+  await expect(capital).toHaveCount(3);
+  await expect(study.locator(".stock-controls")).toContainText("6 条");
+  await study.getByRole("button",{name:"近 10 日"}).click();
+  await expect(study.locator(".stock-controls")).toContainText("7 条");
+  await study.getByLabel("资金截止日").fill("2026-12-21");
+  await study.getByLabel("资金截止日").press("Enter");
+  await expect(study.locator(".stock-controls")).toContainText("3 条");
+  await expect(study.locator(".ant-table-tbody tr[data-row-key]")).toHaveCount(3);
 
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   if(stockOnly){expect(errors).toEqual([]);return}

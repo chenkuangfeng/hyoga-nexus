@@ -1,12 +1,14 @@
+import {Fundamentals} from "./Fundamentals";
 import { origins, visitProfile } from "../features/stock/origin";
 import { PageFrame } from "../features/shared/PageFrame";
 import { ValuationPanel } from "./ValuationPanel";
 import { Documents } from "./Documents";
 import { datasetLabel } from "../collection";
-import { numeric } from "./trend";
+import {CapitalPanel} from "../features/stock/CapitalPanel";
+import { formatRatioPct } from "../Market";
 import { FinancialPanel } from "./FinancialPanel";
 import {Workspace} from "../features/stock/Workspace";
-import { FactChart } from "./TrendPanel";
+import { FactChart, latestQuote } from "./TrendPanel";
 import { useState } from "react";
 import {
   Alert,
@@ -47,49 +49,6 @@ const MARKET_NAMES: Record<string, string> = {
 
 const displayVal = (v: unknown) =>
   v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v);
-
-/** 各来源独立绘图。接口按日期倒序返回，取最近五条有效观测，保留逐笔和分通道口径。 */
-function CapitalCharts({ flows }: { flows: StockOverview["flows"] }) {
-  const charts: React.ReactElement[] = [];
-  function add(rows: CollectedFact[], field: string, title: string, ratio = false) {
-    const recent = rows.filter((r) => numeric(r.body[field]) != null).slice(0, 5);
-    if (recent.length) {
-      charts.push(
-        <FactChart key={title} title={title} rows={recent} field={field} ratio={ratio} compactDate />,
-      );
-    }
-  }
-  for (const name of ["主力", "超大单", "大单", "中单", "小单"]) {
-    const rows = (flows.资金分档 ?? []).filter((r) => r.body.bucket === name);
-    if (rows.some((r) => numeric(r.body.net) != null)) {
-      add(rows, "net", name + "净流入（元）");
-    } else {
-      add(rows, "net_ratio", name + "净占比", true);
-    }
-  }
-  const margin = flows.两融 ?? [];
-  add(margin, "total", "两融余额（元）");
-  add(margin, "margin_balance", "融资余额（元）");
-  add(margin, "margin_buy", "融资买入（元）");
-  add(margin, "short_balance", "融券余量（股）");
-  add(margin, "short_sale", "融券卖出（股）");
-  const south = flows.南向持股 ?? [];
-  for (const channel of new Set(south.map((r) => r.body.channel))) {
-    const rows = south.filter((r) => r.body.channel === channel);
-    const suffix = channel && channel !== "SOUTH" ? " · " + String(channel) : "";
-    add(rows, "holding", "南向持股（股）" + suffix);
-    add(rows, "ratio", "南向持股占比" + suffix, true);
-  }
-  const trades = flows.大宗交易 ?? [];
-  add(trades, "amount", "大宗交易单笔成交额（元）");
-  add(trades, "shares", "大宗交易单笔成交量（股）");
-  add(trades, "price", "大宗交易成交价（元/股）");
-  return charts.length ? (
-    <div className="gl-charts gl-capital">{charts}</div>
-  ) : (
-    <Alert type="info" showIcon message="本地资金记录缺少可绘图的数值，请核对下方明细。" />
-  );
-}
 
 function FactSection({
   title,
@@ -301,7 +260,7 @@ export function StockOverviewPage({
           description="请确认该股票已加入「我的自选」，或点击重试。"
           action={
             <Space>
-              <Button size="small" onClick={() => {void refetch(); void queryClient.invalidateQueries({queryKey:["workbench","overview"]})}}>
+              <Button size="small" onClick={() => {void refetch(); void queryClient.invalidateQueries({queryKey:["stock-overview",symbol,"capital"]}); void queryClient.invalidateQueries({queryKey:["workbench","overview"]})}}>
                 重试
               </Button>
               <Button
@@ -320,6 +279,8 @@ export function StockOverviewPage({
   }
 
   const { item, daily, valuation, flows, reports, events, coverage } = data;
+  const {pct,diff}=latestQuote(data);
+  const direction=pct??diff??0;
   const resolvedName = item.name || stockName || symbol;
   const coveredCount = coverage.filter((c) => c.count > 0).length;
   const providerNames = catalog?.names ?? {};
@@ -338,7 +299,7 @@ export function StockOverviewPage({
       label,
       children: (
         <>
-          {label === "资金" && available.length > 0 && <CapitalCharts flows={flows} />}
+
           <div className="gl-charts">
             {charts.map(([dataset, field, title]) => (
               <FactChart
@@ -385,9 +346,10 @@ export function StockOverviewPage({
     <PageFrame
       title={resolvedName === symbol ? symbol : `${resolvedName}（${symbol}）`}
       back={back}
-      className="stock-detail-page"
+      className={"stock-detail-page "+(direction>0?"stock-up":direction<0?"stock-down":"")}
       tags={
         <Space size={6} wrap>
+          {pct!=null && <strong className="stock-change">{direction>0?"↑ ":direction<0?"↓ ":""}{formatRatioPct(pct,true)}</strong>}
           <Tag color="blue">{MARKET_NAMES[item.market] ?? item.market}</Tag>
           <Tag>{daily.summary.currency}</Tag>
           {item.note && <Typography.Text type="secondary" style={{maxWidth:150}} ellipsis={{tooltip:item.note}}>备注：{item.note}</Typography.Text>}
@@ -402,7 +364,7 @@ export function StockOverviewPage({
         <Button
           key="refresh"
           icon={<ReloadOutlined spin={isFetching} />}
-          onClick={() => {void refetch(); void queryClient.invalidateQueries({queryKey:["workbench","overview"]})}}
+          onClick={() => {void refetch(); void queryClient.invalidateQueries({queryKey:["stock-overview",symbol,"capital"]}); void queryClient.invalidateQueries({queryKey:["workbench","overview"]})}}
         >
           刷新
         </Button>,
@@ -440,32 +402,9 @@ export function StockOverviewPage({
       )}
 
       <Workspace key={symbol} data={data} color={primaryColor} panels={[
-            {
-              key: "财务",
-              label: "财务",
-              children: (
-                <FinancialPanel
-                  fields={fieldsMap}
-                  data={data}
-                  details={
-                    topic(
-                      "财务",
-                      [
-                        "指标",
-                        "利润表",
-                        "资产负债表",
-                        "现金流量表",
-                        "预告快报",
-                        "分部经营",
-                        "财报头",
-                        "估值",
-                      ],
-                      [["估值", "pe", "市盈率（倍）"]],
-                    ).children
-                  }
-                />
-              ),
-            },
+            {key:"财务",children:<FinancialPanel data={data}/>},
+            {key:"历史基本面",children:<Fundamentals symbol={symbol} fields={fieldsMap}/>},
+            topic("财务明细",["指标","利润表","资产负债表","现金流量表","预告快报","分部经营","财报头","估值"],[["估值","pe","市盈率（倍）"]]),
             { key: "财务体检与估值", label: "财务体检与估值", children: <ValuationPanel key={symbol} symbol={symbol} /> },
             topic("公告", ["事件索引", "公司行动", "风险事件"]),
             { key: "原文库", label: "原文库", children: <Documents key={symbol} symbol={symbol} /> },
@@ -475,7 +414,9 @@ export function StockOverviewPage({
               ["龙虎榜", "席位"],
               [["龙虎榜", "net", "上榜净买入（元）"]],
             ),
-            topic("资金", ["资金分档", "两融", "南向持股", "大宗交易"]),
+            {key:"资金",children:<CapitalPanel symbol={symbol} flows={flows} onSchedule={onGoToSchedules} details={(name,rows)=>
+              <FactSection title={name+"明细"} dataset={name} rows={rows} fields={fieldsMap[name]??{}} providerNames={providerNames} onGoToSchedules={onGoToSchedules}/>
+            }/>},
             topic(
               "股东情况",
               [

@@ -15,8 +15,9 @@
   gap: 8px;
   padding: 12px 16px;
   font-size: 13px;
-  background: linear-gradient(120deg, #10354a, #125c63);
-  color: white;
+  background: color-mix(in srgb, var(--gl-surface) 90%, #69b9c2);
+  border: 1px solid var(--gl-border);
+  color: var(--gl-text);
 }
 .stock-total,
 .stock-tile {
@@ -74,14 +75,6 @@
 .stock-tile > strong small {
   margin-left: auto;
 }
-.stock-chips svg {
-  max-height: 80px;
-  margin: 3px 0;
-}
-.stock-chips > span {
-  display: block;
-  text-align: center;
-}
 .stock-grid > .ant-pro-card > .ant-pro-card-body {
   padding: 10px 12px;
 }
@@ -104,28 +97,28 @@
   gap: 4px;
   cursor: pointer;
   background: none;
-  color: #d2efef;
+  color: var(--gl-muted);
   text-align: left;
   border: none;
   padding: 0;
 }
 .stock-bars button:hover {
-  color: white;
+  color: var(--gl-text);
   text-decoration: underline;
 }
 .stock-bars strong {
   text-align: right;
-  color: white;
+  color: var(--gl-text);
 }
 .stock-bars i,
 .stock-bars span {
   display: block;
   height: 5px;
   border-radius: 6px;
-  background: #ffffff30;
+  background: var(--gl-border);
 }
 .stock-bars span {
-  background: #56ddc7;
+  background: #30958f;
 }
 .stock-grid {
   display: grid;
@@ -201,9 +194,7 @@
   .stock-tile {
     padding-block: 3px;
   }
-  .stock-chips svg {
-    max-height: 58px;
-  }
+
   .stock-study > .gl-list-tabs {
     margin-top: 4px;
   }
@@ -226,9 +217,7 @@
   .stock-grid .gl-line > strong {
     font-size: 14px;
   }
-  .stock-grid .gl-indicators .gl-line > strong {
-    font-size: 12px;
-  }
+
   .stock-grid .gl-readings {
     margin-block: 2px;
   }
@@ -247,5 +236,122 @@
   }
   .stock-bars {
     row-gap: 3px;
+  }
+}
+
+.stock-detail-page.stock-up {
+  --change: #cf3345;
+}
+.stock-detail-page.stock-down {
+  --change: #129e76;
+}
+.stock-detail-page .gl-page-identity h1,
+.stock-change {
+  color: var(--change, var(--gl-text));
+}
+.stock-chip-hint {
+  display: block;
+  margin-top: 4px;
+}
+.stock-sections {
+  display: grid;
+  grid-template-columns: 142px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.stock-sections nav {
+  display: grid;
+  gap: 4px;
+  padding-right: 12px;
+  border-right: 1px solid var(--gl-border);
+}
+.stock-sections nav button,
+.stock-choices button {
+  font: inherit;
+  color: var(--gl-muted);
+  background: none;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  padding: 9px 12px;
+}
+.stock-sections nav button:hover,
+.stock-choices button:hover {
+  color: var(--gl-text);
+  background: var(--gl-subtle-bg);
+}
+.stock-sections nav button[aria-current],
+.stock-choices button[aria-pressed="true"] {
+  color: var(--gl-text);
+  background: var(--gl-surface);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #0001;
+}
+.stock-sections nav button[aria-current] {
+  background: var(--gl-subtle-bg);
+  box-shadow: inset 3px 0 #30958f;
+}
+.stock-section-content {
+  min-width: 0;
+}
+.stock-section-content > .ant-pro-card + .ant-pro-card {
+  margin-top: 12px;
+}
+.stock-controls,
+.stock-choices {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.stock-controls {
+  margin-bottom: 12px;
+}
+.stock-controls small {
+  color: var(--gl-muted);
+}
+.stock-choices {
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  background: var(--gl-subtle-bg);
+  padding: 3px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.stock-choices button {
+  padding: 5px 10px;
+}
+.stock-choices + * {
+  margin-top: 12px;
+}
+.stock-controls .stock-choices + * {
+  margin-top: 0;
+}
+.gl-capital .gl-fact {
+  overflow: hidden;
+}
+.gl-capital .gl-fact > div {
+  overflow-x: auto;
+  padding-bottom: 5px;
+}
+.gl-capital .gl-fact > div > div {
+  min-width: 68px;
+}
+@container (max-width:800px) {
+  .stock-sections {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .stock-sections nav {
+    display: flex;
+    overflow: auto;
+    border: none;
+    padding: 0;
+  }
+  .stock-sections nav button[aria-current] {
+    box-shadow: inset 0 -2px #30958f;
   }
 }

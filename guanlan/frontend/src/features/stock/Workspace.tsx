@@ -1,4 +1,5 @@
-import { ChipPreview, TechnicalPanel } from "../../pages/TechnicalPanel";
+import { Sections } from "./Sections";
+import { TechnicalPanel } from "../../pages/TechnicalPanel";
 import { ScorePreview, ScorePanel } from "../../pages/ScorePanel";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -13,7 +14,6 @@ import {
   Table,
   Tabs,
   Tag,
-  type TabsProps,
 } from "antd";
 import { PriceChart, QuoteSummary } from "../../pages/TrendPanel";
 import type { StockOverview } from "../../types";
@@ -39,7 +39,6 @@ type Detail =
   | "基本面"
   | "估值"
   | "技术指标"
-  | "筹码分布"
   | "个股游资"
   | "量化信号"
   | "市场情绪"
@@ -65,14 +64,14 @@ export function Workspace({
 }: {
   data: StockOverview;
   color: string;
-  panels: NonNullable<TabsProps["items"]>;
+  panels: { key: string; label?: string; children: ReactNode }[];
 }) {
   const { symbol, market } = data.item,
     b = data.daily.bars,
     s = data.daily.summary,
     origin = origins.get(symbol);
   const [tab, go] = useState("总览"),
-    [chipDay, setChipDay] = useState<string | null>(null),
+    [selectedDay, setSelectedDay] = useState<string | null>(null),
     [detail, open] = useState<Detail>(),
     [scene, change] = useState("短线"),
     [weights, set] = useState(scenes.短线),
@@ -137,8 +136,11 @@ export function Workspace({
     !!industry && detail === "市场情绪",
     industry ?? "",
   );
-  const nested = (...labels: string[]) => (
-    <Tabs items={panels.filter((x) => labels.includes(x.key))} />
+  const sections = (label: string, ...keys: string[]) => (
+    <Sections
+      label={label}
+      items={keys.map((key) => ({ key, children: panel(key) }))}
+    />
   );
   const panel = (key: string) => panels.find((x) => x.key === key)?.children;
   const destinations: Partial<Record<string, Detail>> = {
@@ -233,7 +235,7 @@ export function Workspace({
       aria-haspopup="dialog"
       className="stock-tile"
       onClick={() => {
-        if (title === "筹码分布") setChipDay(stamp ?? null);
+        if (title === "技术指标") setSelectedDay(stamp ?? null);
         open(title);
       }}
     >
@@ -241,7 +243,7 @@ export function Workspace({
         {title}
         <small>
           {title === "AI投研" && "本地规则 · AI 未接入　"}
-          {stamp}
+          {title === "技术指标" && stamp ? "日线 " + stamp : stamp}
         </small>
         <span aria-hidden>›</span>
       </strong>
@@ -257,11 +259,13 @@ export function Workspace({
         beside={(day) => (
           <aside className="stock-research" aria-label="研究摘要">
             {tile(
-              "筹码分布",
-              <ChipPreview symbol={symbol} day={day} currency={s.currency} />,
+              "技术指标",
+              <>
+                <ScorePreview item={data.item} />
+                <span className="stock-chip-hint">查看筹码分布与技术明细</span>
+              </>,
               day,
             )}
-            {tile("技术指标", <ScorePreview item={data.item} />)}
             {tile(
               "个股游资",
               entry ? (
@@ -430,7 +434,8 @@ export function Workspace({
           </Tag>
         ))}
         <p>
-          行业 {industry ?? "未识别"}　已观测成员 {peers.data?.members?.length ?? "—"}
+          行业 {industry ?? "未识别"}　已观测成员{" "}
+          {peers.data?.members?.length ?? "—"}
         </p>
         <Table
           size="small"
@@ -510,9 +515,8 @@ export function Workspace({
   );
   const technical = (
     <TechnicalPanel
-      chipsOnly={detail === "筹码分布"}
       symbol={symbol}
-      latest={detail === "筹码分布" ? chipDay : s.latest_day}
+      latest={selectedDay ?? s.latest_day}
       currency={s.currency}
     />
   );
@@ -526,7 +530,6 @@ export function Workspace({
     资金流向: panel("资金"),
     基本面: panel("财务"),
     估值: panel("财务体检与估值"),
-    筹码分布: technical,
     个股游资: dragon,
     量化信号: <Quant data={data} />,
     市场情绪: sentiment,
@@ -536,8 +539,15 @@ export function Workspace({
   const bodies = {
     总览: overview,
     资金流向: panel("资金"),
-    财务估值: nested("财务", "财务体检与估值", "股东情况"),
-    资讯公告: nested("公告", "新闻", "原文库", "研报调研"),
+    财务估值: sections(
+      "财务估值分类",
+      "财务",
+      "财务体检与估值",
+      "历史基本面",
+      "股东情况",
+      "财务明细",
+    ),
+    资讯公告: sections("资讯公告分类", "公告", "新闻", "研报调研", "原文库"),
   };
   return (
     <section className="stock-study">
@@ -580,7 +590,10 @@ export function Workspace({
               <button
                 key={k}
                 aria-haspopup="dialog"
-                onClick={() => open(destinations[k] ?? "综合评分")}
+                onClick={() => {
+                  if (k === "技术") setSelectedDay(null);
+                  open(destinations[k] ?? "综合评分");
+                }}
               >
                 {k === "风险" ? "风险防御" : k}{" "}
                 <i>
