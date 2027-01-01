@@ -1475,6 +1475,7 @@ def _status_history(cfg, task, progress, masks, start):
     buffered = rows = ready = 0
 
     def flush():
+        tracker.writing = True
         try:
             status_history.commit_rows(
                 cfg,
@@ -1484,7 +1485,7 @@ def _status_history(cfg, task, progress, masks, start):
                 outcomes,
                 guard=guard,
                 store=store,
-                advance=_advance_cursors,
+                ready=ready,
             )
         except duckdb.OutOfMemoryException:
             # 单只仍无法写入，保留已提交分片的计数，停止继续申请内存。
@@ -1493,6 +1494,9 @@ def _status_history(cfg, task, progress, masks, start):
                     outcomes[symbol]["error"] = "status_memory_limit"
             pending.clear()
             return False
+        finally:
+            tracker.writing = False
+            tracker.row.pop("batch_done", None)
         return True
 
     while remaining:
@@ -1964,7 +1968,7 @@ def run(cfg, task):
                         return
                     finally:
                         task.pop("vendor", None)
-                        for key in ("batch_size", "status_day", "days_done", "days_total"):
+                        for key in status_history.LIVE_FIELDS:
                             tracker.row.pop(key, None)
                 item.update(status_outcomes.pop(symbol, {"skipped": "covered"}))
                 continue
@@ -2085,7 +2089,7 @@ def run(cfg, task):
                     break
                 finally:
                     task.pop("vendor", None)
-                    for key in ("batch_size", "status_day", "days_done", "days_total"):
+                    for key in status_history.LIVE_FIELDS:
                         tracker.row.pop(key, None)
             if index in status_batches:
                 source = "tencent"

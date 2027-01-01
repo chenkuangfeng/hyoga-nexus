@@ -22,6 +22,10 @@ function datasetRows(rows?: DatasetProgress[] | null): DatasetProgress[] {
       current.provider = row.provider;
       current.retries = row.retries;
       current.status_day = row.status_day;
+      current.batch_done = row.batch_done;
+      current.batch_size = row.batch_size;
+      current.days_done = row.days_done;
+      current.days_total = row.days_total;
     }
     current.unit = "项";
     current.total += row.total;

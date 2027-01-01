@@ -15,6 +15,7 @@ import duckdb
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
+from . import status_files
 from .collection.tables import DATASET_TABLES, table_columns
 
 INITIAL_DATASETS = frozenset(
@@ -209,15 +210,23 @@ def publish(
     ).fetchone()
     if not count:
         return
-    directory = db._root / table
+    data = con.sql(f"SELECT * {source} ORDER BY {day}", params=params)
+    key, size, checksum = write_file(con, db._root / table, data, count)
+    db.execute(
+        """INSERT INTO parquet_file(dataset,symbol,period,file_id,records,bytes,latest,modified,checksum)
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (*args, key, count, size, latest, modified, checksum),
+    )
+
+
+def write_file(con, directory, data, count):
+    """压缩、复读校验并持久化文件和目录，返回清单元数据。"""
     directory.mkdir(parents=True, exist_ok=True)
     key = uuid4().hex
     final = directory / f"{key}.parquet"
     with TemporaryDirectory(dir=directory) as tmp:
         part = Path(tmp) / "part.parquet"
-        con.sql(f"SELECT * {source} ORDER BY {day}", params=params).write_parquet(
-            str(part), compression="zstd"
-        )
+        data.write_parquet(str(part), compression="zstd")
         if con.read_parquet(str(part)).count("*").fetchone()[0] != count:
             raise RuntimeError("parquet_row_count_mismatch")
         with part.open("rb+") as f:
@@ -230,11 +239,7 @@ def publish(
                 os.fsync(fd)
             finally:
                 os.close(fd)
-    db.execute(
-        """INSERT INTO parquet_file(dataset,symbol,period,file_id,records,bytes,latest,modified,checksum)
-                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (*args, key, count, final.stat().st_size, latest, modified, checksum),
-    )
+    return key, final.stat().st_size, checksum
 
 
 class WarehouseConnection(Connection):
@@ -249,6 +254,7 @@ class WarehouseConnection(Connection):
         self._dirty = set()
         self._counts = {}
         self._work = set()
+        self._publication_guard = None
 
     def _open(self) -> duckdb.DuckDBPyConnection:
         if self._duck is None:
@@ -288,9 +294,16 @@ class WarehouseConnection(Connection):
         if hi:
             where.append("period<=%s")
             args.append(hi)
+        predicate = " AND ".join(where)
+        if table == status_files.TABLE and write:
+            # 同文件的逻辑分区共用一个版本，更新时在同一快照载入全部成员。
+            predicate = (
+                "file_id IN (SELECT file_id FROM parquet_file WHERE "
+                + predicate
+                + ") AND dataset='security_status'"
+            )
         files = self.execute(
-            "SELECT symbol,period,file_id,records FROM parquet_file WHERE "
-            + " AND ".join(where),
+            "SELECT symbol,period,file_id,records FROM parquet_file WHERE " + predicate,
             args,
         )
         pending = {}
@@ -302,7 +315,8 @@ class WarehouseConnection(Connection):
                 total += r["records"]
         if pending:
             paths = [
-                str(self._root / table / f"{key}.parquet") for key in pending.values()
+                str(self._root / table / f"{key}.parquet")
+                for key in dict.fromkeys(pending.values())
             ]
             con.read_parquet(paths, hive_partitioning=False).create_view(
                 "disk_rows", replace=True
@@ -317,10 +331,27 @@ class WarehouseConnection(Connection):
                 self._versions.update(pending)
         else:
             union = " UNION ALL BY NAME SELECT * FROM disk_rows" if pending else ""
-            con.execute(
-                f'CREATE OR REPLACE VIEW "{table}" AS SELECT * FROM "work_{table}"'
-                + union
-            )
+            query = f'SELECT * FROM "work_{table}"' + union
+            if table == status_files.TABLE:
+                # 读取一个共享文件不会扩大请求范围。按逐股清单过滤年度和最新日，
+                # 同时保留本事务尚未发布的新行。
+                scope = {(s, p) for _, s, p in pending}
+                scope.update(
+                    (s, p)
+                    for (t, s, p) in self._versions
+                    if t == table
+                    and (symbols is None or s in symbols)
+                    and (hi is None or p <= hi)
+                    and (lo is None or p.year >= lo.year)
+                )
+                con.execute(
+                    """CREATE OR REPLACE TEMP TABLE status_scope AS
+                    SELECT unnest(?::VARCHAR[]) symbol,unnest(?::DATE[]) AS period""",
+                    [[s for s, _ in scope], [p for _, p in scope]],
+                )
+                query = f"""SELECT d.* FROM ({query}) d SEMI JOIN status_scope s
+                    ON d.symbol=s.symbol AND date_trunc('year',d.business_date)=s.period"""
+            con.execute(f'CREATE OR REPLACE VIEW "{table}" AS ' + query)
         return con
 
     def facts(
@@ -489,17 +520,28 @@ class WarehouseConnection(Connection):
         self._mark(table, changed)
         return len(changed)
 
+    def guard_publication(self, check) -> None:
+        """在文件同步和清单更新后、事务提交前复核任务。检查抛错时回滚清单和业务写入。"""
+        self._publication_guard = check
+
     def commit(self) -> None:
         """文件先于清单发布，冲突或写盘失败时回滚任务、水位及清单。"""
         try:
             if self.info.transaction_status == TransactionStatus.INTRANS:
                 for key in sorted(self._dirty):
-                    publish(self, *key, self._versions[key])
+                    if key[0] != status_files.TABLE:
+                        publish(self, *key, self._versions[key])
+                for period, symbols in status_files.batches(
+                    self._dirty, self._versions
+                ):
+                    status_files.publish_batch(self, period, symbols, write_file)
                 for table, (ins, upd) in sorted(self._counts.items()):
                     self.execute(
                         "UPDATE parquet_stats SET inserted=inserted+%s,updated=updated+%s WHERE dataset=%s",
                         (ins, upd, table),
                     )
+                if self._publication_guard is not None:
+                    self._publication_guard(self)
             super().commit()
         except Exception:
             self.rollback()
@@ -522,6 +564,7 @@ class WarehouseConnection(Connection):
         self._dirty.clear()
         self._counts.clear()
         self._work.clear()
+        self._publication_guard = None
 
 
 def page(

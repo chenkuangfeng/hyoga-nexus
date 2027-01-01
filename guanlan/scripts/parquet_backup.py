@@ -41,6 +41,7 @@ def copy_files(action: str, dump: Path) -> None:
     source, target = (root, sidecar) if action == "backup" else (sidecar, root)
     target.mkdir(parents=True, exist_ok=False)
     try:
+        copied = {}
         for row in rows(dump, "parquet_file"):
             table, file_id = row["dataset"], row["file_id"]
             if not re.fullmatch("[a-z0-9_]+", table) or not re.fullmatch(
@@ -48,6 +49,11 @@ def copy_files(action: str, dump: Path) -> None:
             ):
                 raise ValueError("invalid warehouse path")
             rel = Path(table) / (file_id + ".parquet")
+            if rel in copied:
+                if copied[rel] != row["checksum"]:
+                    raise ValueError("parquet checksum mismatch")
+                continue
+            copied[rel] = row["checksum"]
             dest = target / rel
             dest.parent.mkdir(exist_ok=True)
             shutil.copyfile(source / rel, dest)

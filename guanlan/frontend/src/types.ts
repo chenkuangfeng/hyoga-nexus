@@ -354,6 +354,7 @@ export interface DatasetProgress {
   restored?: number;
   checking?: number;
   batch_size?: number;
+  batch_done?: number;
   status_day?: string;
   days_done?: number;
   days_total?: number;

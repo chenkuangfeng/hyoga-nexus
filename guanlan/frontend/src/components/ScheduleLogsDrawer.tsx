@@ -150,6 +150,12 @@ function stepLabel(state: string, row?: DatasetProgress) {
       action,
       row.provider && providerName(row.provider),
       row.status_day ?? row.current,
+      row.batch_done != null && row.batch_size
+        ? `本批 ${row.batch_done}/${row.batch_size} 只`
+        : null,
+      row.status_day && row.written != null
+        ? `已写入 ${row.written.toLocaleString()} 条`
+        : null,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -362,14 +368,16 @@ export function IndicatorLogs({
           title: "已处理 / 总数",
           width: 152,
           render: (_, { metric }) =>
-            metric
-              ? [
-                  metric.success + metric.failed + metric.skipped,
-                  metric.total,
-                ].join(" / ") +
-                " " +
-                metric.unit
-              : "—",
+            metric?.status_day && metric.days_total != null
+              ? `${metric.days_done ?? 0} / ${metric.days_total} 交易日`
+              : metric
+                ? [
+                    metric.success + metric.failed + metric.skipped,
+                    metric.total,
+                  ].join(" / ") +
+                  " " +
+                  metric.unit
+                : "—",
         },
         ...(["success", "skipped", "failed"] as const).map((field, index) => ({
           title: ["成功", "跳过", "失败"][index],
