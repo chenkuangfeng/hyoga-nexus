@@ -156,3 +156,21 @@ def test_range_resume_after_limit(cfg, run_history, monkeypatch):
     assert run_history(needs, 1, interval=interval) == ([], 4)
     assert rows(cfg) == 8 and calls[2:] == [symbols[2:]]
     assert not any(needs.values())
+
+
+def test_empty_range_switches_to_snapshots(cfg, run_history, monkeypatch):
+    """多股返回成功空表时本组也要重取，不再重复请求后续空组。"""
+    monkeypatch.setattr(cfg, "tushare_daily_batch_size", 2)
+    groups = []
+
+    def empty(call, token, group, start, end):
+        groups.append(group)
+        return {}
+
+    needs = dict.fromkeys(SYMBOLS[:6], 3)
+    calls, written = run_history(needs, 1, interval=empty)
+    assert groups == [SYMBOLS[:2]]
+    assert calls == [FIRST + timedelta(days=1), FIRST]
+    assert written == rows(cfg) == 12
+    assert not any(needs.values())
+    assert run_history(needs, 1, interval=empty) == ([], 0)

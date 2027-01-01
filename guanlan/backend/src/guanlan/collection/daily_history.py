@@ -253,6 +253,9 @@ def collect(
                 for day, snapshot in result.items():
                     bit = 1 << (day - first).days
                     stage.append(_accepted(snapshot, day, bit, needs, normalize), bit)
+                # 部分授权对多代码区间返回成功空表。保留本组缺口，停止后续区间请求。
+                if len(symbols) > 1 and not stage.accepted:
+                    break
                 daily_stage.publish(
                     cfg,
                     task,
