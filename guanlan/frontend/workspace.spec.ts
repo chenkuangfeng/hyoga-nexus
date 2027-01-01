@@ -84,7 +84,7 @@ test("工作台自选分组、个股总览与去范围计划任务回归", ({ pa
 test("任务中心和历史日志平铺指标", ({ page }) => workspaceScenario(page, true));
 
 /** 复用同一套来源和任务模拟数据，日志回归独立于工作台菜单状态。 */
-test("个股十标签原功能回归", ({page})=>workspaceScenario(page,false,true));
+test("个股总览与研究抽屉回归", ({page})=>workspaceScenario(page,false,true));
 async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) {
   const previewUrl = process.env.GUANLAN_PREVIEW_URL;
   test.skip(!previewUrl, "通过 GUANLAN_PREVIEW_URL 指向本地前端预览服务执行");
@@ -1053,11 +1053,33 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     .click();
   await expect(page.getByRole("tab", { name: /HK\.00700 · 腾讯控股/ })).toBeVisible();
   await expect(page.getByText("本地数据覆盖情况")).toBeVisible();
-  await page.getByRole("tab",{name:"行情技术"}).click();
+  const study = page.locator(".stock-study:visible").first();
+  const inspect = async (name:string) => {
+    await study.getByRole("button",{name,exact:true}).click();
+    await expect(page.getByRole("dialog",{name,exact:true})).toBeVisible();
+  };
+  const dismiss = async () => {
+    await page.getByRole("dialog").locator(".ant-drawer-close").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await expect(study.getByRole("tab")).toHaveText(["总览","资金流向","财务估值","资讯公告"]);
+  await study.getByLabel("技术副图").selectOption("MACD");
+  for (const name of ["个股游资","量化信号","市场情绪","AI投研","综合评分"]) {
+    await inspect(name);
+    await dismiss();
+  }
+  for (const [dimension,title] of [["资金","资金流向"],["基本面","基本面"],["估值","估值"]]) {
+    await study.locator(".stock-bars button").filter({hasText:dimension}).click();
+    await expect(page.getByRole("dialog",{name:title,exact:true})).toBeVisible();
+    await dismiss();
+  }
+  await expect(study.getByLabel("技术副图")).toHaveValue("MACD");
+  await study.getByLabel("技术副图").selectOption("全部副图");
+  await inspect("技术指标");
   await expect(page.getByText("技术指标综合评分", {exact:true})).toBeVisible();
   await expect(page.locator(".gl-technical-score")).toContainText("82.00");
   await page.getByRole("button",{name:"明细与排名"}).click();
-  const scoring=page.getByRole("dialog");
+  const scoring=page.getByRole("dialog").last();
   await expect(scoring).toContainText("短期乖离");
   await expect(scoring).toContainText("收盘 > MA5");
   await scoring.getByRole("tab",{name:"历史趋势"}).click();
@@ -1065,7 +1087,8 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await scoring.getByRole("tab",{name:"自选排名"}).click();
   await expect(scoring.getByText("腾讯控股 HK.00700")).toBeVisible();
   await scoring.locator(".ant-drawer-close").click();
-  await expect(scoring).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await dismiss();
   await expect(page.getByText(/最近 90 期/)).toBeVisible();
   const indicators = page.locator(".gl-indicators");
   const chart = page.locator(".gl-quotes");
@@ -1114,7 +1137,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(page.getByText(/本地未见该期披露/)).toBeVisible();
   await page.getByRole("tab", { name: "季度", exact: true }).click();
   await page.getByRole("tab", { name: "经营业绩" }).click();
-  await page.getByRole("tab",{name:"行情技术"}).click();
+  await study.getByRole("tab",{name:"总览",exact:true}).click();
   for (const period of ["周K", "月K", "分时", "日K"]) {
     await page.getByText(period, { exact: true }).click();
     if (period === "周K") await expect(page.locator(".gl-readings")).toContainText("300.00亿");
@@ -1138,16 +1161,20 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await page.getByRole("button",{name:"计算并保存情景"}).click();
   await expect(page.getByText(/估值快照 #7/)).toBeVisible();
   await expect(page.getByText(/每股估算敏感性/)).toBeVisible();
-  await page.getByRole("tab", { name: "行情技术", exact:true }).click();
+  await study.getByRole("tab",{name:"总览",exact:true}).click();
+  await inspect("筹码分布");
   await expect(page.getByRole("img",{name:/筹码价格分布/})).toBeVisible();
+  await page.getByLabel("查看筹码价档").press("End");
+  await expect(page.getByText(/价格 13.000 · 占比 10.00%/)).toBeVisible();
+  await dismiss();
+  await inspect("技术指标");
   await expect(page.getByText(/20 周新高突破/)).toBeVisible();
   await page.getByText(/周线 · 已确认 1 笔/).click();
   await expect(page.getByText(/候选底分型/)).toBeVisible();
   await expect(page.getByText(/双底颈线突破/)).toBeVisible();
-  await page.getByLabel("查看筹码价档").press("End");
-  await expect(page.getByText(/价格 13.000 · 占比 10.00%/)).toBeVisible();
   await page.getByLabel("日 K 截止日").fill("2024-02-01");
   await expect(page.getByText(/开市日行情缺失/)).toBeVisible();
+  await dismiss();
   await page.getByRole("tab",{name:"资讯公告"}).click();
   await page.getByRole("tab", { name: "原文库" }).click();
   await page.getByRole("tab", { name: /候选原文/ }).click();

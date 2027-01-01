@@ -4,40 +4,75 @@
   font-variant-numeric: tabular-nums;
   container-type: inline-size;
 }
-.stock-strip,
-.stock-hero {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 14px 18px;
-  border: 1px solid var(--gl-border);
-  border-radius: 12px;
+.stock-study .gl-stock-focus {
+  grid-template-columns: minmax(0, 1.65fr) minmax(330px, 1fr);
+  margin-bottom: 0;
 }
-.stock-strip {
-  position: sticky;
-  top: 0;
+.stock-hero {
+  border-radius: 10px;
+  display: grid;
+  align-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  font-size: 13px;
+  background: linear-gradient(120deg, #10354a, #125c63);
+  color: white;
+}
+.stock-total,
+.stock-tile {
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  text-align: left;
+  padding: 0;
+}
+.stock-total:hover {
+  text-decoration: underline;
+}
+.stock-tile {
   background: var(--gl-surface);
-  color: var(--gl-text);
-  z-index: 4;
+  border: 1px solid var(--gl-border);
+  border-radius: 10px;
+  font-size: 13px;
+  padding: 12px 14px;
+  line-height: 1.6;
+  color: var(--gl-muted);
 }
-.stock-hero {
-  background: linear-gradient(110deg, #10354a, #125c63);
-  color: #fff;
-  padding: 22px 26px;
+.stock-tile:hover,
+.stock-tile:focus-visible {
+  border-color: var(--ant-color-primary, currentColor);
+  background: var(--gl-subtle-bg);
+}
+.stock-tile > strong:first-child {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--gl-text);
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+.stock-tile p {
+  margin: 0;
+}
+.stock-tile small {
+  font-size: 12px;
 }
 .stock-hero b {
-  font-size: 36px;
+  font-size: 30px;
   line-height: 1.3;
 }
 .stock-bars {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 18px 26px;
-  flex: 1 1 530px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px 20px;
 }
 .stock-bars button {
+  display: grid;
+  grid-template-columns: 4em 1fr 3em;
+  align-items: center;
+  gap: 4px;
   cursor: pointer;
   background: none;
   color: #d2efef;
@@ -50,7 +85,7 @@
   text-decoration: underline;
 }
 .stock-bars strong {
-  float: right;
+  text-align: right;
   color: white;
 }
 .stock-bars i,
@@ -59,14 +94,13 @@
   height: 5px;
   border-radius: 6px;
   background: #ffffff30;
-  margin-top: 8px;
 }
 .stock-bars span {
   background: #56ddc7;
 }
 .stock-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.9fr) minmax(310px, 1fr);
+  grid-template-columns: minmax(255px, 1fr) minmax(0, 2.45fr);
   gap: 14px;
 }
 .stock-stack {
@@ -79,7 +113,7 @@
   cursor: pointer;
   padding: 10px;
 }
-.stock-study .gl-line button,
+.stock-study .gl-line button:not(.stock-total),
 .stock-study select {
   background: transparent;
   color: inherit;
@@ -92,18 +126,36 @@
   overflow: auto;
 }
 @container (max-width:900px) {
+  .stock-study .gl-stock-focus,
   .stock-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.stock-study .ant-table-content {
+  overflow: auto;
+}
 @container (max-width:540px) {
   .stock-bars {
-    grid-template-columns: repeat(2, 1fr);
+    column-gap: 10px;
   }
-  .stock-strip {
-    position: static;
+  .stock-bars button {
+    font-size: 12px;
   }
-  .stock-study .ant-table-content {
-    overflow: auto;
+  .stock-study .gl-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stock-study .gl-metrics > div {
+    flex-wrap: wrap;
+    gap: 0 6px;
+  }
+  .stock-grid > .stock-stack:first-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stock-tile {
+    padding: 9px;
+    overflow-wrap: anywhere;
+  }
+  .stock-tile:nth-last-child(-n + 2) {
+    grid-column: 1/-1;
   }
 }

@@ -1,7 +1,6 @@
 import { origins, visitProfile } from "../features/stock/origin";
 import { PageFrame } from "../features/shared/PageFrame";
 import { ValuationPanel } from "./ValuationPanel";
-import { TechnicalPanel } from "./TechnicalPanel";
 import { Documents } from "./Documents";
 import { datasetLabel } from "../collection";
 import { numeric } from "./trend";
@@ -467,7 +466,6 @@ export function StockOverviewPage({
               ),
             },
             { key: "财务体检与估值", label: "财务体检与估值", children: <ValuationPanel key={symbol} symbol={symbol} /> },
-            { key: "技术分析", label: "技术分析", children: <TechnicalPanel key={symbol} symbol={symbol} latest={daily.summary.latest_day} currency={daily.summary.currency} /> },
             topic("公告", ["事件索引", "公司行动", "风险事件"]),
             { key: "原文库", label: "原文库", children: <Documents key={symbol} symbol={symbol} /> },
             topic("新闻", ["个股新闻"]),

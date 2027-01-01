@@ -1,4 +1,6 @@
-import { display } from "../../pages/trend";
+import { TechnicalPanel } from "../../pages/TechnicalPanel";
+import { ScorePanel } from "../../pages/ScorePanel";
+import type { ReactNode } from "react";
 import { useState } from "react";
 import {
   Alert,
@@ -7,13 +9,13 @@ import {
   Empty,
   InputNumber,
   Select,
-  Space,
+  Drawer,
   Table,
   Tabs,
   Tag,
   type TabsProps,
 } from "antd";
-import { PriceChart, TrendPanel } from "../../pages/TrendPanel";
+import { PriceChart, QuoteSummary } from "../../pages/TrendPanel";
 import type { StockOverview } from "../../types";
 import { usePanel, type RecordSeat } from "../overview/data";
 import { StockEvidence, amount } from "../dragon/StockEvidence";
@@ -32,24 +34,18 @@ import {
 import { Quant, Validation } from "./Validation";
 import "./workspace.css";
 
-const names = [
-  "决策总览",
-  "行情技术",
-  "游资龙虎榜",
-  "资金流向",
-  "量化分析",
-  "财务估值",
-  "市场情绪",
-  "综合评分",
-  "AI投研",
-  "资讯公告",
-];
-const ai = (
-  <Alert
-    message="AI 投研 · 预留"
-    description="尚未接入智能体，不生成观点，不参与评分。"
-  />
-);
+const tabs = ["总览", "资金流向", "财务估值", "资讯公告"] as const;
+type Detail =
+  | "资金流向"
+  | "基本面"
+  | "估值"
+  | "技术指标"
+  | "筹码分布"
+  | "个股游资"
+  | "量化信号"
+  | "市场情绪"
+  | "综合评分"
+  | "AI投研";
 const state = (n?: number | null) =>
   n == null
     ? "数据不足"
@@ -72,11 +68,12 @@ export function Workspace({
   color: string;
   panels: NonNullable<TabsProps["items"]>;
 }) {
-  const { symbol, market, name } = data.item,
+  const { symbol, market } = data.item,
     b = data.daily.bars,
     s = data.daily.summary,
     origin = origins.get(symbol);
-  const [tab, go] = useState("决策总览"),
+  const [tab, go] = useState("总览"),
+    [detail, open] = useState<Detail>(),
     [scene, change] = useState("短线"),
     [weights, set] = useState(scenes.短线),
     [focus, choose] = useState<string>();
@@ -125,8 +122,6 @@ export function Workspace({
   const ref = b.slice(1, 21),
     low = ref.length === 20 ? Math.min(...ref.map((x) => x.low)) : null,
     high = ref.length === 20 ? Math.max(...ref.map((x) => x.high)) : null;
-  const volumes = b.slice(1, 6).flatMap((x) => x.volume ?? []);
-  const avg = volumes.length === 5 ? mean(volumes) : null;
   const signal = data.research?.signals[0];
   const industry =
     mood.data?.hot?.find((x) => x.security_id === symbol)?.industry ??
@@ -139,14 +134,23 @@ export function Workspace({
     market,
     s.latest_day ?? "",
     1,
-    !!industry && tab === "市场情绪",
+    !!industry && detail === "市场情绪",
     industry ?? "",
   );
   const nested = (...labels: string[]) => (
     <Tabs items={panels.filter((x) => labels.includes(x.key))} />
   );
   const panel = (key: string) => panels.find((x) => x.key === key)?.children;
-  const jump = (index: number) => go(names[index]);
+  const destinations: Partial<Record<string, Detail>> = {
+    资金: "资金流向",
+    基本面: "基本面",
+    估值: "估值",
+    技术: "技术指标",
+    游资: "个股游资",
+    量化: "量化信号",
+    情绪: "市场情绪",
+    风险: "综合评分",
+  };
   const profile = (r: RecordSeat) =>
     visitProfile({
       day: r.day,
@@ -174,91 +178,84 @@ export function Workspace({
       </p>
     </>
   );
-  const overview = (
+  const risk =
+    low != null && b[0].closing < low
+      ? "收盘跌破前 20 期最低价"
+      : t && b[0].closing < t.m20
+        ? "收盘低于 20 期均线"
+        : t
+          ? "距 20 期最高收盘回落 " + percent(t.drawdown)
+          : "日线样本不足";
+  const positive =
+    high != null && b[0].closing > high
+      ? "收盘突破前 20 期最高价"
+      : t && b[0].closing >= t.m20 && t.momentum > 0
+        ? "收盘不低于 20 期均线，5 期动量为正"
+        : t
+          ? "暂未满足均线和动量条件"
+          : "日线样本不足";
+  const observations = (
+    <>
+      <div>综合评判 · {state(score)}</div>
+      <div>风险预警 · {risk}</div>
+      <div>利好线索 · {positive}</div>
+    </>
+  );
+  const ai = (
     <div className="stock-stack">
-      <div className="stock-hero">
-        <div>
-          <small>规则综合分　V3</small>
-          <div>
-            <b>{fmt(score)}</b>　{state(score)}
-          </div>
-          覆盖 {fmt(current?.coverage)}%　较上期{" "}
-          {score != null && prev != null ? fmt(score - prev) : "—"}
-        </div>
-        <div className="stock-bars">
-          {dimensions.map((k, i) => (
-            <button key={k} onClick={() => jump([1, 2, 3, 4, 6, 5, 5, 7][i])}>
-              {k === "风险" ? "风险防御" : k}{" "}
-              <strong>{fmt(current?.values[i])}</strong>
-              <i>
-                <span style={{ width: (current?.values[i] ?? 0) + "%" }} />
-              </i>
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="stock-grid">
-        <div>
-          <PriceChart data={data} events={rows.map((r) => r.day)} />
-          {!!rows.length && <small>● 橙点为龙虎榜披露日</small>}
-        </div>
-        <div className="stock-stack">
-          <Card
-            size="small"
-            title="观察条件与风险"
-            extra={
-              <Button type="link" onClick={() => jump(7)}>
-                评分依据
-              </Button>
-            }
-          >
-            {t ? (
-              <>
-                <p>
-                  收盘{b[0].closing >= t.m20 ? "高于或等于" : "低于"} 20 期均线{" "}
-                  {t.m20.toFixed(2)}，5 期动量 {percent(t.momentum)}。
-                </p>
-                <p>距 20 期最高收盘回落 {percent(t.drawdown)}。</p>
-              </>
-            ) : (
-              "不足 20 期有效日线"
-            )}
-            {high != null && low != null && (
-              <p>
-                前 20 期区间 {low.toFixed(2)} — {high.toFixed(2)}。
-                {b[0].closing > high
-                  ? "收盘突破前高，关注能否维持。"
-                  : b[0].closing < low
-                    ? "收盘跌破前低，区间支撑失效。"
-                    : "关注放量突破前高或跌破前低。"}
-              </p>
-            )}
-            {score == null && (
-              <small>需技术分且权重覆盖至少 70%。缺失项不按 0 分处理。</small>
-            )}
-          </Card>
-          <Card
-            size="small"
-            title={"个股游资分　" + fmt(hot?.total)}
-            extra={
-              <Button type="link" onClick={() => jump(2)}>
-                席位追踪
-              </Button>
-            }
-          >
-            {fact ?? "暂无可核验记录"}
-          </Card>
-          <Card
-            size="small"
-            title="量化信号"
-            extra={
-              <Button type="link" onClick={() => jump(4)}>
-                历史验证
-              </Button>
-            }
-          >
-            {signal
-              ? signal.day +
+      <Alert
+        message="AI 投研尚未接入"
+        description="以下是本地规则观察，仅使用评分与日线，没有模型推理或消息面判断。"
+      />
+      <Card size="small" title={"规则观察 · " + (s.latest_day ?? "暂无日线")}>
+        {observations}
+        {t && (
+          <p>
+            20 期均线 {t.m20.toFixed(2)}，5 期动量 {percent(t.momentum)}，距 20
+            期最高收盘回落 {percent(t.drawdown)}。
+          </p>
+        )}
+        {low != null && high != null && (
+          <p>
+            前 20 期区间 {low.toFixed(2)} — {high.toFixed(2)}
+          </p>
+        )}
+        {score == null && (
+          <p>需技术分且权重覆盖至少 70%。缺失项不按 0 分处理。</p>
+        )}
+      </Card>
+    </div>
+  );
+  const tile = (title: Detail, body: ReactNode) => (
+    <button
+      type="button"
+      aria-label={title}
+      aria-haspopup="dialog"
+      className="stock-tile"
+      onClick={() => open(title)}
+    >
+      <strong>
+        {title}
+        <span aria-hidden>›</span>
+      </strong>
+      {body}
+    </button>
+  );
+  const overview = (
+    <div className="stock-grid">
+      <div className="stock-stack">
+        {tile(
+          "技术指标",
+          t
+            ? "MA20 " + t.m20.toFixed(2) + " · 5 期动量 " + percent(t.momentum)
+            : "技术评分与指标明细",
+        )}
+        {tile("筹码分布", "查看价格分布、持仓成本与获利比例")}
+        {tile("个股游资", fact ?? "暂无可核验记录")}
+        {tile(
+          "量化信号",
+          signal
+            ? signal.day +
                 " · " +
                 (signal.rank
                   ? "选股第 " + signal.rank + " 名"
@@ -266,10 +263,26 @@ export function Workspace({
                     signal.version +
                     " · 分位 " +
                     fmt(signal.percentile))
-              : "暂无已发布模型信号或选股命中"}
-          </Card>
-          {ai}
-        </div>
+            : "暂无已发布模型信号或选股命中",
+        )}
+        {tile(
+          "市场情绪",
+          "人气排名 " +
+            (data.heat?.popularity?.rank ?? "—") +
+            " · " +
+            (industry ?? "市场涨跌分布"),
+        )}
+        {tile(
+          "AI投研",
+          <>
+            <small>本地规则 · AI 未接入</small>
+            {observations}
+          </>,
+        )}
+      </div>
+      <div className="stock-stack">
+        <PriceChart data={data} events={rows.map((r) => r.day)} />
+        {!!rows.length && <small>● 橙点为龙虎榜披露日</small>}
       </div>
     </div>
   );
@@ -473,54 +486,90 @@ export function Workspace({
       <Validation history={history} bars={b} />
     </div>
   );
-  const contents = [
-    overview,
-    <>
-      <TrendPanel data={data} color={color} />
-      {panel("技术分析")}
-    </>,
-    dragon,
-    panel("资金"),
-    <Quant data={data} />,
-    nested("财务", "财务体检与估值", "股东情况"),
-    sentiment,
-    scoring,
-    ai,
-    nested("公告", "新闻", "原文库", "研报调研"),
-  ];
+  const technical = (
+    <TechnicalPanel
+      chipsOnly={detail === "筹码分布"}
+      symbol={symbol}
+      latest={s.latest_day}
+      currency={s.currency}
+    />
+  );
+  const details: Record<Detail, ReactNode> = {
+    技术指标: (
+      <div className="stock-stack">
+        <ScorePanel item={data.item} color={color} />
+        {technical}
+      </div>
+    ),
+    资金流向: panel("资金"),
+    基本面: panel("财务"),
+    估值: panel("财务体检与估值"),
+    筹码分布: technical,
+    个股游资: dragon,
+    量化信号: <Quant data={data} />,
+    市场情绪: sentiment,
+    综合评分: scoring,
+    AI投研: ai,
+  };
+  const bodies = {
+    总览: overview,
+    资金流向: panel("资金"),
+    财务估值: nested("财务", "财务体检与估值", "股东情况"),
+    资讯公告: nested("公告", "新闻", "原文库", "研报调研"),
+  };
   return (
     <section className="stock-study">
-      <div className="stock-strip">
-        <Space wrap>
-          <strong
-            style={{
-              color: s.change_pct
-                ? s.change_pct > 0
-                  ? "#de5757"
-                  : "#129e76"
-                : undefined,
-            }}
-          >
-            {name || symbol}　{s.latest_close ?? "—"} {fmt(s.change_pct)}%
-          </strong>
-          {s.latest_day ?? "暂无日线"}　成交{" "}
-          {b[0]?.amount != null ? fmt(b[0].amount / 1e8) + " 亿" : "—"}　换手{" "}
-          {percent(b[0]?.turnover)}　总市值{" "}
-          {display(data.valuation?.[0]?.body.market_cap)}　量比{" "}
-          {avg && b[0]?.volume != null ? fmt(b[0].volume / avg) : "—"}
-        </Space>
-        <Space>
-          <Select
-            aria-label="研究周期"
-            value={scene}
-            options={Object.keys(scenes).map((value) => ({ value }))}
-            onChange={(v) => {
-              change(v);
-              set(scenes[v]);
-            }}
-          />
-        </Space>
-      </div>
+      <QuoteSummary data={data}>
+        <div className="stock-hero">
+          <div className="gl-line">
+            <button
+              className="stock-total"
+              aria-label="综合评分"
+              aria-haspopup="dialog"
+              onClick={() => open("综合评分")}
+            >
+              规则综合分 · V3　评分明细 ›
+            </button>
+            <Select
+              aria-label="研究周期"
+              value={scene}
+              options={Object.keys(scenes).map((value) => ({ value }))}
+              onChange={(v) => {
+                change(v);
+                set(scenes[v]);
+              }}
+            />
+          </div>
+          <div className="gl-line">
+            <b>{fmt(score)}</b>
+            <span>
+              {state(score)}
+              <br />
+              覆盖 {fmt(current?.coverage)}%
+            </span>
+            <span>
+              日线 {s.latest_day ?? "—"}
+              <br />
+              较上期 {score != null && prev != null ? fmt(score - prev) : "—"}
+            </span>
+          </div>
+          <div className="stock-bars">
+            {dimensions.map((k, i) => (
+              <button
+                key={k}
+                aria-haspopup="dialog"
+                onClick={() => open(destinations[k] ?? "综合评分")}
+              >
+                {k === "风险" ? "风险防御" : k}{" "}
+                <i>
+                  <span style={{ width: (current?.values[i] ?? 0) + "%" }} />
+                </i>
+                <strong>{fmt(current?.values[i])}</strong>
+              </button>
+            ))}
+          </div>
+        </div>
+      </QuoteSummary>
       {(seats.isError || mood.isError) && (
         <Alert
           type="warning"
@@ -533,12 +582,19 @@ export function Workspace({
         destroyOnHidden
         activeKey={tab}
         onChange={go}
-        items={names.map((key, i) => ({
-          key,
-          label: key,
-          children: contents[i],
-        }))}
+        items={tabs.map((key) => ({ key, label: key, children: bodies[key] }))}
       />
+      <Drawer
+        title={detail}
+        width="min(1080px, 100vw)"
+        open={!!detail}
+        destroyOnHidden
+        onClose={() => open(undefined)}
+      >
+        <div className="stock-study gl-page-body">
+          {detail && details[detail]}
+        </div>
+      </Drawer>
     </section>
   );
 }

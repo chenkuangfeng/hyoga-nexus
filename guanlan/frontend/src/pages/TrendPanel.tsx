@@ -1,4 +1,4 @@
-import { ScorePanel } from "./ScorePanel";
+import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { Empty, Modal, Segmented } from "antd";
 import { ProCard } from "@ant-design/pro-components";
@@ -332,12 +332,12 @@ export function PriceChart({
 }
 
 /** 价格、估值和技术信号各自标注数据时点。 */
-export function TrendPanel({
+export function QuoteSummary({
   data,
-  color,
+  children,
 }: {
   data: StockOverview;
-  color: string;
+  children: ReactNode;
 }) {
   const {
     daily: { bars, summary: s },
@@ -421,13 +421,10 @@ export function TrendPanel({
           {String(info?.list_date ?? "—")}　估值日期{" "}
           {valuation[0]?.business_date ??
             (snap ? snapshot?.business_date : "—")}
-          　近90期高低 {price(s.high_90)} / {price(s.low_90)}
+          {"　"}近90期高低 {price(s.high_90)} / {price(s.low_90)}
         </small>
       </ProCard>
-      <ProCard bordered>
-        <ScorePanel item={data.item} color={color} />
-      </ProCard>
-      <PriceChart data={data} />
+      {children}
     </div>
   );
 }
