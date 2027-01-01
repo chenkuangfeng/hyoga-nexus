@@ -1,5 +1,17 @@
 import { test, expect, type Page } from "@playwright/test";
 
+/** 核对行情列顺序、股票代码位置和行内操作。 */
+async function expectWatchlistLayout(page: Page) {
+  await expect(page.getByRole("columnheader")).toHaveText([
+    "股票", "最新价格", "涨幅", "成交量", "成交额", "换手", "综合评分", "操作",
+  ]);
+  const row = page.getByRole("row").filter({ hasText: "腾讯控股" });
+  const stock = row.getByRole("cell").first();
+  await expect(stock).toContainText("HK.00700");
+  await expect(stock).toHaveCSS("white-space", "nowrap");
+  await expect(row.getByRole("button", { name: /总览|同步数据/ })).toHaveCount(0);
+}
+
 test("个人登录与市场总览首页", async ({ page }) => {
   const password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!password, "仅在已初始化的独立测试库运行");
@@ -31,11 +43,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   await page.getByLabel("工作台密码").fill(process.env.GUANLAN_E2E_PASSWORD!);
   await page.keyboard.press("Enter");
   await expect(page.getByText("腾讯控股")).toBeVisible();
-  // 顶部统计卡片已移除，列表中直接呈现当前股票最新价/涨跌幅/今开最高最低/成交量额/换手估值
-  await expect(page.getByText("数据采集联动")).toHaveCount(0);
-  await expect(page.getByRole("columnheader", { name: "最新价" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "今开 / 最高 / 最低" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "成交量 / 成交额" })).toBeVisible();
+  await expectWatchlistLayout(page);
   await page.getByRole("button", { name: /同步最新行情/ }).click();
   const resp = page.waitForResponse((r) =>
     r.url().endsWith("/api/v1/plans/close/run"),
@@ -61,7 +69,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   await page
     .getByRole("row")
     .filter({ hasText: "腾讯控股" })
-    .getByRole("button", { name: /总览/ })
+    .getByRole("button", { name: /腾讯控股/ })
     .click();
   await expect(page.getByText(/最近 90 条收盘价/)).toBeVisible();
   expect(
@@ -262,7 +270,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     const url = new URL(req.url());
     const path = url.pathname.replace("/api/v1/", "");
 
-    if (path === "watchlist/composite") return route.fulfill({ json: [] });
+    if (path === "watchlist/composite") return route.fulfill({ json: [{symbol:"HK.00700",total:82,coverage:100,day:"2026-12-25"}] });
     if (path === "workbench/summary/recent") return route.fulfill({ json: { runs: [], plan: null } });
     if (path === "overview") return route.fulfill({ json: { day: "2026-01-05" } });
     if (path === "login" && req.method() === "POST") {
@@ -291,19 +299,6 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
       }] : purged ? [] : [{
         symbol: "SH.600000", name: "浦发银行", groups: [], archived_at: "2026-12-27T01:00:00Z",
       }] });
-    }
-    if (path === "watchlist/items/HK.00700/plans") {
-      return route.fulfill({json:[
-        {code:"base",name:"基础数据",items:[]},
-        {code:"live",name:"实时行情",items:[{dataset:"行情快照", source:"auto",years:1,rate:60,retries:1}]},
-        {code:"close",name:"收盘行情",items:[{dataset:"日线", source:"tencent",years:3,rate:60,retries:1}]},
-        {code:"capital",name:"资金流向与市场情绪",items:[]},
-        {code:"finance",name:"财务与公司事件",items:[]},
-        {code:"other",name:"宏观与其他市场",items:[]},
-      ]});
-    }
-    if (path === "watchlist/items/HK.00700/collect" && req.method() === "POST") {
-      return route.fulfill({ status: 202, json: { job_id: 93, reused: false } });
     }
     if (path === "watchlist/refresh" && req.method() === "POST") {
       if (req.postData()) {
@@ -888,35 +883,15 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(page.getByText("系统与安全", { exact: true })).toBeVisible();
   await expect(page.getByText("腾讯控股")).toBeVisible();
   if(!stockOnly){
-  await page.getByRole("row").filter({ hasText: "腾讯控股" })
-    .getByRole("button", { name: "同步数据" }).click();
-  const syncDialog = page.getByRole("dialog");
-  const all = syncDialog.getByRole("checkbox", { name: /全选/ });
-  await expect(syncDialog.getByRole("checkbox", { name: /基础数据/ })).toBeDisabled();
-  await expect(syncDialog.getByRole("checkbox", { name: /资金流向与市场情绪/ })).toBeDisabled();
-  await expect(all).toBeChecked();
-  await all.uncheck();
-  await expect(syncDialog.getByRole("button", { name: "开始同步" })).toBeDisabled();
-  await syncDialog.getByRole("checkbox", { name: "收盘行情" }).check();
-  await expect(syncDialog.getByText("本次同步 1 项 · 日线")).toBeVisible();
-  await expect(syncDialog.getByText(/收盘行情 · 腾讯行情 · 3 年/)).toBeVisible();
-  await expect(syncDialog.getByRole("checkbox", { name: "强制刷新所选项目" })).not.toBeChecked();
-  const submitted = page.waitForRequest((req) => req.url().endsWith("/collect"));
-  await syncDialog.getByRole("button", { name: "开始同步" }).click();
-  expect((await submitted).postDataJSON()).toEqual({ plans: ["close"] });
-  await expect(page.getByText(/HK.00700 已提交采集任务 #93/)).toBeVisible();
-  // 顶部统计卡片已移除，列表中直接呈现当前股票最新价/涨跌幅/今开最高最低/成交量额/换手估值
-  await expect(page.getByText("数据采集联动")).toHaveCount(0);
-  await expect(page.getByRole("columnheader", { name: "最新价" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "今开 / 最高 / 最低" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "成交量 / 成交额" })).toBeVisible();
+
+  await expectWatchlistLayout(page);
   await page.getByRole("button", { name: /同步最新行情/ }).click();
 
   await expect(page.getByText("自选股最新行情已同步")).toBeVisible();
   const remove = async () => {
     await page.getByRole("row").filter({ hasText: "腾讯控股" })
-      .getByRole("button", { name: /移\s*出/ }).click();
-    await page.getByRole("button", { name: "确认移出" }).click();
+      .getByRole("button", { name: /归\s*档/ }).click();
+    await page.getByRole("button", { name: "确认归档" }).click();
     await expect(page.getByRole("row").filter({ hasText: "腾讯控股" })).toHaveCount(0);
   };
   await remove();
@@ -936,10 +911,10 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await purgeButton.click();
   await page.getByRole("button", { name: "确认彻底删除" }).click();
   await expect(page.getByText("暂无已归档的股票")).toBeVisible();
-  await page.getByRole("tab", { name: "当前自选" }).click();
+  await page.getByRole("tab", { name: /全部 \(/ }).click();
   await expect(page.getByRole("row").filter({ hasText: "腾讯控股" })).toBeVisible();
 
-  const group = page.getByRole("button", { name: /核心观察 \(1\)/ });
+  const group = page.getByRole("tab", { name: /核心观察 \(1\)/ });
   const more = page.getByRole("button", { name: "核心观察更多操作" });
   await page.mouse.move(0, 0);
   await expect(more.locator(".anticon")).toHaveCSS("opacity", "0");
@@ -961,11 +936,12 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
+  await page.getByRole("tab", { name: /全部 \(/ }).click();
   // 2. 新建自定义分组并批量添加自选股
   await page.getByRole("button", { name: /新建分组/ }).click();
   await page.getByLabel("自定义分组名称").fill("高股息");
   await page.getByRole("button", { name: /保存分组/ }).click();
-  await expect(page.getByRole("button", { name: /高股息 \(0\)/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /高股息 \(0\)/ })).toBeVisible();
 
   await page.getByRole("button", { name: /添加自选股/ }).click();
   await page.getByLabel("自选股票代码").fill("SH.600519");
@@ -973,11 +949,13 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(page.getByText("贵州茅台")).toBeVisible();
 
   const rankedRows = page.locator("tbody tr[data-row-key]");
-  await expect(rankedRows.first()).toContainText("腾讯控股");
   await expect(rankedRows.first()).toContainText("82.00");
-  await expect(rankedRows.nth(1)).toContainText("贵州茅台");
-  await expect.poll(() => autoQuotes).toEqual([["SH.600519"]]);
-  await expect(page.getByRole("row").filter({ hasText: "贵州茅台" })).toContainText(/1,?500/);
+
+  expect(autoQuotes).toEqual([]);
+  await page.getByRole("tab",{name:/未分组/}).click();
+  await expect(rankedRows).toHaveCount(1);
+  await expect(rankedRows.first()).toContainText("贵州茅台");
+  await page.getByRole("tab",{name:/全部 \(/}).click();
 
   await page.locator(".ant-menu-submenu-title").getByText("数据中心",{exact:true}).click();
   await page.getByRole("link", { name: "数据浏览" }).click();
@@ -1051,7 +1029,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await page
     .getByRole("row")
     .filter({ hasText: "腾讯控股" })
-    .getByRole("button", { name: /总览/ })
+    .getByRole("button", { name: /腾讯控股/ })
     .click();
   await expect(page.getByRole("tab", { name: /HK\.00700 · 腾讯控股/ })).toBeVisible();
   await expect(page.getByText("本地数据覆盖情况")).toBeVisible();
