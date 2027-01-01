@@ -21,7 +21,7 @@ def run_history(cfg, monkeypatch):
         )
     monkeypatch.setattr(daily_history, "MINIMUM", 1)
 
-    def run(needs, n, limit=None, cancel=None, interval=None):
+    def run(needs, n, limit=None, cancel=None, interval=None, omit=None):
         symbols = list(needs)
         tracker = DatasetProgress([("日线", "SH", [s], s) for s in symbols])
         tracker.begin(0, {"symbol": symbols[0], "attempts": []})
@@ -58,6 +58,7 @@ def run_history(cfg, monkeypatch):
                     "volume": 100,
                 }
                 for s in symbols
+                if (s, day) != omit
             }
 
         def unavailable(*args):
@@ -126,6 +127,7 @@ def test_limit_cancel_resume(cfg, run_history, monkeypatch):
 def test_range_resume_after_limit(cfg, run_history, monkeypatch):
     """首组跨年写入，第二组限流。恢复时仅请求未提交的两只股票。"""
     monkeypatch.setattr(cfg, "tushare_daily_batch_size", 2)
+    monkeypatch.setattr(daily_history, "MINIMUM", 5)
     symbols = SYMBOLS[:4]
     needs = dict.fromkeys(symbols, 3)
     calls = []
@@ -158,8 +160,8 @@ def test_range_resume_after_limit(cfg, run_history, monkeypatch):
     assert not any(needs.values())
 
 
-def test_empty_range_switches_to_snapshots(cfg, run_history, monkeypatch):
-    """多股返回成功空表时本组也要重取，不再重复请求后续空组。"""
+def test_dense_days_prefer_snapshots(cfg, run_history, monkeypatch):
+    """密集缺口直接走日期截面，无需先探测多代码区间。"""
     monkeypatch.setattr(cfg, "tushare_daily_batch_size", 2)
     groups = []
 
@@ -169,8 +171,77 @@ def test_empty_range_switches_to_snapshots(cfg, run_history, monkeypatch):
 
     needs = dict.fromkeys(SYMBOLS[:6], 3)
     calls, written = run_history(needs, 1, interval=empty)
-    assert groups == [SYMBOLS[:2]]
+    assert groups == []
     assert calls == [FIRST + timedelta(days=1), FIRST]
     assert written == rows(cfg) == 12
     assert not any(needs.values())
     assert run_history(needs, 1, interval=empty) == ([], 0)
+
+
+def test_coverage_reuse_and_invalidation(cfg, run_history, monkeypatch):
+    """旧分区按年补建，复查和扩档只读索引，移除与修订后重新暴露缺口。"""
+    from guanlan import warehouse
+    from test_status_files import put
+
+    symbol = SYMBOLS[0]
+    assert run_history({symbol: 5}, 2)[1] == 2
+    with cfg.db() as db:
+        put(db, [symbol], day=FIRST + timedelta(days=1))
+    with cfg.db() as db:
+        db.execute("UPDATE parquet_file SET covered_days=NULL")
+
+    def gaps(calendar):
+        with cfg.db() as db:
+            return daily_history.masks(
+                db, [symbol], FIRST, FIRST + timedelta(days=3), {}, {"SH": calendar}
+            )[symbol]
+
+    assert gaps(7) == 0
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            warehouse.WarehouseConnection,
+            "facts",
+            lambda *_a, **_kw: pytest.fail("重复扫描文件"),
+        )
+        assert gaps(15) == 8
+        assert gaps(7) == 0
+    with cfg.db() as db:
+        put(db, [symbol], suspended=False, day=FIRST + timedelta(days=1))
+    assert gaps(7) == 2
+    with cfg.db() as db:
+        db.remove("daily_bar", symbol)
+    assert gaps(7) == 7
+
+
+def test_coverage_progress_keeps_checkpoint():
+    """覆盖预览不推进逐股断点，逐股结算不重复累计已补齐的证券。"""
+    a, b, c = SYMBOLS[:3]
+    tracker = DatasetProgress([("日线", "SH", [s], s) for s in (a, b, c)])
+    tracker.begin(0, {"symbol": a, "attempts": [], "skipped": "covered"})
+    tracker.row.update(daily_covered=1, daily_filled=1)
+    tracker.daily_pending = {c}
+    assert tracker.visible_progress(10) == 66
+    assert tracker.checkpoint == 0
+    tracker.begin(1, {"symbol": b, "attempts": []})
+    tracker.begin(2, {"symbol": c, "attempts": []})
+    tracker.finish()
+    assert tracker.row["daily_filled"] == 2
+    assert tracker.checkpoint == 3
+
+
+def test_snapshot_completion_per_symbol(cfg, run_history):
+    """同批截面中乙补齐，甲缺行。跨年提交及恢复均按各自缺口判断完成。"""
+    a, b = SYMBOLS[:2]
+    needs = {a: 3, b: 2}
+    last = FIRST + timedelta(days=1)
+    assert run_history(needs, 1, omit=(a, FIRST)) == ([last, FIRST], 2)
+    assert needs == {a: 1, b: 0}
+    with cfg.db() as db:
+        for symbol, expected in ((a, {"error": "incomplete"}), (b, {})):
+            item = {}
+            daily_history.verify_fill(
+                db, symbol, 3 if symbol == a else 2, FIRST, last, item
+            )
+            assert item == expected
+    assert run_history(needs, 1) == ([FIRST], 1)
+    assert not any(needs.values())

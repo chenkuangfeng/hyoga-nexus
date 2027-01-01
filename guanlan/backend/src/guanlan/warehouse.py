@@ -15,6 +15,7 @@ import duckdb
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
+from . import day_coverage
 from .collection.tables import DATASET_TABLES, table_columns
 
 INITIAL_DATASETS = frozenset(
@@ -204,17 +205,22 @@ def publish(
     con = db._duck
     source = f"""FROM "work_{table}" WHERE symbol=? AND {day}>=? AND {day}<? + interval '1 {unit}'"""
     params = [symbol, period, period]
-    count, latest, modified = con.execute(
-        f"SELECT count(*),max({day}),max({stamp}) " + source, params
+    coverage = "NULL"
+    if table in day_coverage.FILTERS:
+        column, condition = day_coverage.FILTERS[table]
+        coverage = f"list({column}) FILTER (WHERE {condition})"
+    count, latest, modified, days = con.execute(
+        f"SELECT count(*),max({day}),max({stamp}),{coverage} " + source, params
     ).fetchone()
     if not count:
         return
     data = con.sql(f"SELECT * {source} ORDER BY {day}", params=params)
     key, size, checksum = write_file(con, db._root / table, data, count)
     db.execute(
-        """INSERT INTO parquet_file(dataset,symbol,period,file_id,records,bytes,latest,modified,checksum)
-                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (*args, key, count, size, latest, modified, checksum),
+        """INSERT INTO parquet_file(dataset,symbol,period,file_id,records,bytes,latest,modified,checksum,covered_days)
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (*args, key, count, size, latest, modified, checksum,
+         day_coverage.encode(period, days) if table in day_coverage.FILTERS else None),
     )
 
 

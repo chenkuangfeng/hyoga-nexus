@@ -12,6 +12,7 @@ class DatasetProgress:
         self.keys = []
         self.offsets = []
         self.carried = set()
+        self.daily_pending = set()
         self.pending = {}
         self.item = None
         self.next_update = 0.0
@@ -105,6 +106,12 @@ class DatasetProgress:
                 spans[-1][1] += 1
             else:
                 spans.append([offset, offset + 1])
+        if "daily_covered" in row and item["symbol"] in self.daily_pending:
+            self.daily_pending.remove(item["symbol"])
+            if status == "success":
+                row["daily_filled"] += 1
+            elif status == "skipped":
+                row["daily_covered"] += 1
         row[status] += 1
         if status == "skipped":
             reasons = row.setdefault("skip_reasons", {})
@@ -131,6 +138,18 @@ class DatasetProgress:
                 if attempt.get("start"):
                     detail.update(start=attempt["start"], end=attempt.get("end"))
                 issue.setdefault("details", []).append(detail)
+
+    def visible_progress(self, progress: int) -> int:
+        """预检和批量写入期间按已确认的证券数展示进度，断点只由 finish 更新。"""
+        daily = self.rows.get(("日线", None))
+        if not daily or "daily_covered" not in daily:
+            return progress
+        done = sum(
+            max(r["success"] + r["skipped"] + r["failed"],
+                r.get("daily_covered", 0) + r.get("daily_filled", 0))
+            for r in self.rows.values()
+        )
+        return max(progress, min(95, 10 + done * 85 // len(self.keys)))
 
     def snapshot(self, vendor: str | None) -> list | None:
         """首次和收尾强制发布，运行中最多每两秒随心跳发布一次。"""

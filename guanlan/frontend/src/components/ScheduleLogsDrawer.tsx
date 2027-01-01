@@ -147,7 +147,9 @@ function stepLabel(state: string, row?: DatasetProgress) {
       check: "检查数据覆盖",
     }[step];
     return [
-      action,
+      row.days_total && row.daily_covered != null
+        ? `截面 ${row.days_done ?? 0}/${row.days_total} 交易日`
+        : action,
       row.provider && providerName(row.provider),
       row.status_day ?? row.current,
       row.batch_done != null && row.batch_size
@@ -367,8 +369,21 @@ export function IndicatorLogs({
         {
           title: "已处理 / 总数",
           width: 152,
-          render: (_, { metric }) =>
-            metric?.status_day && metric.days_total != null
+          render: (_, { metric, state }) => {
+            if (metric?.daily_covered != null && (state === "running" || state === "succeeded")) {
+              if (metric.checking != null)
+                return `已核对 ${metric.checking} / ${metric.total} 只，已覆盖 ${metric.daily_covered} 只`;
+              const filled = metric.daily_filled ?? 0;
+              const done = metric.daily_covered + filled;
+              return (
+                <div>
+                  <div>{done} / {metric.total} 只</div>
+                  <div>已覆盖 {metric.daily_covered} · 补齐 {filled}</div>
+                  {done < metric.total && <div>剩余 {metric.total - done} 只</div>}
+                </div>
+              );
+            }
+            return metric?.status_day && metric.days_total != null
               ? `${metric.days_done ?? 0} / ${metric.days_total} 交易日`
               : metric
                 ? [
@@ -377,7 +392,8 @@ export function IndicatorLogs({
                   ].join(" / ") +
                   " " +
                   metric.unit
-                : "—",
+                : "—";
+          },
         },
         ...(["success", "skipped", "failed"] as const).map((field, index) => ({
           title: ["成功", "跳过", "失败"][index],

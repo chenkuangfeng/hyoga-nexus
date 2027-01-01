@@ -12,7 +12,7 @@ from test_tushare import configure
 
 @pytest.mark.parametrize("legacy", [True, False])
 def test_history_slices(cfg, monkeypatch, legacy):
-    """三只股票一次请求整个区间，过滤上市前日期，重复初始化不再请求行情。"""
+    """三只股票每天只请求一次截面，过滤上市前日期，重复初始化不再请求行情。"""
     configure(cfg)
     monkeypatch.setattr(daily_history, "MINIMUM", 2)
     monkeypatch.setattr(engine, "reserve", lambda *_: True)
@@ -26,7 +26,7 @@ def test_history_slices(cfg, monkeypatch, legacy):
         rows = [
             [code + ".SH", day, 10, 12, 8, 11, 10, 20]
             for code in CODES
-            for day in ("20260108", "20260107", "20260106")
+            for day in [params["trade_date"]]
         ]
         return httpx.Response(
             200,
@@ -43,8 +43,11 @@ def test_history_slices(cfg, monkeypatch, legacy):
         db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
         VALUES('SH','2026-01-06','2026-01-06','csv','c',1,true),('SH','2026-01-07','2026-01-07','csv','b',1,true);
         UPDATE security_master SET list_date='2026-01-07' WHERE symbol='SH.600003'""")
-    for i in range(2):
+    for i, (covered, received) in enumerate(((0, 8), (3, 0), (0, 3))):
         with cfg.db() as db:
+            if i == 2:
+                db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
+                VALUES ('SH','2026-01-09','2026-01-09','csv','d',1,true)""")
             jid = engine.enqueue(
                 db,
                 "universe",
@@ -52,28 +55,24 @@ def test_history_slices(cfg, monkeypatch, legacy):
                 "manual",
                 initialize=legacy,
                 operation=None if legacy else "history",
-                now=NOW,
+                now=NOW + timedelta(days=int(i == 2)),
             )
         assert jobs.run_one(cfg)
         with cfg.db() as db:
             job = db.execute(
-                "SELECT state,result FROM job WHERE id=%s", (jid,)
+                "SELECT state,result,dataset_progress FROM job WHERE id=%s", (jid,)
             ).fetchone()
             assert job["state"] == "succeeded", job
+            metric = job["dataset_progress"][0]
+            assert metric["daily_covered"] == covered
+            assert metric["daily_filled"] == 3 - covered
             assert len(job["result"]) == 3
-            assert sum(it["received"] for it in job["result"]) == (8 if not i else 0)
-            assert (
-                db.facts("daily_bar", "SELECT count(*) n FROM daily_bar").fetchone()[
-                    "n"
-                ]
-                == 8
-            )
+            assert sum(it["received"] for it in job["result"]) == received
+            assert db.facts("daily_bar", "SELECT count(*) n FROM daily_bar").fetchone()[
+                "n"
+            ] == (11 if i == 2 else 8)
     assert calls == [
-        {
-            "ts_code": ",".join(c + ".SH" for c in sorted(CODES)),
-            "start_date": "20260106",
-            "end_date": "20260108",
-        }
+        {"trade_date": day} for day in ("20260108", "20260107", "20260106", "20260109")
     ]
 
 

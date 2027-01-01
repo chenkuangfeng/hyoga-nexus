@@ -352,6 +352,9 @@ export interface DatasetProgress {
   skipped: number;
   /** 初始化已覆盖数，包含在 skipped 内。 */
   restored?: number;
+  /** 日线按证券展示已有覆盖及本轮补齐数，与逐股结算计数有重叠。 */
+  daily_covered?: number;
+  daily_filled?: number;
   checking?: number;
   batch_size?: number;
   batch_done?: number;

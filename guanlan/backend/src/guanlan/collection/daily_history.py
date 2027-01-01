@@ -6,10 +6,10 @@ from itertools import groupby
 
 import httpx
 
+from .. import day_coverage
 from ..market.pacing import SourceError, cooldown
 from ..market.providers.bse import history_start
 from . import daily_stage, reliability, tushare
-from .status import suspensions
 
 MINIMUM = 100
 BLOCK = 200
@@ -75,20 +75,16 @@ def masks(db, members, first, end, listings, calendars):
         )
     if not needs:
         return {}
-    for row in db.facts(
-        "daily_bar",
-        """SELECT symbol,array_agg(day) AS days FROM daily_bar
-           WHERE symbol=ANY(?) AND adjust='none' AND day BETWEEN ? AND ? GROUP BY symbol""",
-        (list(needs), first, end),
-        symbols=set(needs),
-        lo=first,
-        hi=end,
-    ):
-        for day in row["days"]:
-            needs[row["symbol"]] &= ~(1 << (day - first).days)
-    for symbol, day in suspensions(db, list(needs), first, end):
-        needs[symbol] &= ~(1 << (day - first).days)
+    day_coverage.subtract(db, needs, first, end)
     return needs
+
+
+def verify_fill(db, symbol: str, mask: int, first: date, end: date, item: dict) -> None:
+    """备用源可能只返回部分交易日，结算前按本次计划缺口复核已提交清单。"""
+    remaining = {symbol: mask}
+    day_coverage.subtract(db, remaining, first, end)
+    if remaining[symbol]:
+        item["error"] = "incomplete"
 
 
 def ranges(mask, first, opened):
@@ -148,17 +144,20 @@ def prepare(
             task["dataset"] = "日线"
             task.pop("vendor", None)
     needs = {}
+    row.update(daily_covered=row["skipped"], daily_filled=0)
     for i in range(0, len(members), BLOCK):
         row["checking"] = i
         with cfg.db() as db:
             guard(db, task, progress)
-            needs.update(
-                masks(db, members[i : i + BLOCK], first, end, listings, calendars)
-            )
-    for symbol in task.get("close_skips", {}):
-        if symbol in needs:
-            needs[symbol] &= ~(1 << (end - first).days)
+            block = masks(db, members[i : i + BLOCK], first, end, listings, calendars)
+        for symbol in block.keys() & task.get("close_skips", {}).keys():
+            block[symbol] &= ~(1 << (end - first).days)
+        needs.update(block)
+        row["daily_covered"] += sum(not m for m in block.values())
     row.pop("checking", None)
+    tracker.next_update = 0
+    with cfg.db() as db:
+        guard(db, task, progress)
     changes, received = Counter(), Counter()
     attempted = {}
     if token:
@@ -181,6 +180,8 @@ def prepare(
             )
         finally:
             task.pop("vendor", None)
+    # 正常逐股结算仍负责日志与断点，已展示的批量成果不能再计一次。
+    tracker.daily_pending = {s for s in members if needs.get(s, 1)}
     return needs, calendars, changes, received, attempted
 
 
@@ -223,12 +224,38 @@ def collect(
     changes,
     received,
 ):
-    """按证券组请求多日缺口，返回逐股尝试位图。截面负责单日和区间回退。"""
+    """先请求密集日期截面，再请求稀疏多日区间，返回逐股尝试位图。"""
     tracker = task["dataset_tracker"]
     attempted = {}
     try:
+        # 先合并跨市场的同日缺口。已请求过的日期有缺行时交给逐股备用源。
+        remaining = {
+            s: m for s, m in needs.items() if m and s[:2] in ("SH", "SZ", "BJ")
+        }
+        tried, stopped = _snapshots(
+            cfg,
+            task,
+            progress,
+            call,
+            token,
+            needs,
+            first,
+            end,
+            guard,
+            normalize,
+            store_daily,
+            changes,
+            received,
+            remaining,
+        )
+        attempted.update({s: m & tried for s, m in remaining.items() if m & tried})
+        if stopped:
+            return attempted
+        sparse = {s: needs[s] for s in remaining if not needs[s] & tried}
+        for key in ("status_day", "days_total", "days_done"):
+            tracker.row.pop(key, None)
         for symbols, start, last in stock_groups(
-            needs, first, cfg.tushare_daily_batch_size
+            sparse, first, cfg.tushare_daily_batch_size
         ):
             if not reliability.has_space(cfg):
                 reliability.stop_for_space(cfg, task)
@@ -245,7 +272,7 @@ def collect(
                     return attempted
                 if str(exc) == "rate_limited":
                     return attempted
-                # 当前授权不支持多代码或结果截断，剩余未请求证券沿用截面。
+                # 多股区间不可用，剩余稀疏缺口走逐股适配器。
                 break
             with daily_stage.AnnualStage(
                 cfg.warehouse_dir, symbols, single=True
@@ -271,28 +298,16 @@ def collect(
             for symbol in symbols:
                 attempted[symbol] = needs[symbol]
 
-        remaining = {s: m for s, m in needs.items() if m and s not in attempted}
-        if remaining:
-            tried = _snapshots(
-                cfg,
-                task,
-                progress,
-                call,
-                token,
-                needs,
-                first,
-                end,
-                guard,
-                normalize,
-                store_daily,
-                changes,
-                received,
-                remaining,
-            )
-            attempted.update(dict.fromkeys(remaining, tried))
         return attempted
     finally:
-        for key in ("status_day", "batch_size", "batch_done", "batch_written"):
+        for key in (
+            "status_day",
+            "batch_size",
+            "batch_done",
+            "batch_written",
+            "days_total",
+            "days_done",
+        ):
             tracker.row.pop(key, None)
         tracker.next_update = 0
 
@@ -313,10 +328,17 @@ def _snapshots(
     received,
     remaining,
 ):
-    """单日及区间请求不可用时按日期获取，仍按年度合并。"""
+    """按日期获取密集缺口，返回已请求日期和是否中途停止。"""
     tracker = task["dataset_tracker"]
+    if len(remaining) < MINIMUM:
+        return 0, False
+    union = 0
+    for mask in remaining.values():
+        union |= mask
     days = []
-    for i in range((end - first).days, -1, -1):
+    while union:
+        i = union.bit_length() - 1
+        union ^= 1 << i
         bit = 1 << i
         if sum(bool(mask & bit) for mask in remaining.values()) >= MINIMUM:
             days.append((first + timedelta(days=i), bit))
@@ -331,7 +353,7 @@ def _snapshots(
             for day, bit in window:
                 if not reliability.has_space(cfg):
                     reliability.stop_for_space(cfg, task)
-                    return attempted
+                    return attempted, True
                 tracker.row.update(
                     status_day=str(day),
                     batch_size=sum(bool(m & bit) for m in remaining.values()),
@@ -362,8 +384,8 @@ def _snapshots(
                 received,
             )
         if stop:
-            break
-    return attempted
+            return attempted, True
+    return attempted, False
 
 
 def _accepted(snapshot, day, bit, needs, normalize):

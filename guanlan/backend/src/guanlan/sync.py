@@ -12,6 +12,8 @@ from .market.providers.bse import history_start
 
 def heartbeat(db: Connection, task: dict, progress: int) -> bool:
     tracker = task.get("dataset_tracker")
+    if tracker:
+        progress = tracker.visible_progress(progress)
     snapshot = tracker.snapshot(task.get("vendor")) if tracker else None
     return bool(
         db.execute(

@@ -2796,6 +2796,9 @@ def run(cfg, task):
                 break
             if stopped:
                 break
+            if planned and not item.get("error"):
+                with cfg.db() as db:
+                    daily_history.verify_fill(db, symbol, needs[symbol], daily_first, daily_last, item)
             if adaptive_daily and source != tushare.PROVIDER and item["received"] and not item.get("error"):
                 if source == primary:
                     backoff.daily_backup.pop(market, None)

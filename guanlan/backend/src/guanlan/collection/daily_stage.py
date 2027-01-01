@@ -83,6 +83,11 @@ def publish(
                 symbols = {r["s"] for r in records}
 
                 def check(db, symbols=symbols, counts=counts):
+                    # 与清单在同一事务发布，跨年仍有缺口的证券暂不计入。
+                    if "daily_filled" in row:
+                        row["daily_filled"] += sum(
+                            needs[s] == stage.accepted[s] for s in symbols
+                        )
                     row["batch_done"] += len(symbols)
                     row["batch_written"] = row.get("batch_written", 0) + sum(
                         counts.values()
