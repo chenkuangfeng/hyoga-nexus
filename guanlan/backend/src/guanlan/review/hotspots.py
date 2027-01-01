@@ -84,13 +84,8 @@ def memberships(source, days, symbols):
     """成分有效期为左闭右开，快照型板块只用当天记录。"""
     result = defaultdict(set)
     if source.market != "HK":
-        for ds in ("同花顺行业成员", "同花顺概念成员"):
-            for r in source.read(
-                ds,
-                market="SH",
-                start=days[-20:][0],
-                fields="business_date,provider,subject,record_id",
-            ):
+        for kind in ("行业","概念"):
+            for r in source.board_rows(kind,days[-20:][0]):
                 s = source.market + "." + str(r["record_id"]).zfill(6)
                 if s in symbols:
                     result[r["business_date"], s].add(r["subject"])

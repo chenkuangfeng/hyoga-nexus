@@ -68,13 +68,32 @@ def router(authenticated, cfg: Settings) -> APIRouter:
 
     @api.get("/boards")
     def boards(symbol: str, day: date, db: Connection = authenticated):
-        """查询沪深上榜股指定日期的同花顺板块观测。"""
-        from .boards import board_evidence
+        """查询 A 股上榜股指定日期的同花顺板块观测。"""
         from ..watchlist import is_valid_symbol
+        from .boards import board_evidence
 
-        if not is_valid_symbol(symbol) or not symbol.startswith(("SH.", "SZ.")):
+        if not is_valid_symbol(symbol) or not symbol.startswith(("SH.", "SZ.", "BJ.")):
             raise HTTPException(422, "invalid_input")
         return board_evidence(db, symbol, day)
+
+    @api.get("/board-members")
+    def board_members(
+        day: date,
+        kind: Literal["行业", "概念"],
+        subject: str,
+        code: str | None = None,
+        db: Connection = authenticated,
+    ):
+        """读取指定日可见的成员和采集方向，不触发联网请求。"""
+        from ..collection.relations import member_snapshot
+
+        if (
+            not subject.strip()
+            or len(subject) > 80
+            or (code and not (len(code) == 6 and code.isascii() and code.isdigit()))
+        ):
+            raise HTTPException(422,"invalid_input")
+        return member_snapshot(db,kind,subject,day,code)
 
     @api.get("/following")
     def following(db:Connection=authenticated):

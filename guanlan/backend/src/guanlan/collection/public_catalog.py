@@ -56,7 +56,7 @@ THS_DATASETS = {
     ),
     "同花顺个股行业": Dataset(
         "boards",
-        "SH SZ",
+        "SH SZ BJ",
         "stock",
         "-",
         "-",
@@ -64,7 +64,7 @@ THS_DATASETS = {
         ("一级行业", "二级行业", "三级行业"),
     ),
     "同花顺个股概念": Dataset(
-        "boards", "SH SZ", "stock", "-", "-", "ths_stock_concepts", ("涉及概念",)
+        "boards", "SH SZ BJ", "stock", "-", "-", "ths_stock_concepts", ("涉及概念",)
     ),
     "同花顺行业成员": Dataset(
         "boards",

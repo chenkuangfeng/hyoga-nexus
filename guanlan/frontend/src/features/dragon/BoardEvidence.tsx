@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { BoardMembers } from "./BoardMembers";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Table, Typography } from "antd";
 import { request } from "../../api";
@@ -30,7 +32,12 @@ export function BoardEvidence({
   symbol: string;
   day: string;
 }) {
-  const supported = /^(SH|SZ)\./.test(symbol);
+  const [selected, select] = useState<{
+    board: Board;
+    day: string;
+    symbol: string;
+  }>();
+  const supported = /^(SH|SZ|BJ)\./.test(symbol);
   const query = useQuery({
     queryKey: ["dragon", "boards", symbol, day],
     enabled: supported,
@@ -57,6 +64,13 @@ export function BoardEvidence({
         </Typography.Text>
       ) : (
         <>
+          {selected?.day === day && selected.symbol === symbol && (
+            <BoardMembers
+              board={selected.board}
+              day={day}
+              close={() => select(undefined)}
+            />
+          )}
           <Table<Board>
             key={day + symbol}
             rowKey={(r) => r.kind + r.name}
@@ -71,10 +85,19 @@ export function BoardEvidence({
             columns={[
               {
                 title: "行业 / 概念",
-                render: (_, r) => r.kind + " · " + r.name,
+                render: (_, r) => (
+                  <Button
+                    size="small"
+                    type="link"
+                    title={"查看" + r.name + "同日成员"}
+                    onClick={() => select({ board: r, day, symbol })}
+                  >
+                    {r.kind} · {r.name}
+                  </Button>
+                ),
                 dataIndex: "name",
                 fixed: "left",
-                width: 146,
+                width: 200,
                 ellipsis: true,
               },
               {
@@ -132,8 +155,8 @@ export function BoardEvidence({
             ]}
           />
           <Typography.Text type="secondary">
-            按披露日保存网页快照，来源未标明资金交易日。即时资金榜仅覆盖首页 50
-            行，净额与详情净流入分别取自原页面。缺失值显示为“—”。
+            点击行业或概念查看同日成员。按披露日保存网页快照，来源未标明资金交易日。即时资金榜仅覆盖首页
+            50 行，净额与详情净流入分别取自原页面。缺失值显示为“—”。
           </Typography.Text>
         </>
       )}

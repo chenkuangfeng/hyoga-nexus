@@ -12,7 +12,7 @@ export type Seat = {
   reasons: string[];
   evidence?: string;
   theme?: string;
-  stock_name?:string|null;
+  stock_name?: string | null;
   streak?: number;
   turnover?: number;
   cap?: number;
@@ -65,7 +65,7 @@ export type Data = {
   rankings?: {
     code: string | null;
     event: string;
-    interval:boolean;
+    interval: boolean;
     symbol: string;
     reason: string;
     side: "buy" | "sell";
@@ -108,7 +108,14 @@ export type Data = {
     since?: string;
     shares: number;
   }[];
-  members?: { name: string; record_id: string; change_pct: number }[];
+  member_coverage?: "complete" | "partial" | "conflict" | "empty";
+  members?: {
+    name: string | null;
+    record_id: string;
+    change_pct: number | null;
+    method?: string;
+    board_code?: string;
+  }[];
   holders?: {
     announced: string;
     holder: string;

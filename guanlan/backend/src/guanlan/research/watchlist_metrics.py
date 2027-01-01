@@ -4,7 +4,7 @@ from datetime import date
 
 from psycopg import Connection
 
-from ..collection.tables import table_name
+from ..collection.relations import relations
 from .fundamentals import CURRENCIES, _visible
 
 
@@ -43,19 +43,8 @@ def enrich_watchlist(db: Connection, items: list[dict], today: date) -> None:
         )
 
     # 与股票信息使用相同的目录交集和逐板块最新日期，避免旧成员残留及港股误配。
-    for dataset, field in (("同花顺行业成员", "industries"), ("同花顺概念成员", "concepts")):
-        table = table_name(dataset)
-        rows = db.execute(
-            f"""WITH recent AS (
-                  SELECT subject,max(business_date) AS day FROM "{table}"
-                  WHERE provider='ths' AND business_date<=%s GROUP BY subject
-                )
-                SELECT DISTINCT a.symbol,t.subject FROM "{table}" t
-                JOIN recent r ON r.subject=t.subject AND r.day=t.business_date
-                JOIN a_share a ON split_part(a.symbol,'.',2)=lpad(t.record_id,6,'0')
-                WHERE t.provider='ths' AND a.symbol=ANY(%s) AND t.record_id ~ '^[0-9]{{1,6}}$'
-                ORDER BY a.symbol,t.subject""",
-            (today, list(by_symbol)),
-        )
+    for kind, field in (("行业", "industries"), ("概念", "concepts")):
+        rows=relations(db, kind, date.min,today,latest=True,local=True)
         for row in rows:
-            by_symbol[row["symbol"]][field].append(row["subject"])
+            if row["symbol"] in by_symbol and row["subject"] not in by_symbol[row["symbol"]][field]:
+                by_symbol[row["symbol"]][field].append(row["subject"])

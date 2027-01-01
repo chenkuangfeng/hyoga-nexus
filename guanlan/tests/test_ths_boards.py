@@ -151,9 +151,13 @@ def test_ths_pipeline(cfg, monkeypatch):
     def request(self, method, url, **kw):
         if "/funds/gnzjl/" in url:
             content = fund_page()
-        elif "stockpage" in url:
-            html = '<html><head><meta charset="utf-8"><title>测试(600519)</title></head><body><dl><dt>涉及概念：</dt><dd title="绿色电力，未收录">绿色...</dd></dl></body></html>'
-            content = html.encode()
+        elif url.endswith("/600519/concept.html"):
+            content = """<meta charset="utf-8"><title>测试(600519)</title>
+            <table class="gnContent"><thead><tr><th>序号</th><th>概念名称</th></tr></thead>
+            <tbody><tr><td>1</td><td clid="885936">绿色电力</td></tr>
+            <tr><td>2</td><td cid="300888">未收录</td></tr></tbody></table>
+            <ul class="otherList"><li><a class="J_popLink" tag="绿色电力" cid="308760">绿色电力</a></li>
+            <li><a class="J_popLink" tag="未收录" cid="300888">未收录</a></li></ul>""".encode()
         elif "/thshy/" in url:
             content = page_html(
                 "半导体", "881121", "thshy", [("881121", "半导体")], count
@@ -236,7 +240,7 @@ def test_ths_pipeline(cfg, monkeypatch):
             and rows[0]["falling"] == 20
             and rows[0]["change_pct"] == -2.1
         )
-        assert rows[1]["name"] == "未收录" and rows[1]["code"] is None
+        assert rows[1]["name"] == "未收录" and rows[1]["code"] == "300888"
         industry = client.get(
             "dragon/boards?symbol=SH.600001&day=" + str(now.date())
         ).json()
@@ -301,3 +305,25 @@ def test_industry_levels():
         read('<p class="threecate">二级行业分类：食品饮料 -- 白酒 （共20家）</p>')
     with pytest.raises(ValueError, match="identity"):
         read(symbol="SH.600001")
+
+
+@pytest.mark.parametrize("fault", ["missing", "duplicate", "wrong_stock"])
+def test_f10_concept_incomplete(fault):
+    """对比列表缺行、代码复用或串股时拒绝发布整份观测。"""
+    from guanlan.collection.ths_observations import stock_concepts
+
+    extra = '<a class="J_popLink" tag="乙" cid="300001">乙</a>'
+    if fault == "missing":
+        extra = ""
+    html = f"""<meta charset="utf-8"><title>测试(600519)</title>
+        <table class="gnContent"><thead><tr><th>序号</th><th>概念名称</th></tr></thead>
+        <tbody><tr><td>1</td><td>甲</td></tr></tbody></table>
+        <ul class="otherList"><a class="J_popLink" tag="甲" cid="300001">甲</a>{extra}</ul>"""
+    if fault == "missing":
+        html = html.replace("</tbody>", "<tr><td>2</td><td>乙</td></tr></tbody>")
+    if fault == "wrong_stock":
+        html = html.replace(extra, "").replace("600519", "600518")
+    with pytest.raises(ValueError):
+        stock_concepts(
+            lambda *a, **kw: httpx.Response(200, content=html.encode()), "SH.600519"
+        )

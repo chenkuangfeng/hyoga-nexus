@@ -211,7 +211,15 @@ export function Configure({
     if (!stock || (r.legacy && !wide))
       return r.wide ? "全市场" : "保留原指定范围";
     const custom = ["stocks", "board"].includes(r.scope ?? "");
-    const options = stock.legacy ? [] : poolOptions;
+    const reversible = ["同花顺个股行业", "同花顺个股概念"].includes(r.ds);
+    const options = stock.legacy
+      ? []
+      : reversible
+        ? [
+            ...poolOptions,
+            { value: "rotation", label: "名录轮换（每次另取最多 50 股）" },
+          ]
+        : poolOptions;
     const value = r.wide
       ? ["wide"]
       : r.legacy || custom
@@ -238,7 +246,7 @@ export function Configure({
             // 全市场与个股共用一个指标，最后选择的模式生效，避免同批重复派发。
             const all = wide && values.at(-1) === "wide" ? wide : undefined;
             const pools = values.filter((v): v is Pool =>
-              poolOptions.some((o) => o.value === v),
+              options.some((o) => o.value === v),
             );
             if (!all && stock.legacy) return;
             const target = all ?? stock;
@@ -727,30 +735,38 @@ export function Configure({
               ) : (
                 <Space direction="vertical" style={{ width: "100%" }}>
                   {scopePicker(r)}
-                  {r.scope === "mix" && r.enabled && (
-                    <>
-                      <Button
-                        type="link"
-                        size="small"
-                        disabled={!!invalidMix(r)}
-                        onClick={() =>
-                          setItems(
-                            items.map((item) =>
-                              item.enabled &&
-                              !item.wide &&
-                              !item.legacy &&
-                              !catalog.public.includes(item.ds) &&
-                              !["board", "stocks"].includes(item.scope ?? "")
-                                ? { ...item, ...poolDraft(r) }
-                                : item,
-                            ),
-                          )
-                        }
-                      >
-                        应用到本计划其他个股项
-                      </Button>
-                    </>
+                  {r.enabled && r.pools?.includes("rotation") && (
+                    <Typography.Text type="secondary">
+                      仅在本项轮换，优先补未采集股票。个股反查仅覆盖已观测范围。
+                    </Typography.Text>
                   )}
+                  {r.scope === "mix" &&
+                    r.enabled &&
+                    !r.pools?.includes("rotation") && (
+                      <>
+                        <Button
+                          type="link"
+                          size="small"
+                          disabled={!!invalidMix(r)}
+                          onClick={() =>
+                            setItems(
+                              items.map((item) =>
+                                item.enabled &&
+                                !item.wide &&
+                                !item.pools?.includes("rotation") &&
+                                !item.legacy &&
+                                !catalog.public.includes(item.ds) &&
+                                !["board", "stocks"].includes(item.scope ?? "")
+                                  ? { ...item, ...poolDraft(r) }
+                                  : item,
+                              ),
+                            )
+                          }
+                        >
+                          应用到本计划其他个股项
+                        </Button>
+                      </>
+                    )}
                 </Space>
               ),
           },

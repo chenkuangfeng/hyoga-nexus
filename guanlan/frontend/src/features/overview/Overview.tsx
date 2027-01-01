@@ -209,6 +209,18 @@ export function Overview({ active }: { active: boolean }) {
         title={drawer?.title}
         onClose={() => setDrawer(undefined)}
       >
+        {drawer?.board && members.data?.member_coverage === "partial" && (
+          <Alert
+            type="info"
+            message="仅列出同日已观测的个股，未覆盖完整行业。"
+          />
+        )}
+        {drawer?.board && members.data?.member_coverage === "conflict" && (
+          <Alert
+            type="warning"
+            message="正查与反查有差异，以下为两种来源的记录。"
+          />
+        )}
         {drawer?.board &&
           !members.isLoading &&
           !members.data?.members?.length && (
@@ -216,8 +228,10 @@ export function Overview({ active }: { active: boolean }) {
           )}
         {drawer?.board &&
           members.data?.members?.map((r) => (
-            <p key={r.record_id}>
-              {r.record_id}　{r.name}　{r.change_pct ?? "—"}%
+            <p key={r.record_id + (r.board_code ?? "")}>
+              {r.record_id}　{r.name ?? "—"}{"　"}
+              {r.change_pct == null ? "—" : r.change_pct + "%"}
+              {r.method === "reverse" && <Tag>个股反查</Tag>}
             </p>
           ))}
         {drawer?.rows?.map((r, i) => (

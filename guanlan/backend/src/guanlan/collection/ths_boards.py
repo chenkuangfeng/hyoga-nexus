@@ -220,9 +220,9 @@ def extract(call, ds, start, end, cache, symbols=()):
             yield public.map_row(ds, symbol, end, ths_observations.stock_industry(call, symbol))
         return
     if ds == "同花顺个股概念":
-        directory = _directory(call, "concept", cache)
+        # 概念页自带详情代码，不依赖远端板块目录。
         for symbol in symbols:
-            row = ths_observations.stock_concepts(call, symbol, directory)
+            row = ths_observations.stock_concepts(call, symbol)
             yield public.map_row(ds, symbol, end, row)
         return
 

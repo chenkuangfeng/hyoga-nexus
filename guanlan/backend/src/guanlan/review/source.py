@@ -68,6 +68,12 @@ class Source:
             }
         return rows
 
+    def board_rows(self,kind,start=None,at=None):
+        """复用两种采集方向的逐日观测。成员归属与来源行情分开统计。"""
+        from ..collection.relations import relations
+
+        return relations(self.db,kind,start or self.lower,self.day,at=at)
+
     def classified_pools(self, *, start=None, at=None):
         """六类池只提供行情。同日同股仅展示唯一可确认的同花顺行业与概念。"""
         rows = self.read("六类池", start=start)
@@ -75,16 +81,8 @@ class Source:
             return rows
         for kind, key in (("行业", "industry"), ("概念", "theme")):
             labels = defaultdict(set)
-            for member in self.read(
-                f"同花顺{kind}成员",
-                market="SH",
-                start=start,
-                fields="business_date,provider,stock_code,subject,updated_at",
-            ):
-                if at is None or member["updated_at"] <= at:
-                    labels[member["business_date"], member["stock_code"]].add(
-                        member["subject"]
-                    )
+            for member in self.board_rows(kind,start,at):
+                labels[member["business_date"],member["stock_code"]].add(member["subject"])
             for row in rows:
                 names = labels.get(
                     (row["business_date"], row["security_id"][3:]), set()

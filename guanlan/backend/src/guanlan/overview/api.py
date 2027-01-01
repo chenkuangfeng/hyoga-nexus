@@ -58,13 +58,11 @@ def router(authenticated):
                 for r in source.classified_pools(start=source.day)
             ]
         elif section == "members" and subject:
-            data["members"] = [
-                r
-                for r in read(
-                    "同花顺行业成员", "subject,record_id,name,change_pct", source.day
-                )
-                if r["subject"] == subject
-            ]
+            from ..collection.relations import member_snapshot
+
+            observed = member_snapshot(db,"行业",subject,source.day)
+            data["members"] = observed["members"]
+            data["member_coverage"] = observed["coverage"]
         elif section == "capital":
             data["flows"] = read("资金分档", "security_id,bucket,net", source.day)
         elif section in ("seats", "profiles"):

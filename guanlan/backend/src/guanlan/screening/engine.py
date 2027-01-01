@@ -76,18 +76,26 @@ def evaluate(
 def board_members(db: Connection, cutoff: date | None = None) -> dict[str, set[str]]:
     """匹配本地 A 股名录与最新成分的交集，公开板块的六位代码不匹配港股。"""
     result = defaultdict(set)
-    for ds in ("同花顺行业成员", "同花顺概念成员", "指数成分权重"):
-        for r in db.execute(
-            f"""WITH recent AS (
-          SELECT subject,max(business_date) AS day FROM "{table_name(ds)}"
-          WHERE (%s OR provider='ths') AND business_date<=%s GROUP BY subject)
-          SELECT DISTINCT t.subject,w.symbol FROM "{table_name(ds)}" t
+    from ..collection.relations import relations
+
+    day = cutoff or datetime.now(ZONE).date()
+    listed = {r["symbol"] for r in db.execute("SELECT symbol FROM a_share")}
+    for kind in ("行业", "概念"):
+        for row in relations(db, kind, date.min, day, latest=True, local=True):
+            if row["symbol"] in listed:
+                result[kind + "成员 · " + row["subject"]].add(row["symbol"])
+    table = table_name("指数成分权重")
+    for row in db.execute(
+        f"""WITH recent AS (
+          SELECT subject,max(business_date) AS day FROM "{table}"
+          WHERE business_date<=%s GROUP BY subject)
+          SELECT DISTINCT t.subject,w.symbol FROM "{table}" t
           JOIN recent r ON t.subject=r.subject AND t.business_date=r.day
           JOIN a_share w ON split_part(w.symbol,'.',2)=
-            CASE WHEN t.record_id ~ '^[0-9]{{1,6}}$' THEN lpad(t.record_id,6,'0') END WHERE (%s OR t.provider='ths')""",
-            (ds == "指数成分权重",cutoff or datetime.now(ZONE).date(),ds == "指数成分权重"),
-        ):
-            result[ds.removeprefix("同花顺") + " · " + r["subject"]].add(r["symbol"])
+            CASE WHEN t.record_id ~ '^[0-9]{{1,6}}$' THEN lpad(t.record_id,6,'0') END""",
+        (day,),
+    ):
+        result["指数成分权重 · " + row["subject"]].add(row["symbol"])
     return result
 
 
