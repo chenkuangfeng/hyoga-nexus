@@ -121,7 +121,7 @@ def test_lease_progress_and_cancel(cfg, monkeypatch):
 
     import pytest
     from guanlan import sync
-    from guanlan.collection import status_history
+    from guanlan.collection import write_lease
     from guanlan.collection.progress import DatasetProgress
 
     symbols = SYMBOLS[:33]
@@ -172,7 +172,7 @@ def test_lease_progress_and_cancel(cfg, monkeypatch):
                 db.execute("UPDATE job SET state='cancelled',lease_until=null")
         return result
 
-    monkeypatch.setattr(status_history, "RENEW_SECONDS", 0.05)
+    monkeypatch.setattr(write_lease, "RENEW_SECONDS", 0.05)
     monkeypatch.setattr(engine, "guard", guard)
     monkeypatch.setattr(engine.feeds, "baostock", fetch)
     monkeypatch.setattr(warehouse, "write_file", slow)

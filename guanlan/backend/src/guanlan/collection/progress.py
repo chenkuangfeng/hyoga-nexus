@@ -141,7 +141,7 @@ class DatasetProgress:
         result = []
         for row in self.rows.values():
             data = {**row, "issues": list(row["issues"].values())}
-            data["written"] += data.pop("status_written", 0)
+            data["written"] += data.pop("batch_written", 0)
             data["completed_spans"] = self._completed(row)
             if self.item is not None and self.row is row:
                 attempts = self.item.get("attempts", [])

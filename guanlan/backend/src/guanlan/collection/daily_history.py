@@ -2,17 +2,17 @@
 
 from collections import Counter, defaultdict
 from datetime import date, timedelta
+from itertools import groupby
 
 import httpx
 
 from ..market.pacing import SourceError, cooldown
 from ..market.providers.bse import history_start
-from . import reliability, tushare
+from . import daily_stage, reliability, tushare
 from .status import suspensions
 
 MINIMUM = 100
 BLOCK = 200
-WINDOW = 32
 REMOTE_ERRORS = (
     ValueError,
     ArithmeticError,
@@ -208,63 +208,64 @@ def collect(
             days.append((first + timedelta(days=i), bit))
     attempted = 0
     tracker.row.update(days_total=len(days), days_done=0)
-    for offset in range(0, len(days), WINDOW):
-        if not reliability.has_space(cfg):
-            reliability.stop_for_space(cfg, task)
-            return attempted
-        batches = defaultdict(list)
-        stop = False
-        for day, bit in days[offset : offset + WINDOW]:
-            tracker.row.update(
-                status_day=str(day),
-                batch_size=sum(bool(m & bit) for m in needs.values()),
-            )
-            try:
-                snapshot = tushare.snapshot(call, token, "日线", day)
-            except REMOTE_ERRORS as exc:
-                if isinstance(exc, tushare.Limited):
-                    with cfg.db() as db:
-                        cooldown(db, tushare.PROVIDER, exc.seconds)
-                if str(exc) == "identity":
-                    raise
-                stop = True
-                break
-            attempted |= bit
-            for symbol, raw in snapshot.items():
-                if not raw or not needs.get(symbol, 0) & bit:
-                    continue
-                try:
-                    key, business, sid, body = normalize("日线", symbol[:2], raw)
-                except (ValueError, ArithmeticError, TypeError, KeyError):
-                    continue
-                if sid != symbol or business != str(day):
-                    raise ValueError("identity")
-                batches[symbol].append({"k": key, "d": business, "s": sid, "b": body})
-                needs[symbol] ^= bit
-                received[symbol] += 1
-        # 同一股票的数十日合并一次，避免按日重写整年份区。
-        groups = defaultdict(list)
-        for symbol in sorted(batches):
-            groups[symbol[:2]].append(symbol)
-        for market, group in (
-            (market, symbols[i : i + 40])
-            for market, symbols in groups.items()
-            for i in range(0, len(symbols), 40)
-        ):
-            with cfg.db() as db:
-                guard(db, task, progress)
-                store_daily(
-                    db,
+    try:
+        for _, partition in groupby(days, key=lambda pair: pair[0].year):
+            window = list(partition)
+            stop = False
+            with daily_stage.AnnualStage(
+                cfg.warehouse_dir, needs, single=len(window) == 1
+            ) as stage:
+                for day, bit in window:
+                    if not reliability.has_space(cfg):
+                        reliability.stop_for_space(cfg, task)
+                        return attempted
+                    tracker.row.update(
+                        status_day=str(day),
+                        batch_size=sum(bool(m & bit) for m in needs.values()),
+                    )
+                    try:
+                        snapshot = tushare.snapshot(call, token, "日线", day)
+                    except REMOTE_ERRORS as exc:
+                        if isinstance(exc, tushare.Limited):
+                            with cfg.db() as db:
+                                cooldown(db, tushare.PROVIDER, exc.seconds)
+                        if str(exc) == "identity":
+                            raise
+                        stop = True
+                        break
+                    attempted |= bit
+                    stage.append(_accepted(snapshot, day, bit, needs, normalize), bit)
+                    tracker.row["days_done"] = attempted.bit_count()
+                daily_stage.publish(
+                    cfg,
                     task,
-                    market,
+                    progress,
+                    stage,
+                    changes,
+                    guard,
+                    store_daily,
                     tushare.PROVIDER,
-                    [r for s in group for r in batches[s]],
-                    changes=changes,
+                    needs,
+                    received,
                 )
-                guard(db, task, progress)
-        tracker.row["days_done"] = attempted.bit_count()
-        if stop:
-            break
-    for key in ("status_day", "batch_size"):
-        tracker.row.pop(key, None)
+            if stop:
+                break
+    finally:
+        for key in ("status_day", "batch_size", "batch_done", "batch_written"):
+            tracker.row.pop(key, None)
+        tracker.next_update = 0
     return attempted
+
+
+def _accepted(snapshot, day, bit, needs, normalize):
+    """只暂存目标缺口的有效记录，提交成功后再消除缺口。"""
+    for symbol, raw in snapshot.items():
+        if not raw or not needs.get(symbol, 0) & bit:
+            continue
+        try:
+            key, business, sid, body = normalize("日线", symbol[:2], raw)
+        except (ValueError, ArithmeticError, TypeError, KeyError):
+            continue
+        if sid != symbol or business != str(day):
+            raise ValueError("identity")
+        yield {"k": key, "d": business, "s": sid, "b": body}

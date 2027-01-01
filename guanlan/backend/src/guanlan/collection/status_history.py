@@ -1,64 +1,20 @@
 """全市场历史交易状态写入。按证券限制 DuckDB 同时打开的文件，按日期合并同一年度分区的写入。"""
 
-from contextlib import contextmanager
-from threading import Event, Thread
-from time import monotonic
-
 import duckdb
-import psycopg
 
 from ..status_files import MAX_SYMBOLS
+from .write_lease import renew_while_writing
 
-RENEW_SECONDS = 8
-STALL_SECONDS = 180
 LIVE_FIELDS = (
     "batch_size",
     "batch_done",
     "status_day",
     "days_done",
     "days_total",
-    "status_written",
+    "batch_written",
 )
 MAX_DAYS = 20
 MAX_ROWS = 60000
-
-
-@contextmanager
-def renew_while_writing(cfg, task):
-    """独立短事务续租，不覆盖进度。取消、过期或更换代次即停止，最终提交仍须通过原授权检查。"""
-    stop = Event()
-    last_commit = monotonic()
-
-    def committed():
-        nonlocal last_commit
-        last_commit = monotonic()
-
-    def renew():
-        while not stop.wait(RENEW_SECONDS):
-            # 挂死的写入不能无限续租，未提交时交回原有的超时恢复流程。
-            if monotonic() - last_commit >= STALL_SECONDS:
-                return
-            try:
-                with cfg.db() as db:
-                    db.execute("SET LOCAL lock_timeout='1s'")
-                    if not db.execute(
-                        """UPDATE job SET lease_until=clock_timestamp()+interval '30 seconds'
-                        WHERE id=%s AND generation=%s AND state='running'
-                        AND lease_until>clock_timestamp()""",
-                        (task["id"], task["generation"]),
-                    ).rowcount:
-                        return
-            except psycopg.Error:
-                # 短暂锁竞争交给下一次续租，绝不抢回已过期任务。
-                continue
-
-    worker = Thread(target=renew, name="status-lease", daemon=True)
-    worker.start()
-    try:
-        yield committed
-    finally:
-        stop.set()
-        worker.join()
 
 
 def _advance_received(db, market, symbols, pending):
@@ -100,7 +56,7 @@ def commit_rows(cfg, task, progress, pending, outcomes, *, guard, store, ready):
         def check(db):
             # 发布进度与清单共享提交点。外层逐股结算前单独累计，避免写入行数重复相加。
             row["batch_done"] += len(symbols)
-            row["status_written"] = row.get("status_written", 0) + sum(changes.values())
+            row["batch_written"] = row.get("batch_written", 0) + sum(changes.values())
             if row["batch_done"] == row["batch_size"]:
                 row["days_done"] += ready
             tracker.next_update = 0
