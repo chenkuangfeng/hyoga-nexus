@@ -3,6 +3,8 @@
 from collections import defaultdict
 from math import isfinite
 
+from .targets import BINARY, MULTI, RISK
+
 # 名称、分值、指标、零分端点、满分端点。分项先等权，再乘维度权重。
 RUBRIC = (
     ("收益能力", 25, (("annual_excess", -0.1, 0.3),)),
@@ -17,7 +19,21 @@ RUBRIC = (
 def _score(row):
     contributions = []
     missing = []
-    for label, weight, metrics in RUBRIC:
+    kind = row.get("target")
+    rubric = list(RUBRIC)
+    if kind in MULTI:
+        rubric[2] = (
+            "三分类预测",
+            15,
+            (("multi_brier", 2 / 3, 0), ("accuracy", 1 / 3, 1)),
+        )
+    elif kind in BINARY:
+        rubric[2] = ("概率预测", 15, (("auc", 0.5, 1), ("brier", 0.25, 0)))
+    elif kind in RISK | {"peak"}:
+        rubric[2] = ("相对中位数误差改善", 15, (("mae_skill", -0.2, 0.5),))
+    if kind in {"topk", "percentile"}:
+        rubric[4] = ("排名命中", 15, (("hit_rate", 0, 1),))
+    for label, weight, metrics in rubric:
         points = []
         for key, low, high in metrics:
             value = row.get(key)
@@ -41,7 +57,13 @@ def _score(row):
             if total >= cutoff
         )
     )
-    return {"score": total, "grade": grade, "parts": contributions, "missing": missing}
+    return {
+        "rubric": rubric,
+        "score": total,
+        "grade": grade,
+        "parts": contributions,
+        "missing": missing,
+    }
 
 
 def _risks(row, limit):

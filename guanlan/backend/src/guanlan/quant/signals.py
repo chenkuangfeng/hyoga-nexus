@@ -6,7 +6,8 @@ import numpy as np
 
 from ..selection.store import Gap
 from .configuration import Learning
-from .learner import score
+from .learner import predict
+from .targets import RISK, options
 from .training import features, read_model
 
 
@@ -23,8 +24,25 @@ def contract(artifact):
             else {}
         ),
         "target": spec.target,
+        **options(spec),
         "horizon": spec.horizon,
         "universe": artifact["universe"],
+    }
+
+
+def _values(model, x, symbols, spec):
+    """风险的展示值为非负幅度，策略仍用越高越好的分数。"""
+    scores, probs = predict(model, x, spec.target)
+    if not np.isfinite(scores).all():
+        raise Gap("预测结果无效")
+    return {
+        symbol: {
+            "base": float(v),
+            "total": float(v),
+            **({"probabilities": probs[k].tolist()} if probs is not None else {}),
+            **({"risk": max(0.0, -float(v))} if spec.target in RISK else {}),
+        }
+        for k, (symbol, v) in enumerate(zip(symbols, scores, strict=True))
     }
 
 
@@ -69,14 +87,12 @@ def generate(db, inputs, version):
             idx = idx[mask[idx]]
             if not len(idx):
                 continue
-            predictions = score(artifact["groups"][key], x[idx])
-            for j, v in zip(idx, predictions, strict=True):
-                if np.isfinite(v):
-                    values[eligible.columns[j]] = {
-                        "base": float(v),
-                        "total": float(v),
-                        "group": key,
-                    }
+            group = _values(
+                artifact["groups"][key], x[idx], eligible.columns[idx], spec
+            )
+            values.update(
+                {symbol: {**value, "group": key} for symbol, value in group.items()}
+            )
         if not values:
             raise Gap("当前范围无可用分组预测")
         return {
@@ -85,13 +101,7 @@ def generate(db, inputs, version):
             "values": values,
             "contract": contract(artifact),
         }
-    scores = score(artifact["model"], x[mask])
-    if not np.isfinite(scores).all():
-        raise Gap("预测结果无效")
-    values = {
-        s: {"base": float(v), "total": float(v)}
-        for s, v in zip(symbols, scores, strict=True)
-    }
+    values = _values(artifact["model"], x[mask], symbols, spec)
     apply(db, version, values, dict(zip(symbols, x[mask], strict=True)))
     return {
         "day": str(day),

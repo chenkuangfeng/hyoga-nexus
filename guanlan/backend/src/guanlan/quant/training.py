@@ -7,13 +7,13 @@ import numpy as np
 import pandas as pd
 from psycopg.types.json import Jsonb
 
-from ..backtesting.data import target
 from ..backtesting.portfolio import number
 from ..selection.store import Gap
 from .configuration import Learning
 from .factors import BASE, compute
 from .learner import export_model, fit, score
 from .segments import splits
+from .targets import NAMES, outcomes
 
 
 def digest(value):
@@ -73,8 +73,7 @@ def market(db, inputs, rules, spec=None):
 
     spec = spec or Learning()
     f, _, eligible = inputs
-    raw, excess = target(f, eligible, spec.horizon)
-    labels = excess if spec.target == "excess" else raw
+    raw, _, labels = outcomes(db, f, eligible, spec)
     x = features(f, spec.features, spec=spec, eligible=eligible, db=db)
     y = labels.to_numpy()
     available = eligible.to_numpy() & np.isfinite(x).all(axis=2)
@@ -84,7 +83,6 @@ def market(db, inputs, rules, spec=None):
     usable = usable[usable + spec.horizon < len(dates)]
     if len(usable) < 60 or not good.any() or np.std(y[good]) < 1e-9:
         raise Gap("训练至少需要 60 个有效样本日、每日 30 只及非恒定标签")
-    outcome = (y > 0).astype(float) if spec.target == "up" else y
     predictions = np.full(y.shape, np.nan)
     folds = []
     if spec.segments:
@@ -116,13 +114,13 @@ def market(db, inputs, rules, spec=None):
         ix, jx = np.nonzero(good[train])
         if not len(ix):
             raise Gap("当前训练段缺少已到期标签")
-        model = fit(x[train[ix], jx], outcome[train[ix], jx], spec)
+        model = fit(x[train[ix], jx], y[train[ix], jx], spec)
         ix, jx = np.nonzero(available[test])
-        predictions[test[ix], jx] = score(model, x[test[ix], jx])
+        predictions[test[ix], jx] = score(model, x[test[ix], jx], spec.target)
         scores = pd.DataFrame(
             predictions[test], index=labels.index[test], columns=labels.columns
         )
-        segment = labels.iloc[test]
+        segment = (raw if spec.target == "up" else labels).iloc[test]
         common = scores.notna() & segment.notna()
         common.loc[common.sum(axis=1) < 30] = False
         corr = (
@@ -130,8 +128,10 @@ def market(db, inputs, rules, spec=None):
             .rank(axis=1)
             .corrwith(segment.where(common).rank(axis=1), axis=1)
         )
+        # 旧版同池超额报告沿用超额口径，其余目标展示真实价格收益。
+        realized = labels if spec.target == "excess" else raw
         returns = [
-            segment.loc[d, row.nlargest(rules.limit).dropna().index].mean()
+            realized.loc[d, row.nlargest(rules.limit).dropna().index].mean()
             for d, row in scores.iterrows()
         ]
         folds.append(
@@ -148,7 +148,7 @@ def market(db, inputs, rules, spec=None):
         if segment_name == "valid":
             predictions[test] = np.nan
     ix, jx = np.nonzero(good)
-    model = fit(x[ix, jx], outcome[ix, jx], spec)
+    model = fit(x[ix, jx], y[ix, jx], spec)
     payload, version, importance = export_model(model, spec)
     artifact = {
         "model": payload,
@@ -188,8 +188,7 @@ def market(db, inputs, rules, spec=None):
         "days": len(usable),
         "folds": folds,
         "passed": passed,
-        "target": f"T+1 开至 T+{spec.horizon} 收 · "
-        + {"up": "上涨概率", "return": "收益", "excess": "同池等权超额"}[spec.target],
+        "target": f"T+1 开至 T+{spec.horizon} 收 · " + NAMES[spec.target],
         "features": spec.features,
         "importance": dict(zip(spec.features, map(float, importance), strict=True)),
     }

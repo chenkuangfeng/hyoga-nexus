@@ -1,3 +1,4 @@
+import { target } from "./targets";
 import {
   Alert,
   Button,
@@ -13,6 +14,12 @@ import { useState } from "react";
 import type { Run } from "./ModelList";
 
 const labels = {
+  accuracy: "分类准确率",
+  auc: "AUC",
+  brier: "Brier 分数",
+  multi_brier: "三类 Brier 分数",
+  mae_skill: "误差改善",
+  hit_rate: "排名命中率",
   annual_excess: "扣费年化超额",
   drawdown: "最大回撤幅度",
   sharpe: "夏普比率",
@@ -25,6 +32,7 @@ const labels = {
 type Key = keyof typeof labels;
 export type Rubric = [string, number, [Key, number, number][]][];
 export type Preference = {
+  rubric?: Rubric;
   score: number | null;
   grade: string | null;
   rank: number | null;
@@ -42,6 +50,9 @@ export type Preference = {
 export type Measures = Partial<Record<Key, number | null>>;
 type Ranked = Run & { preference: Preference };
 const pctKeys: Key[] = [
+  "accuracy",
+  "mae_skill",
+  "hit_rate",
   "annual_excess",
   "drawdown",
   "positive",
@@ -108,7 +119,7 @@ function Reasons({
         rowKey="key"
         scroll={{ x: 620 }}
         pagination={false}
-        dataSource={rubric.flatMap(([label, , metrics]) =>
+        dataSource={(p.rubric ?? rubric).flatMap(([label, , metrics]) =>
           metrics.map(([key, low, high]) => ({ key, label, low, high })),
         )}
         columns={[
@@ -141,7 +152,8 @@ function Reasons({
         ]}
       />
       <Typography.Text type="secondary">
-        回撤、换手越低越好，其他指标越高越好。每个指标在两端之间线性计分，超出范围按端点计。同维度指标等权。
+        回撤、换手和 Brier
+        分数越低越好，其他指标越高越好。每个指标在两端之间线性计分，超出范围按端点计。同维度指标等权。
       </Typography.Text>
     </Flex>
   );
@@ -205,6 +217,8 @@ export function VersionRanking({
               value,
               label:
                 p.learning.series +
+                " · " +
+                target(list[0].target ?? "—") +
                 " · " +
                 p.end +
                 " · 数据集 #" +

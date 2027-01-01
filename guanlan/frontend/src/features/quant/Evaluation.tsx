@@ -42,6 +42,12 @@ export type EvaluationData = {
   icir: Metric;
   positive: Metric;
   rmse: Metric;
+  target?: string;
+  multi_brier?: Metric;
+  mae_skill?: Metric;
+  hit_rate?: Metric;
+  hit_days?: number;
+  hit_k?: number;
   auc?: Metric;
   brier?: Metric;
   calibration?: {
@@ -199,14 +205,30 @@ export function Evaluation({
                   RMSE: num(d.rmse),
                   "Rank IC 有效日": d.days,
                   "正 Rank IC 日占比": pct(d.positive),
+                  ...(d.multi_brier != null
+                    ? { "三类 Brier 分数": num(d.multi_brier) }
+                    : {}),
+                  ...(d.mae_skill !== undefined
+                    ? { 较训练中位数误差改善: pct(d.mae_skill) }
+                    : {}),
+                  ...(d.hit_k
+                    ? {
+                        ["前 " + d.hit_k + " 命中率"]: pct(d.hit_rate),
+                        命中统计天数: d.hit_days ?? 0,
+                      }
+                    : {}),
                   ...(d.calibration
                     ? { AUC: num(d.auc), "Brier 分数": num(d.brier) }
                     : {}),
                 })}
                 <span>
-                  上涨概率模型按真实收益检验排序，按涨跌方向计算误差。每天至少 3
-                  只有效证券，常量截面不计相关性。IC 使用原值，Rank IC
-                  使用排名。IR 为对应日序列均值除以标准差。
+                  {d.target === "up"
+                    ? "上涨概率按实际收益检验排序。"
+                    : d.multi_brier != null
+                      ? "三分类排序与误差使用正负概率差，准确率使用概率最高的类别。"
+                      : "按目标标签检验排序。"}
+                  每天至少 3 只有效证券，常量截面不计相关性。IC 使用原值，Rank
+                  IC 使用排名。IR 为对应日序列均值除以标准差。
                 </span>
                 {d.calibration && (
                   <Table
@@ -218,7 +240,7 @@ export function Evaluation({
                       { title: "概率区间", dataIndex: "key" },
                       count("样本", "count"),
                       column("平均预测", "predicted", pct),
-                      column("实际上涨", "observed", pct),
+                      column("实际事件比例", "observed", pct),
                     ]}
                   />
                 )}

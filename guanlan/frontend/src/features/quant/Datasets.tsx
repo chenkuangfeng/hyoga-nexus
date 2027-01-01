@@ -19,7 +19,7 @@ export type Dataset = {
     pool?: Pool;
     end?: string;
     rules: { include_bj: boolean; amount: number };
-    learning: {
+    learning: import("./targets").TargetSpec & {
       features: string[];
       segments?: object;
       target: string;
@@ -98,10 +98,7 @@ export function DatasetList({
           {
             title: "目标",
             render: (_, r) =>
-              "T+" +
-              r.body.learning.horizon +
-              " " +
-              target(r.body.learning.target),
+              "T+" + r.body.learning.horizon + " " + target(r.body.learning),
           },
           { title: "历史交易日", render: (_, x) => x.body.days },
           { title: "截止日", render: (_, x) => x.body.end ?? "最新收盘日" },

@@ -1,3 +1,4 @@
+import { loss, knownTarget, options, type TargetSpec } from "./targets";
 import type { Dataset } from "./Datasets";
 import { Alert, Button, Drawer, Input, Space, type FormInstance } from "antd";
 import { useState } from "react";
@@ -7,7 +8,7 @@ type Values = {
   days: number;
   end?: string;
   rules: { amount: number; include_bj: boolean; limit: number };
-  learning: {
+  learning: TargetSpec & {
     series: string;
     max_age: number;
     algorithm: string;
@@ -47,7 +48,7 @@ function workflow(v: Values) {
               feature: m.features,
               transform: m.transform ?? "原始",
               missing: m.missing ?? "剔除",
-              label: { target: m.target, horizon: m.horizon },
+              label: { target: m.target, horizon: m.horizon, ...options(m) },
             },
           },
           segments: m.segments ?? {
@@ -61,7 +62,7 @@ function workflow(v: Values) {
           : {
               class: m.algorithm === "LightGBM" ? "LGBModel" : m.algorithm,
               kwargs: {
-                loss: m.target === "up" ? "binary" : "mse",
+                loss: loss(m.target),
                 num_boost_round: m.trees,
                 max_depth: m.depth,
                 learning_rate: m.learning_rate,
@@ -112,6 +113,7 @@ function decode(text: string, keys: string[]): Values {
       features: h.feature,
       transform: h.transform,
       missing: h.missing,
+      ...options(h.label),
       target: h.label.target,
       horizon: h.label.horizon,
       algorithm: ["Ridge", "CatBoost", "XGBoost"].includes(model.class)
@@ -135,8 +137,8 @@ function decode(text: string, keys: string[]): Values {
     !Array.isArray(h.feature) ||
     !h.feature.length ||
     h.feature.some((k) => !keys.includes(k) || k.startsWith("dragon.")) ||
-    !["up", "return", "excess"].includes(h.label.target) ||
-    (model.class === "Ridge" && h.label.target === "up")
+    !knownTarget(h.label.target) ||
+    (model.class === "Ridge" && loss(h.label.target) !== "mse")
   )
     throw Error();
   return values;

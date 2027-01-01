@@ -1,3 +1,4 @@
+import { target } from "./targets";
 import {
   VersionRanking,
   grade,
@@ -28,6 +29,7 @@ import type { Dataset } from "./Datasets";
 export type Run = Pick<Job, "id" | "state"> &
   Measures & {
     preference?: Preference;
+    target?: string;
     request: {
       params: {
         end: string;
@@ -47,7 +49,7 @@ export type Run = Pick<Job, "id" | "state"> &
     total?: number;
     passed?: boolean;
     mae?: number;
-    accuracy?: number;
+
     seconds?: number;
     evaluation_id?: string;
     fingerprint?: string;
@@ -71,8 +73,13 @@ const metrics = Object.entries({
   icir: "Rank ICIR",
   positive: "正排名相关占比",
   mae: "MAE",
-  accuracy: "方向准确率",
+  accuracy: "准确率",
   top10: "前十胜率",
+  auc: "AUC",
+  brier: "Brier",
+  multi_brier: "三类 Brier",
+  hit_rate: "排名命中率",
+  mae_skill: "误差改善",
   annual: "年化收益",
   annual_excess: "年化超额",
   drawdown: "最大回撤幅度",
@@ -88,6 +95,8 @@ const metrics = Object.entries({
     [
       "positive",
       "accuracy",
+      "hit_rate",
+      "mae_skill",
       "top10",
       "annual",
       "annual_excess",
@@ -126,13 +135,15 @@ function Comparison({ runs }: { runs: Run[] }) {
               " #" +
               r.id +
               " · " +
-              r.request.params.learning.algorithm,
+              r.request.params.learning.algorithm +
+              " · " +
+              target(r.target ?? "—"),
             disabled: !!first && identity(first) !== identity(r),
           }))}
       />
       <Table
         rowKey="id"
-        scroll={{ x: 1900 }}
+        scroll={{ x: 2650 }}
         dataSource={runs.filter((r) => ids.includes(r.id))}
         columns={[
           {
@@ -146,7 +157,21 @@ function Comparison({ runs }: { runs: Run[] }) {
             render: (_, r) => r.request.params.learning.algorithm,
           },
           { title: "得分 · 评级", render: (_, r) => grade(r.preference) },
-          ...metrics,
+          ...metrics.filter(
+            (m) =>
+              ![
+                "auc",
+                "brier",
+                "multi_brier",
+                "hit_rate",
+                "mae_skill",
+              ].includes(m.dataIndex) ||
+              runs.some(
+                (r) =>
+                  ids.includes(r.id) &&
+                  r[m.dataIndex as keyof Measures] != null,
+              ),
+          ),
         ]}
       />
     </Flex>
@@ -197,7 +222,7 @@ export function ModelList({
     <Table
       rowKey="id"
       size="small"
-      scroll={{ x: 975 }}
+      scroll={{ x: 1220 }}
       dataSource={rows}
       columns={[
         {
@@ -216,6 +241,7 @@ export function ModelList({
           title: "算法",
           render: (_, r) => r.request.params.learning.algorithm,
         },
+        { title: "预测目标", render: (_, r) => target(r.target ?? "—") },
         { title: "训练方式", render: (_, r) => modes[mode(r)] },
         { title: "截止", render: (_, r) => r.request.params.end },
         {
@@ -488,7 +514,7 @@ export function GroupTable({
         columns={[
           { title: "证券 / 行业", dataIndex: "key" },
           { title: "样本数", dataIndex: "samples" },
-          { title: "方向准确率", dataIndex: "accuracy", render: value },
+          { title: "准确率", dataIndex: "accuracy", render: value },
           { title: "MAE", dataIndex: "mae", render: value },
           { title: "RMSE", dataIndex: "rmse", render: value },
           {

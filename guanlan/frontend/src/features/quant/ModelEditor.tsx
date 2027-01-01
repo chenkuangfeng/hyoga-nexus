@@ -1,3 +1,4 @@
+import { loss } from "./targets";
 import { poolLabel } from "./UniverseFields";
 import { useState } from "react";
 import {
@@ -157,7 +158,7 @@ export function ModelEditor({
             poolLabel(data.pool),
             data.days + " 个交易日",
             data.learning.features.length + " 个特征",
-            "T+" + data.learning.horizon + " " + target(data.learning.target),
+            "T+" + data.learning.horizon + " " + target(data.learning),
             data.learning.segments ? "固定分段" : "滚动分段",
             data.end ?? "最新收盘日",
           ].join(" · ")}
@@ -171,8 +172,8 @@ export function ModelEditor({
           rules={[
             {
               validator: (_, v) =>
-                v === "Ridge" && data?.learning.target === "up"
-                  ? Promise.reject(new Error("上涨概率需分类算法"))
+                v === "Ridge" && loss(data?.learning.target) !== "mse"
+                  ? Promise.reject(new Error("概率与三分类目标需分类算法"))
                   : Promise.resolve(),
             },
           ]}
@@ -182,7 +183,8 @@ export function ModelEditor({
             options={["LightGBM", "Ridge", "CatBoost", "XGBoost"].map(
               (value) => ({
                 value,
-                disabled: value === "Ridge" && data?.learning.target === "up",
+                disabled:
+                  value === "Ridge" && loss(data?.learning.target) !== "mse",
               }),
             )}
           />

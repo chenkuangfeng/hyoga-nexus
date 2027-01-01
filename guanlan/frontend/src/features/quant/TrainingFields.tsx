@@ -1,6 +1,7 @@
 import { FeaturePicker } from "./FeaturePicker";
 import { FeatureDiagnostics } from "./FeatureDiagnostics";
 import { Card, Flex, Form, Input, Select, Space } from "antd";
+import { TargetFields } from "./TargetFields";
 import { number, required } from "./Fields";
 /** 训练参数和固定分段共同使用当前实验表单。 */
 export function TrainingFields({
@@ -41,25 +42,8 @@ export function TrainingFields({
               options={["剔除", "截面中位数"].map((value) => ({ value }))}
             />
           </Form.Item>
-          <Form.Item
-            label="预测目标"
-            name={["learning", "target"]}
-            rules={required}
-          >
-            <Select
-              style={{ width: 210 }}
-              options={[
-                { value: "excess", label: "同池等权超额收益" },
-                { value: "return", label: "绝对收益率" },
-                {
-                  value: "up",
-                  label: "上涨概率",
-                },
-              ]}
-            />
-          </Form.Item>
-          {number("次日开盘至 T+N 收盘", ["learning", "horizon"], 1, 60)}
         </Flex>
+        <TargetFields />
       </Card>
       <Card
         size="small"

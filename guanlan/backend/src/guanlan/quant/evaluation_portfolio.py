@@ -8,6 +8,7 @@ from ..backtesting.dropout import backtest
 from ..backtesting.portfolio import number
 from ..selection.store import Gap
 from .configuration import Experiment
+from .targets import options
 
 
 def _annual(nav, days):
@@ -26,6 +27,8 @@ def evaluate_portfolio(db, inputs, base, daily, ages, spec):
             ("v1", spec.target, spec.horizon, spec.segments, spec.folds, spec.train_pct)
         ).encode()
     )
+    if options(spec):
+        digest.update(str(options(spec)).encode())
     for array in (ages, fields["close"], fields["open"], raw["open"]):
         digest.update(np.ascontiguousarray(array))
     try:

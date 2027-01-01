@@ -6,14 +6,14 @@ import time
 import numpy as np
 import pandas as pd
 
-from ..backtesting.data import target
 from ..backtesting.portfolio import number
 from ..selection.store import Gap
 from .evaluation import diagnose
 from .evaluation_portfolio import evaluate_portfolio
-from .learner import export_model, fit, score
+from .learner import export_model, fit, predict
 from .segments import splits
 from .supplement import members
+from .targets import BINARY, MULTI, RISK, options, outcomes
 from .training import features, read_model
 from .universe import dragon_mask, freeze_pool
 
@@ -113,21 +113,39 @@ def train_group(x, y, i, j, dates, spec):
 
     pred = np.full(len(i), np.nan)
     starts = []
+    reference = np.full(len(i), np.nan) if spec.target in RISK | {"peak"} else None
+    # 三类概率只在组内计算损失，按已结算条数合并。补训可直接复用其他组统计。
+    losses = []
+    correct = []
     for name, train, test in splits(usable, dates, spec):
         model = build(np.isin(i, train))
         mask = np.isin(i, test)
-        estimates = score(model, x[i[mask], j[mask]])
+        estimates, probs = predict(model, x[i[mask], j[mask]], spec.target)
         if not np.isfinite(estimates).all():
             raise Gap("分组预测存在非有限值")
         if name != "valid":
             starts.append(int(test[0]))
             pred[mask] = estimates
+            if reference is not None:
+                train_ids = np.isin(i, train) & valid
+                reference[mask] = np.median(y[i[train_ids], j[train_ids]])
+            if probs is not None:
+                actual = y[i[mask & valid], j[mask & valid]].astype(int) + 1
+                observed = probs[valid[mask]]
+                losses.append(((observed - np.eye(3)[actual]) ** 2).sum(axis=1))
+                correct.append(observed.argmax(axis=1) == actual)
     ids = valid & np.isfinite(pred)
     if ids.sum() < 5:
         raise Gap("样本外标签不足 5 条")
     actual = y[i[ids], j[ids]]
     estimate = pred[ids]
-    threshold = 0.5 if spec.target == "up" else 0
+    threshold = 0.5 if spec.target in BINARY or spec.target == "percentile" else 0
+    baseline = reference[ids] if reference is not None else threshold
+    accuracy = number(((estimate > threshold) == (actual > threshold)).mean())
+    if spec.target in RISK | {"peak"}:
+        accuracy = None
+    if correct:
+        accuracy = number(np.concatenate(correct).mean())
     delta = estimate - actual
     metrics = {
         "starts": starts,
@@ -135,8 +153,9 @@ def train_group(x, y, i, j, dates, spec):
         "tested": int(ids.sum()),
         "mae": number(np.abs(delta).mean()),
         "rmse": number(np.sqrt(np.mean(delta**2))),
-        "accuracy": number(((estimate > threshold) == (actual > threshold)).mean()),
-        "baseline": number(np.abs(actual - threshold).mean()),
+        "accuracy": accuracy,
+        **({"multi_brier": number(np.concatenate(losses).mean())} if losses else {}),
+        "baseline": number(np.abs(actual - baseline).mean()),
     }
     payload, version, importance = export_model(build(valid), spec)
     return payload, version, importance, metrics, i, j, pred
@@ -147,14 +166,13 @@ def train(db, inputs, spec, request, progress):
     start = time.monotonic()
     batch = spec.batch
     base = base_pool(db, inputs, batch.pool)
-    raw, excess = target(inputs[0], base, spec.horizon)
-    labels = excess if spec.target == "excess" else raw
+    raw, excess, labels = outcomes(db, inputs[0], base, spec)
     y = labels.to_numpy()
-    if spec.target == "up":
-        y = np.where(np.isfinite(y), (y > 0).astype(float), np.nan)
     x = features(inputs[0], spec.features, spec=spec, eligible=base, db=db)
     dates = base.index.to_numpy()
     fingerprint = hashlib.sha256(str((list(dates), list(base.columns))).encode())
+    if options(spec):
+        fingerprint.update(str(options(spec)).encode())
     for a in (x, y, base.to_numpy()):
         fingerprint.update(np.ascontiguousarray(a))
     groups = list(partitions(db, base, batch))
@@ -238,12 +256,14 @@ def train(db, inputs, spec, request, progress):
                 )
         report, daily = diagnose(
             scores,
-            pd.DataFrame(y, index=base.index, columns=base.columns),
+            labels,
             raw,
             excess,
             ages,
             spec.horizon,
-            spec.target == "up",
+            spec.target in BINARY,
+            kind=spec.target,
+            top_k=spec.top_k,
         )
         rank, icir = report["rank_ic"], report["rank_icir"]
         report["portfolio"], report["identity"] = evaluate_portfolio(
@@ -259,10 +279,18 @@ def train(db, inputs, spec, request, progress):
                     [r[field] for r in active], weights=[r["tested"] for r in active]
                 )
             )
-            if active
+            if active and all(r.get(field) is not None for r in active)
             else None
         )
 
+    if report:
+        report.update(target=spec.target, **options(spec))
+        if spec.target in MULTI:
+            report["multi_brier"] = mean("multi_brier")
+        if spec.target in RISK | {"peak"}:
+            report["mae_skill"] = (
+                number(1 - mean("mae") / mean("baseline")) if mean("baseline") else None
+            )
     passed = bool(active) and (
         mean("mae") < mean("baseline")
         if batch.mode == "stock" or rank is None
@@ -287,7 +315,11 @@ def train(db, inputs, spec, request, progress):
         "count": sum(g["samples"] for g in active),
         "days": len(dates),
         "passed": passed,
-        "criterion": "样本外 MAE 低于零收益或 0.5 概率基线"
+        "criterion": (
+            "样本外 MAE 低于训练段中位数基线"
+            if spec.target in RISK | {"peak"}
+            else "样本外 MAE 低于零值或 0.5 基线"
+        )
         if batch.mode == "stock" or rank is None
         else "样本外平均 Rank IC 为正",
         "target": spec.target,

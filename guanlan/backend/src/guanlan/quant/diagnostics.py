@@ -96,18 +96,18 @@ def diagnose(inputs, spec, db=None, preview=False):
                 row["flags"].append("高度相关")
     summary = {}
     if preview:
-        from ..backtesting.data import target
+        from .targets import options, outcomes
 
-        raw, excess = target(fields, eligible, spec.horizon)
-        labels = (excess if spec.target == "excess" else raw).iloc[idx].to_numpy()[mask]
+        labels = outcomes(db, fields, eligible, spec)[2].iloc[idx].to_numpy()[mask]
         labels = labels[np.isfinite(labels)]
-        if spec.target == "up":
-            labels = (labels > 0).astype(float)
+        if spec.target in {"adverse", "volatility"}:
+            labels = -labels
         summary = {
             "preview_summary": {
                 "stocks": int(pool.any().sum()),
                 "days": len(idx),
                 "target": spec.target,
+                **options(spec),
                 "horizon": spec.horizon,
                 "labels": len(labels),
                 "distribution": [number(v) for v in np.percentile(labels, [5, 50, 95])]

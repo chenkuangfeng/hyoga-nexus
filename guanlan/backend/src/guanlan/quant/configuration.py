@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 from ..selection.engine import Rules
 from .factors import BASE, known
 from .strategy import Execution, Recipe
+from .targets import CLASSIFIERS
 
 
 class Segments(BaseModel, extra="forbid"):
@@ -33,7 +34,27 @@ class Handler(BaseModel, extra="forbid"):
         default_factory=lambda: list(BASE), min_length=1, max_length=360
     )
     horizon: int = Field(5, ge=1, le=60)
-    target: Literal["excess", "return", "up"] = "excess"
+    target: Literal[
+        "excess",
+        "return",
+        "up",
+        "threshold",
+        "peak",
+        "adverse",
+        "percentile",
+        "outperform",
+        "barrier",
+        "volatility",
+        "direction",
+        "topk",
+        "industry_excess",
+    ] = "excess"
+    threshold_pct: float = Field(3, ge=0, le=1000)
+    neutral_pct: float = Field(1, gt=0, lt=100)
+    top_k: int = Field(10, ge=1, le=6000)
+    profit_pct: float = Field(8, gt=0, le=1000)
+    loss_pct: float = Field(4, gt=0, lt=100)
+    scale_barriers: bool = False
     transform: Literal["原始", "MAD", "标准化", "行业中性", "市值中性"] = "原始"
     missing: Literal["剔除", "截面中位数"] = "剔除"
     segments: Segments | None = None
@@ -43,6 +64,10 @@ class Handler(BaseModel, extra="forbid"):
     @model_validator(mode="after")
     def validate_columns(self):
         """拒绝事件特征和重复列。"""
+        if self.target in {"barrier", "volatility"} and self.horizon < 2:
+            raise ValueError("三重障碍和波动率至少需要两个交易日")
+        if self.target == "barrier" and self.scale_barriers and self.loss_pct >= 50:
+            raise ValueError("启用波动调整时止损幅度须小于 50%")
         if len(set(self.features)) != len(self.features) or any(
             k.startswith("dragon.") or not known(k) for k in self.features
         ):
@@ -146,8 +171,8 @@ class Learning(Handler):
 
     @model_validator(mode="after")
     def check(self):
-        if self.target == "up" and self.algorithm == "Ridge":
-            raise ValueError("上涨概率需要分类器")
+        if self.target in CLASSIFIERS and self.algorithm == "Ridge":
+            raise ValueError("概率和三分类目标需要分类器")
         return self
 
     @property

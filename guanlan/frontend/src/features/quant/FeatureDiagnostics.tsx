@@ -1,3 +1,4 @@
+import { target } from "./targets";
 import { useState } from "react";
 import {
   Alert,
@@ -184,7 +185,8 @@ export function DiagnosticReport({
             " 项质量提示"
           }
           description={
-            "训练段有效标签 " +
+            target(stats) +
+            " · 训练段有效标签 " +
             stats.labels +
             " 条 · T+" +
             stats.horizon +

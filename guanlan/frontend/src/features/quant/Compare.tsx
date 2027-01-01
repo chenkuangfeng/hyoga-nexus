@@ -1,3 +1,4 @@
+import { options } from "./targets";
 import { useState } from "react";
 import { Alert, Typography, Flex, Select, Table } from "antd";
 import { useQueries } from "@tanstack/react-query";
@@ -40,6 +41,7 @@ const scope = (r: Job) => {
     p.kind === "market" || p.kind === "portfolio"
       ? JSON.stringify([
           p.learning.target,
+          options(p.learning),
           p.learning.horizon,
           p.learning.segments,
           p.learning.train_pct,

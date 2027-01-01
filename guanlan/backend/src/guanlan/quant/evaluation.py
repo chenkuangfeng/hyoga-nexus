@@ -128,16 +128,33 @@ def _probability(pred, actual):
     }
 
 
-def diagnose(scores, labels, raw, excess, ages, horizon, classification):
+def diagnose(
+    scores, labels, raw, excess, ages, horizon, classification, *, kind="up", top_k=10
+):
     """返回展示摘要和未过滤退出日的逐日信号，年龄从每折首次预测日起算。"""
     valid = scores.notna() & labels.notna()
     pred, actual = scores.to_numpy()[valid], labels.to_numpy()[valid]
     common = valid & (valid.sum(axis=1) >= 3).to_numpy()[:, None]
     # 保持已有启用口径，上涨概率的排序对照实际收益，误差和校准对照方向。
-    a, b = scores.where(common), (raw if classification else labels).where(common)
+    a, b = (
+        scores.where(common),
+        (raw if kind == "up" and classification else labels).where(common),
+    )
     ic = a.corrwith(b, axis=1).dropna()
     rank = a.rank(axis=1).corrwith(b.rank(axis=1), axis=1).dropna()
     daily, baskets, spreads = _baskets(scores, raw, excess)
+    ranking = {}
+    if kind in {"topk", "percentile"}:
+        k = top_k if kind == "topk" else 10
+        hits = []
+        for day, ordered in daily.items():
+            if len(ordered) <= k or raw.loc[day].count() <= k:
+                continue
+            actual_top = raw.loc[day].dropna().sort_index().nlargest(k).index
+            picked = list(ordered)[:k]
+            if raw.loc[day, picked].notna().all():
+                hits.append(len(set(picked).intersection(actual_top)) / k)
+        ranking = {"hit_rate": _mean(hits), "hit_k": k, "hit_days": len(hits)}
     rolling = rank.rolling(20).mean()
     periods = []
     for month, group in scores.dropna(how="all").groupby(lambda d: str(d)[:7]):
@@ -198,5 +215,6 @@ def diagnose(scores, labels, raw, excess, ages, horizon, classification):
         decay=decay,
         baskets=baskets,
         spreads=spreads,
+        **ranking,
         **(_probability(pred, actual) if classification else {}),
     ), daily

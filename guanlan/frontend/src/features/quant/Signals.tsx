@@ -1,3 +1,5 @@
+import { target, type TargetSpec } from "./targets";
+export { target } from "./targets";
 import {
   Drawer,
   App,
@@ -22,7 +24,7 @@ export type Model = {
   active: boolean;
   parent?: number;
   through: string;
-  learning?: {
+  learning?: TargetSpec & {
     target: string;
     horizon: number;
     algorithm: string;
@@ -34,7 +36,7 @@ export type Scene = {
   scope: string;
   topk: number;
   automatic: boolean;
-  contract: { target: string; horizon: number };
+  contract: TargetSpec;
 };
 export type Signal = {
   version: number;
@@ -42,12 +44,17 @@ export type Signal = {
   contract: Scene["contract"];
   values: Record<
     string,
-    { base: number; total: number; personal?: number; group?: string }
+    {
+      base: number;
+      total: number;
+      personal?: number;
+      group?: string;
+      probabilities?: number[];
+      risk?: number;
+    }
   >;
 };
 export const series = (s: string) => s.replace(/^market:/, "");
-export const target = (s: string) =>
-  ({ up: "上涨概率", excess: "超额收益", return: "收益率" })[s] ?? s;
 export const versions = (models: Model[]) =>
   models
     .filter((m) => m.learning)
@@ -60,10 +67,18 @@ export const versions = (models: Model[]) =>
         " · T+" +
         m.learning!.horizon +
         " " +
-        target(m.learning!.target),
+        target(m.learning!),
     }));
 /** 显示实际负责推理的分组，数值以标签单位显示。 */
 export function SignalTable({ data }: { data: Signal }) {
+  const kind = data.contract.target;
+  const classes =
+    kind === "direction"
+      ? ["下跌", "震荡", "上涨"]
+      : kind === "barrier"
+        ? ["先止损", "到期", "先止盈"]
+        : [];
+  const risk = ["adverse", "volatility"].includes(kind);
   const pct = (x: number) => (100 * x).toFixed(3) + "%";
   return (
     <Card
@@ -75,12 +90,13 @@ export function SignalTable({ data }: { data: Signal }) {
         " · T+" +
         data.contract.horizon +
         " " +
-        target(data.contract.target)
+        target(data.contract)
       }
     >
       <Table
         size="small"
         rowKey="symbol"
+        scroll={{ x: classes.length ? 790 : 480 }}
         dataSource={Object.entries(data.values)
           .map(([symbol, v]) => ({ symbol, ...v }))
           .sort((a, b) => b.total - a.total)}
@@ -92,7 +108,19 @@ export function SignalTable({ data }: { data: Signal }) {
             render: (_, r) =>
               r.group ?? (r.personal ? "个股 #" + r.personal : "统一"),
           },
-          { title: "最终信号", render: (_, r) => pct(r.total) },
+          ...classes.map((title, i) => ({
+            title: title + "概率",
+            render: (_: unknown, r: { probabilities?: number[] }) =>
+              r.probabilities ? pct(r.probabilities[i]) : "—",
+          })),
+          {
+            title: risk
+              ? "风险幅度 ↓"
+              : classes.length
+                ? "正负概率差"
+                : "最终信号",
+            render: (_, r) => pct(r.risk ?? r.total),
+          },
         ]}
       />
     </Card>
@@ -204,7 +232,7 @@ export function Scenes({
           {
             title: "目标",
             render: (_, r) =>
-              "T+" + r.contract.horizon + " " + target(r.contract.target),
+              "T+" + r.contract.horizon + " " + target(r.contract),
           },
           { title: "数量", dataIndex: "topk" },
           {

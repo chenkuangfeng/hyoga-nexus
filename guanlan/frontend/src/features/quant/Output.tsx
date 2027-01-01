@@ -1,3 +1,4 @@
+import { target } from "./targets";
 import { Evaluation, type EvaluationData } from "./Evaluation";
 import { GroupTable, type GroupReport } from "./ModelList";
 import type { Definition } from "./ModelEditor";
@@ -187,7 +188,7 @@ export function Output({ job }: { job: Job & { result: Result } }) {
           }
           description={
             (r.criterion ? r.criterion + " · " : "") +
-            r.target +
+            (r.groups ? target(p.learning) : r.target) +
             " · " +
             r.count +
             " 个样本 · " +
@@ -200,8 +201,8 @@ export function Output({ job }: { job: Job & { result: Result } }) {
             <span>
               成功 {r.completed}/{r.groups.length} · Rank IC{" "}
               {fmt(r.rank_ic, false)} · Rank ICIR {fmt(r.icir, false)} · MAE{" "}
-              {fmt(r.mae ?? null, false)} · 方向准确率 {fmt(r.accuracy ?? null)}{" "}
-              · {r.seconds} 秒
+              {fmt(r.mae ?? null, false)} · 准确率 {fmt(r.accuracy ?? null)} ·{" "}
+              {r.seconds} 秒
             </span>
             {r.evaluation && (
               <Evaluation key={job.id} data={r.evaluation} passed={r.passed} />
@@ -221,7 +222,13 @@ export function Output({ job }: { job: Job & { result: Result } }) {
               { title: "样本外", render: (_, x) => x.start + " 至 " + x.end },
               { title: "Rank IC", render: (_, x) => fmt(x.rank_ic, false) },
               { title: "验证日数", dataIndex: "signals" },
-              { title: "前 K 名平均标签收益", render: (_, x) => fmt(x.market) },
+              {
+                title:
+                  p.learning.target === "excess"
+                    ? "前 K 名平均超额收益"
+                    : "前 K 名平均实际收益",
+                render: (_, x) => fmt(x.market),
+              },
             ]}
           />
         )}
