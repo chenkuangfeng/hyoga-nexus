@@ -186,9 +186,21 @@ def enqueue(
             for r in db.execute("SELECT symbol FROM watchlist_item ORDER BY symbol FOR SHARE").fetchall()
         ]
     fill = fill or (retry or {}).get("fill")
+    # 动态股票池跟进和诊断补齐也使用所属计划的刷新配置。
+    dataset = row["dataset"]
+    if dataset in progress_store.LOW_FREQUENCY and refresh_minutes is None:
+        timing = db.execute(
+            "SELECT refresh_minutes,revisions FROM collection_plan WHERE code=%s", (plan_code,)
+        ).fetchone()
+        refresh_minutes = timing["refresh_minutes"].get(dataset, progress_store.LOW_FREQUENCY[dataset] * 1440)
+        if operation == "history" and not retry and revisions is None:
+            days = timing["revisions"].get(dataset, progress_store.DEFAULT_REVISIONS.get(dataset))
+            revisions = {dataset: days} if days else {}
+    rotation_days = max(1, refresh_minutes // 1440) if refresh_minutes else None
     shared = {}
     targets, _ = pools.resolve(
-        db, selection, watch_symbols, now.date(), shared=shared
+        db, selection, watch_symbols, now.date(), shared=shared,
+        rotation_days=0 if operation == "force" else rotation_days,
     )
     if follow:
         targets = [
@@ -206,6 +218,11 @@ def enqueue(
         "rate": config["requests_per_minute"],
         "end": str(now.date()),
     }
+    if row["dataset"] in progress_store.LOW_FREQUENCY and selection["source"] != "csv":
+        # 冻结优先处理的证券，断点恢复不能按已发生变化的水位重新排序。
+        members = [symbol for _, _, group in targets for symbol in group]
+        known = stock_tracking.bounds(db, row["dataset"], members)
+        payload["uncovered_first"] = [symbol for symbol in members if symbol not in known]
     if refresh_minutes:
         payload["refresh_minutes"] = refresh_minutes
     if retry and (operation or revisions):
@@ -1718,6 +1735,9 @@ def run(cfg, task):
         ordered = sorted((parts[i] for i in slots), key=lambda part: part[3] not in fresh)
         for slot, part in zip(slots, ordered, strict=True):
             parts[slot] = part
+    if task["payload"].get("uncovered_first"):
+        uncovered = set(task["payload"]["uncovered_first"])
+        parts.sort(key=lambda part: part[3] not in uncovered)
     if not parts and not results:
         results.append(
             {
@@ -2478,7 +2498,9 @@ def run(cfg, task):
                 policy = progress_store.POLICY[ds]
                 refresh = policy in ("whole", "master", "cycle", "period") and source not in ("local", "csv")
                 keys = progress_store.objects(ds, symbols, cache["targets"])
-                if refresh and not (force or repair or snapshot or revision or retry):
+                if refresh and not (force or repair or snapshot or retry) and (
+                    not revision or cursor_dataset in progress_store.LOW_FREQUENCY
+                ):
                     venues = available_markets(source, ds) if ds == "历史成分" else [market]
                     with cfg.db() as db:
                         guard(db, task, progress)
@@ -2702,12 +2724,13 @@ def run(cfg, task):
                                 "s": sid,
                                 "b": body,
                             }
-                        all_empty &= cache.pop("confirmed_empty", False)
+                        confirmed = cache.pop("confirmed_empty", False)
+                        all_empty &= confirmed
                         # 上市前的扩展窗口可能为空，不能因此丢弃有效尾段或推进空段水位。
                         # 公开源返回的行只证明对应业务日，不以请求起止日期推断历史已齐。
                         if ds in DATASETS:
                             continue
-                        if received_in_window or dividends:
+                        if received_in_window or dividends or (confirmed and ds in progress_store.DEFAULT_REVISIONS):
                             completed_windows.append((win_start, win_end, win_symbols))
                     batch = list(batch_by_key.values())
                     if latest_only and batch:
@@ -2732,7 +2755,10 @@ def run(cfg, task):
                                 with cfg.db() as db:
                                     guard(db, task, progress)
                                     for (lo, hi), group in window_groups.items():
-                                        stock_tracking.record(db, ds, source, (), checked={s:(lo,hi) for s in group})
+                                        if ds in progress_store.DEFAULT_REVISIONS and not cache.get("covered"):
+                                            progress_store.checked_empty(db, cursor_dataset, market, group, source, lo, hi)
+                                        else:
+                                            stock_tracking.record(db, ds, source, (), checked={s:(lo,hi) for s in group})
                             item.pop("error", None)
                             item["skipped"] = "covered" if cache.pop("covered", False) else "confirmed_empty"
                             backoff.record(source, ds, None)

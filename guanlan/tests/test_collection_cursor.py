@@ -159,3 +159,153 @@ def test_refresh_interval(cfg):
         )
         assert not cursors.fresh(*args, 15)
         assert cursors.fresh(*args)
+
+
+def test_low_frequency(cfg, monkeypatch):
+    """跨日复用逐股检查，新增股票优先，到期保留修订重叠窗口。"""
+    from guanlan.collection import plans, public
+
+    calls = []
+    a, b = "SH.600001", "SH.600002"
+
+    def fetch(q, *_):
+        symbol = q.symbols[0]
+        calls.append((q.dataset, symbol, q.start, q.end))
+        if q.dataset == "股本":
+            yield {
+                "security_id": symbol,
+                "effective_date": str(q.end),
+                "total_shares": 100,
+                "tradable_shares": 60,
+            }
+        else:
+            yield public.map_row(
+                q.dataset,
+                symbol,
+                q.end,
+                {"涉及概念": "示例", "一级行业": "制造", "二级行业": "机械"},
+            )
+
+    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    for ds, days in (("股本", 7), ("同花顺个股行业", 30), ("同花顺个股概念", 7)):
+
+        def run(n, symbols):
+            calls.clear()
+            with cfg.db() as db:
+                configure(
+                    db,
+                    collection=Selection(
+                        source="eastmoney" if ds == "股本" else "ths",
+                        datasets=[ds],
+                        symbols=symbols,
+                        years=5,
+                    ),
+                )
+                ids = plans.dispatch(
+                    db,
+                    "base",
+                    f"{ds}-{n}",
+                    NOW + timedelta(days=n),
+                    manual=True,
+                    special=[ds],
+                )
+            assert len(ids) == 1
+            assert jobs.run_one(cfg)
+            with cfg.db() as db:
+                job = db.execute(
+                    "SELECT state,result FROM job WHERE id=%s", (ids[0],)
+                ).fetchone()
+                assert job["state"] == "succeeded", job["result"]
+
+        run(0, [a])
+        assert len(calls) == 1
+        run(1, [a])
+        assert not calls
+        run(days, [a, b])
+        assert [c[1] for c in calls] == [b, a]
+        if ds == "股本":
+            assert calls[-1][2] == NOW.date() - timedelta(days=29)
+
+
+def test_checked_empty(cfg, monkeypatch):
+    """空窗口经东财明确确认才推进，实际股本日期不变。"""
+    from guanlan.collection import plans
+    import httpx
+
+    calls = []
+
+    def request(self, method, url, **kwargs):
+        calls.append(url)
+        return httpx.Response(
+            200, json={"code": 9201, "result": None}, request=httpx.Request(method, url)
+        )
+
+    monkeypatch.setattr(engine.CollectionClient, "request", request)
+    with cfg.db() as db:
+        configure(
+            db,
+            collection=Selection(
+                source="eastmoney", datasets=["股本"], symbols=["SH.600001"], years=5
+            ),
+        )
+    for n in (0, 1):
+        with cfg.db() as db:
+            assert plans.dispatch(
+                db, "base", str(n), NOW + timedelta(days=n), manual=True
+            )
+        assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        row = db.execute(
+            "SELECT * FROM collection_cursor WHERE dataset='股本'"
+        ).fetchone()
+        assert row and row["last_refresh_date"] == row["checked_until"] == NOW.date()
+        assert row["latest_date"] is None and len(calls) == 1
+
+
+def test_stock_refresh_config(cfg):
+    """计划配置以分钟保存整天数，零回看与使用默认值可区分。"""
+    from fastapi.testclient import TestClient
+    from guanlan.api import create_app
+    from guanlan.collection import plans
+
+    ds = "股本"
+    with cfg.db() as db:
+        configure(
+            db,
+            collection=Selection(
+                source="eastmoney", datasets=[ds], years=5, symbols=["SH.600001"]
+            ),
+        )
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as browser:
+        browser.headers["X-Guanlan"] = "1"
+        assert browser.post("login", json={"password": "test-password"}).is_success
+        clock = next(
+            row for row in browser.get("plans").json() if row["code"] == "base"
+        )
+        assert clock["default_days"]["同花顺个股行业"] == 30
+        assert clock["default_days"]["同花顺个股概念"] == clock["default_days"][ds] == 7
+        assert clock["default_revisions"][ds] == 30
+        data = {k: clock[k] for k in ("revision", "enabled", "config", "schedule_type")}
+        for invalid in (0, 15, 1441, 367 * 1440):
+            assert (
+                browser.put(
+                    "plans/base", json={**data, "refresh_minutes": {ds: invalid}}
+                ).status_code
+                == 422
+            )
+        assert browser.put(
+            "plans/base",
+            json={**data, "refresh_minutes": {ds: 2 * 1440}, "revisions": {ds: 0}},
+        ).is_success
+    with cfg.db() as db:
+        (job,) = plans.dispatch(db, "base", "custom", NOW, manual=True)
+        payload = db.execute("SELECT payload FROM job WHERE id=%s", (job,)).fetchone()[
+            "payload"
+        ]
+        assert payload["refresh_minutes"] == 2880 and payload["revisions"] == {}
+        args = db, ds, "SH", ["SH.600001"], "eastmoney"
+        day = NOW.date()
+        cursors.checked_empty(*args, day - timedelta(days=365), day)
+        assert cursors.fresh(*args, day, day + timedelta(days=1), 2880)
+        assert not cursors.fresh(*args, day, day + timedelta(days=2), 2880)
+        assert not cursors.fresh(*args, day - timedelta(days=366), day, 2880)

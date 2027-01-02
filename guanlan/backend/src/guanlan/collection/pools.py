@@ -6,6 +6,7 @@ from datetime import date
 from ..market.windows import start_date
 from .catalog import PUBLIC, available_markets, resolve_targets
 from .tables import table_name
+from .cursors import LOW_FREQUENCY
 
 
 def layer(ds):
@@ -140,13 +141,15 @@ def board(db, rule, end):
     }
 
 
-def _rotation(db, ds, end, excluded, browse):
+def _rotation(db, ds, end, excluded, browse, days=None):
     """仅显式启用时轮换。浏览可查已授权名录，执行仅补 50 只，优先尚未覆盖的证券。"""
     from .catalog import markets
 
     if ds not in ("同花顺个股行业", "同花顺个股概念"):
         raise ValueError("invalid_input")
     supported = markets("ths", ds)
+    if days is None:
+        days = LOW_FREQUENCY[ds]
     if browse:
         return {
             r["symbol"]
@@ -161,11 +164,13 @@ def _rotation(db, ds, end, excluded, browse):
              SELECT symbol,max(business_date) AS day FROM {table_name(ds)}
              WHERE provider='ths' GROUP BY symbol)
             SELECT a.symbol FROM a_share a LEFT JOIN observed o USING(symbol)
+            LEFT JOIN collection_cursor c ON c.symbol=a.symbol AND c.market=a.market
+                AND c.dataset=%s AND c.provider='ths'
             WHERE a.market=ANY(%s) AND NOT (a.symbol=ANY(%s::text[]))
             AND (a.list_date IS NULL OR a.list_date<=%s)
-            AND (o.day IS NULL OR o.day<%s)
-            ORDER BY o.day NULLS FIRST, md5(a.symbol || %s), a.symbol LIMIT 50""",
-            (supported, sorted(excluded), end, end, str(end)),
+            AND (%s=0 OR greatest(o.day,c.last_refresh_date) IS NULL OR greatest(o.day,c.last_refresh_date)<=%s::date-%s::int)
+            ORDER BY greatest(o.day,c.last_refresh_date) NULLS FIRST, md5(a.symbol || %s), a.symbol LIMIT 50""",
+            (ds, supported, sorted(excluded), end, days, end, days, str(end)),
         )
     }
 
@@ -192,7 +197,7 @@ def _market_roster(db, market, end):
     return [r["symbol"] for r in rows]
 
 
-def resolve(db, plan, watch, end, *, browse=False, shared=None):
+def resolve(db, plan, watch, end, *, browse=False, shared=None, rotation_days=None):
     """正常执行和补齐共用当前名单，仅数据浏览允许查询历史名单。无规则时完全沿用旧计划。"""
     rules = plan.get("rules", {})
     if not rules:
@@ -236,7 +241,7 @@ def resolve(db, plan, watch, end, *, browse=False, shared=None):
             dynamic = set(listed) | picks
             symbols.update(dynamic)
         if scope == "mix" and "rotation" in rule.get("pools", []):
-            batch = _rotation(db, ds, end, symbols, browse)
+            batch = _rotation(db, ds, end, symbols, browse, rotation_days)
             symbols.update(batch)
             dynamic.update(batch)
         if shared is not None and scope in ("stocks", "board"):

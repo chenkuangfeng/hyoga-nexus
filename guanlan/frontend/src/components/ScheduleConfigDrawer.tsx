@@ -43,6 +43,8 @@ export type Clock = {
   revision: number;
   revisions?: Record<string, number>;
   refresh_minutes?: Record<string, number>;
+  default_days?: Record<string, number>;
+  default_revisions?: Record<string, number>;
   schedule_type: string;
   config: {
     time?: string;
@@ -138,7 +140,7 @@ export function Configure({
             !plan.batch_only.includes(ds) && wide === batch),
           ...rule,
           source: rule?.source || old?.source || "auto",
-          years: rule?.years || old?.years || (wide ? 5 : 3),
+          years: rule?.years || old?.years || (wide || ds === "股本" ? 5 : 3),
           ...poolDraft(!old && !wide && !catalog.public.includes(ds)
             ? (marketDefault ? { scope: "market" } : defaultStockRule) : rule),
         };
@@ -423,6 +425,7 @@ export function Configure({
       }),
   });
   function updateRule({ ds }: Draft) {
+    if (plan.default_days?.[ds]) return "days";
     const strategy = catalog.strategies?.[ds];
     if (strategy === "whole") return "interval";
     if (["range", "period", "cycle", "intraday"].includes(strategy ?? "")) return "revision";
@@ -433,23 +436,48 @@ export function Configure({
     const rule = updateRule(r);
     if (!rule) return "—";
     const { ds } = r;
-    const revision = rule === "revision";
-    const update = revision ? setRevisions : setIntervals;
+    const days = plan.default_days?.[ds];
+    const minutes = intervals[ds];
+    const useDays = !!days && !(minutes && minutes < 1440);
+    const disabled = !selected.includes(r) || r.legacy;
+    const lookback = plan.default_revisions?.[ds];
     return (
-      <Flex align="center" gap={6}>
-        {revision ? "回看" : "间隔"}
-        <InputNumber
-          style={{ width: 104 }}
-          aria-label={datasetLabel(ds) + (revision ? "修订回看天数" : "刷新间隔分钟")}
-          disabled={!selected.includes(r) || r.legacy}
-          min={revision ? 0 : 1}
-          max={revision ? 366 : 1439}
-          precision={0}
-          suffix={revision ? "天" : "分钟"}
-          placeholder={revision ? undefined : "每日"}
-          value={revision ? revisions[ds] ?? 0 : intervals[ds] || null}
-          onChange={value => update(prev => ({ ...prev, [ds]: value ?? 0 }))}
-        />
+      <Flex vertical gap={4}>
+        {rule !== "revision" && (
+          <Flex align="center" gap={6}>
+            间隔
+            <InputNumber
+              style={{ width: 104 }}
+              aria-label={datasetLabel(ds) + (useDays ? "刷新间隔天数" : "刷新间隔分钟")}
+              disabled={disabled}
+              min={1}
+              max={useDays ? 366 : 1439}
+              precision={0}
+              suffix={useDays ? "天" : "分钟"}
+              placeholder={days ? undefined : "每日"}
+              value={useDays ? (minutes ? minutes / 1440 : days) : minutes || null}
+              onChange={value => setIntervals(prev => ({
+                ...prev, [ds]: (value ?? 0) * (useDays ? 1440 : 1),
+              }))}
+            />
+          </Flex>
+        )}
+        {(rule === "revision" || lookback !== undefined) && (
+          <Flex align="center" gap={6}>
+            回看
+            <InputNumber
+              style={{ width: 104 }}
+              aria-label={datasetLabel(ds) + "修订回看天数"}
+              disabled={disabled}
+              min={0}
+              max={366}
+              precision={0}
+              suffix="天"
+              value={revisions[ds] ?? lookback ?? 0}
+              onChange={value => setRevisions(prev => ({ ...prev, [ds]: value ?? 0 }))}
+            />
+          </Flex>
+        )}
       </Flex>
     );
   }
@@ -836,7 +864,7 @@ export function Configure({
       />
       {(showRules || extraRules.length > 0) && (
         <Typography.Text type="secondary">
-          回看 0 天只补首尾，盘中数据始终刷新当日。刷新间隔留空为每日一次，跨日重新获取，仅在计划触发时判断是否到期。
+          回看 0 天只补首尾，盘中数据始终刷新当日。按天设置的间隔从每只股票上次成功检查日算起，到期后随计划刷新。分钟间隔留空时每日刷新。
         </Typography.Text>
       )}
       {selected.some((r) =>
@@ -884,7 +912,7 @@ export function Configure({
                 ([ds, minutes]) => minutes > 0 && selected.some(r => r.ds === ds)
               )),
               revisions: Object.fromEntries(Object.entries(revisions).filter(
-                ([ds, days]) => days > 0 && selected.some(r => r.ds === ds)
+                ([ds, days]) => (days > 0 || plan.default_revisions?.[ds] !== undefined) && selected.some(r => r.ds === ds)
               )),
               rate,
             })

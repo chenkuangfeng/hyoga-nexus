@@ -140,7 +140,7 @@ def interrupted(db, code, payload):
     if not old or (old["state"] != "cancelled" and old["error"] != "lease_exhausted"):
         return None, 0
     # 新建文件会改变无基线股票的排序，必须连同旧进度一起复用原排序。
-    ignored = {"daily_first", "resume_status", "auto_resume"}
+    ignored = {"uncovered_first", "daily_first", "resume_status", "auto_resume"}
     prior = old["payload"]
     if {k: v for k, v in prior.items() if k not in ignored} != {
         k: v for k, v in json.loads(json.dumps(payload)).items() if k not in ignored
@@ -169,6 +169,7 @@ def interrupted(db, code, payload):
     if not done:
         return None, 0
     payload["auto_resume"] = old["id"]
+    payload["uncovered_first"] = prior.get("uncovered_first", [])
     payload.pop("daily_first", None)
     if "daily_first" in prior:
         payload["daily_first"] = prior["daily_first"]

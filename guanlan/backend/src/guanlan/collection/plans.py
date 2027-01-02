@@ -13,7 +13,7 @@ from ..market.windows import ZONE
 from ..service import audit
 from . import engine, modes, pools
 from .catalog import BATCH_DATASETS, BATCH_ONLY, PLAN_DATASETS, PRIMARY_PLAN, Selection, available_markets, supported
-from .cursors import POLICY
+from .cursors import DEFAULT_REVISIONS, LOW_FREQUENCY, POLICY
 from .tables import table_name
 
 NAMES = {
@@ -108,7 +108,10 @@ def dispatch(
     timing = db.execute(
         "SELECT revisions,refresh_minutes FROM collection_plan WHERE code=%s", (code,)
     ).fetchone()
-    revisions = operation.revisions if operation else timing["revisions"]
+    revisions = {**DEFAULT_REVISIONS, **timing["revisions"]}
+    if operation:
+        revisions = {ds: n for ds, n in revisions.items() if ds in DEFAULT_REVISIONS}
+        revisions.update(operation.revisions)
     # 默认执行保留字典和快照，仅让可回放数据按历史范围求差。
     # 显式 history 的兼容接口会过滤不可回放项目，不能用于默认的范围选择。
     previous_jobs = {}
@@ -146,8 +149,8 @@ def dispatch(
             ),
             operation=mode,
             original_cutoff=old["payload"]["daily_end"] if old else None,
-            revisions={ds: revisions[ds]} if ds in revisions else {},
-            refresh_minutes=timing["refresh_minutes"].get(ds),
+            revisions={ds: revisions[ds]} if revisions.get(ds) and mode != "force" else {},
+            refresh_minutes=timing["refresh_minutes"].get(ds, LOW_FREQUENCY.get(ds, 0) * 1440),
             directory_job=directory_job if ds.startswith("同花顺") else None,
         )
         if old:
@@ -347,6 +350,8 @@ def register(app, authenticated, days=7):
             row.update(
                 name=title,
                 datasets=PLAN_DATASETS[code],
+                default_days={d: LOW_FREQUENCY[d] for d in PLAN_DATASETS[code] if d in LOW_FREQUENCY},
+                default_revisions={d: DEFAULT_REVISIONS[d] for d in PLAN_DATASETS[code] if d in DEFAULT_REVISIONS},
                 batch=BATCH_DATASETS.get(code, []),
                 batch_only=sorted(BATCH_ONLY) if code == "close" else [],
                 configured={r["dataset"]: r["settings"] for r in db.execute(
@@ -397,7 +402,10 @@ def register(app, authenticated, days=7):
             revisions = {d: n for d, n in revisions.items() if d in allowed}
             intervals = row["refresh_minutes"] if data.refresh_minutes is None else data.refresh_minutes
             if data.refresh_minutes is not None and any(
-                ds not in allowed or POLICY[ds] != "whole" or not 1 <= minutes < 1440
+                ds not in allowed or not (
+                    (POLICY[ds] == "whole" and 1 <= minutes < 1440)
+                    or (ds in LOW_FREQUENCY and 1440 <= minutes <= 366 * 1440 and minutes % 1440 == 0)
+                )
                 for ds, minutes in intervals.items()
             ):
                 raise ValueError("invalid_input")

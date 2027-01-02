@@ -398,6 +398,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                     "client": "PC",
                 },
                 max_pages=1 if latest else 5,
+                empty_cache=cache if not latest else None,
             ):
                 yield {
                     "security_id": symbol,

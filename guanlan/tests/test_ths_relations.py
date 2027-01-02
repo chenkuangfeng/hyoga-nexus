@@ -113,8 +113,10 @@ def test_bidirectional(cfg):
         ]
         assert client.get(path + "&code=123456").json()["members"] == []
         with cfg.db() as db:
-            configure(db, collection=Selection(source="auto", years=1, datasets=[CONCEPT]),
-            )
+            # 替换整个计划，撤销行业授权。configure 只会合并已有选择。
+            from guanlan.collection.plans import save_datasets
+
+            save_datasets(db, "base", {CONCEPT: Selection(source="auto", years=1, datasets=[CONCEPT])})
         assert client.get(path).json()["members"] == []
 
 
@@ -142,5 +144,8 @@ def test_rotation(cfg):
         for symbol in first:
             _concept(db, symbol, day, "绿色电力", "308760")
         assert len(selected()) == 10 and selected() & first == {"SH.600001"}
+        for offset, count in ((6, 10), (7, 51)):
+            batch = pools.resolve(db, plan, ["SH.600001"], day + timedelta(days=offset))[0]
+            assert len(batch[0][2]) == count
         assert len(selected(True)) == 60
         assert not relations(db, "概念", date.min, day, latest=True)

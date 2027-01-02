@@ -25,6 +25,12 @@ if set(POLICY) != set(PRIMARY_PLAN) or sum(
     raise RuntimeError("collection_policy_mismatch")
 
 
+# 计划按整天控制低频逐股刷新，底层沿用原有分钟字段。
+LOW_FREQUENCY = {ds: 7 for ds, kind in POLICY.items() if kind == "period" and ds != "宏观发布"}
+LOW_FREQUENCY.update({"同花顺个股行业": 30, "同花顺个股概念": 7})
+DEFAULT_REVISIONS = {ds: 30 for ds in LOW_FREQUENCY if POLICY[ds] == "period"}
+
+
 def scope(dataset: str, provider: str) -> str:
     """复权因子口径和交易状态历史分别记账，防止回退源掩盖主源缺失。"""
     return {
@@ -46,7 +52,17 @@ def objects(ds, symbols, targets):
 
 
 def fresh(db, dataset, market, keys, provider, start, end, minutes=None):
-    """成功刷新只复用同日同源范围。整份快照没有历史范围。"""
+    """低频逐股按业务日期计算周期，扩档不受限。其他快照仍按同日同源判断。"""
+    if dataset in LOW_FREQUENCY and (minutes is None or minutes >= 1440):
+        days = minutes // 1440 if minutes else LOW_FREQUENCY[dataset]
+        rows = db.execute(
+            """SELECT symbol FROM collection_cursor WHERE dataset=%s AND market=%s
+               AND symbol=ANY(%s) AND provider=%s AND last_refresh_date<=%s
+               AND last_refresh_date > %s::date - %s::int
+               AND (%s OR checked_from<=%s)""",
+            (dataset, market, keys, provider, end, end, days, POLICY[dataset]=="whole", start),
+        )
+        return bool(keys) and {r["symbol"] for r in rows} == set(keys)
     rows = db.execute(
         """SELECT symbol FROM collection_cursor WHERE dataset=%s AND market=%s
         AND symbol=ANY(%s) AND provider=%s AND last_refresh_date=%s
@@ -65,6 +81,21 @@ def fresh(db, dataset, market, keys, provider, start, end, minutes=None):
         ),
     )
     return bool(keys) and {r["symbol"] for r in rows} == set(keys)
+
+
+def checked_empty(db, dataset, market, keys, provider, start, end):
+    """只记录明确确认的空窗口，不虚构实收日期或覆盖已有实收统计。"""
+    db.execute(
+        """INSERT INTO collection_cursor AS c(dataset,market,symbol,provider,
+           checked_from,checked_until,last_refresh_date)
+           SELECT %s,%s,k,%s,%s,%s,%s FROM unnest(%s::text[]) k ORDER BY k
+           ON CONFLICT(dataset,market,symbol) DO UPDATE SET
+           provider=excluded.provider,checked_from=least(c.checked_from,excluded.checked_from),
+           checked_until=greatest(c.checked_until,excluded.checked_until),
+           last_refresh_date=excluded.last_refresh_date,last_synced_at=clock_timestamp(),
+           updated_at=clock_timestamp()""",
+        (dataset, market, provider, start, end, end, sorted(set(keys))),
+    )
 
 
 def refreshed(db, dataset, market, keys, provider, start, end, batch):
