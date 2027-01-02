@@ -50,6 +50,7 @@ export type LabSnapshot = {
   }[];
   observations?: {
     symbol: string;
+    stock_label?: string;
     eligible: boolean;
     values: (number | null)[];
   }[];
@@ -399,7 +400,7 @@ export function FactorLab({ snapshot: d }: { snapshot: LabSnapshot }) {
                     style={{ width: 223 }}
                     options={rows.map((x) => ({
                       label:
-                        x.symbol + (x.eligible ? " · 净买可选" : " · 仅研究"),
+                        (x.stock_label || "名称缺失 " + x.symbol) + (x.eligible ? " · 净买可选" : " · 仅研究"),
                       value: x.symbol,
                     }))}
                     value={sample?.symbol}

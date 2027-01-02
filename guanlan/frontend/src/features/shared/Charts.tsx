@@ -9,7 +9,7 @@ export function Bars({
   signed = false,
 }: {
   points: Point[];
-  onPick: (p: Point) => void;
+  onPick?: (p: Point) => void;
   unit?: string;
   signed?: boolean;
 }) {
@@ -17,7 +17,7 @@ export function Bars({
   return points.length ? (
     <div className="gl-bars">
       {points.map((p, i) => (
-        <button key={i} onClick={() => onPick(p)}>
+        <button key={i} disabled={!onPick} onClick={() => onPick?.(p)}>
           <span title={p.label}>{p.label}</span>
           <i>
             <b

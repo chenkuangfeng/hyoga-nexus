@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import Settings
+from ..market.names import security_names
 from ..market.windows import ZONE, cutoff
 from ..review.source import Source
 from .study import research, stats
@@ -61,6 +62,16 @@ class Alias(BaseModel):
     confidence: int = Field(ge=0, le=100)
     since: date
     until_day: date
+
+
+def _label_stocks(db: Connection, records: list[dict]) -> None:
+    """批量补齐响应中的股票标识，只修改本次查询结果，不回写历史快照。"""
+    symbols = {r["symbol"] for r in records if r.get("symbol")}
+    names = security_names(db, list(symbols))
+    for record in records:
+        if symbol := record.get("symbol"):
+            name = names.get(symbol) or record.get("stock_name") or record.get("name") or "名称缺失"
+            record["stock_label"] = f"{name} {symbol}"
 
 
 def router(authenticated, cfg: Settings) -> APIRouter:
@@ -192,6 +203,7 @@ def router(authenticated, cfg: Settings) -> APIRouter:
             payload->'model'->>'name' AS model FROM dragon_report WHERE market=%s ORDER BY day DESC,edition LIMIT 500""",
             (market,),
         ).fetchall()
+        _label_stocks(db, [s for row in rows for s in row["settlement"] or []])
         return {
             "rows": rows,
             "performance": performance(rows),
@@ -209,13 +221,22 @@ def router(authenticated, cfg: Settings) -> APIRouter:
         if day > cutoff(datetime.now(ZONE)):
             raise HTTPException(422, "尚未到收盘研究时间")
         if edition == "replay":
-            return {"payload": research(Source(db, market, day))}
-        row = db.execute(
-            "SELECT * FROM dragon_report WHERE market=%s AND day=%s AND edition=%s",
-            (market, day, edition),
-        ).fetchone()
-        if not row:
-            raise HTTPException(404, "未发布")
+            row = {"payload": research(Source(db, market, day))}
+        else:
+            row = db.execute(
+                "SELECT * FROM dragon_report WHERE market=%s AND day=%s AND edition=%s",
+                (market, day, edition),
+            ).fetchone()
+            if not row:
+                raise HTTPException(404, "未发布")
+        payload = row["payload"]
+        selected = payload.get("selected") or []
+        _label_stocks(db, [
+            *selected,
+            *(case for item in selected for case in item.get("cases") or []),
+            *(payload.get("observations") or []),
+            *(row.get("settlement") or []),
+        ])
         return row
 
     @api.post("/explain")

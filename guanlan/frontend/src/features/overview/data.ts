@@ -30,7 +30,16 @@ export type SeatPerformance = {
   mean: number | null;
   median: number | null;
 };
+export type InstitutionStock = {
+  symbol: string;
+  name: string | null;
+  active: number;
+  day: string;
+  buy_days: number;
+  sell_days: number;
+};
 export type Profile = {
+  recent?: { symbol: string; name: string | null; day: string; net: number | null }[];
   performance?: SeatPerformance[];
   code: string;
   name: string;
@@ -47,6 +56,7 @@ export type Profile = {
   score: number;
 };
 export type Data = {
+  institutions?: InstitutionStock[];
   profiles?: Profile[];
   partial?: RecordSeat[];
   days?: number;

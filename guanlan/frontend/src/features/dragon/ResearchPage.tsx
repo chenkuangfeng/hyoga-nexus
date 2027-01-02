@@ -9,7 +9,7 @@ import {
   Flex,
   Input,
   Select,
-  Switch,
+  Segmented,
   Table,
   Tag,
   Typography,
@@ -64,52 +64,76 @@ type Props = {
 };
 /** 研究入口共享页面规范，复盘仅统计冻结版本。 */
 export function ResearchPage(props: Props) {
-  if (["review", "picks"].includes(props.view)) {
-    const review = props.view === "review";
+  const tabs = {
+    activeKey: props.view,
+    onChange: (key: string) => {
+      window.location.hash = "/dragon/" + key;
+    },
+    items: [
+      { key: "tracking", label: "个股追踪" },
+      { key: "picks", label: "量化精选" },
+      { key: "review", label: "推荐复盘" },
+    ],
+  };
+  if (props.view === "overview" || props.view === "tracking")
     return (
-      <PageFrame
-        title={review ? "推荐复盘" : "量化精选"}
-        actions={
-          <Button href={review ? "#/dragon/picks" : "#/dragon/review"}>
-            {review ? "量化精选" : "推荐复盘"}
-          </Button>
-        }
-      >
-        <DragonPage active review={review} />
-      </PageFrame>
+      <Listings
+        {...props}
+        tabs={props.view === "tracking" ? tabs : undefined}
+      />
     );
-  }
-  return <Listings {...props} />;
+  return (
+    <PageFrame title="龙虎榜跟踪" tabs={tabs}>
+      <DragonPage key={props.view} active review={props.view === "review"} />
+    </PageFrame>
+  );
 }
 
-function Listings({ view, open }: Props) {
+function Listings({
+  view,
+  open,
+  tabs,
+}: Props & { tabs?: import("../shared/PageFrame").PageProps["tabs"] }) {
   const dashboard = view === "overview",
-    tracking = view === "tracking";
-  const [picked, setPicked] = useState<string[]>([]);
-  const [market, setMarket] = useState("全部市场"),
-    [day, setDay] = useState(""),
-    [kind, setKind] = useState("全部"),
-    [keyword, setKeyword] = useState(""),
-    [selected, setSelected] = useState<Listing>(),
-    [live, setLive] = useState(true);
-  const params = new URLSearchParams();
-  if (day) params.set("day", day);
-  if (market !== "全部市场") params.set("market", market);
-  const interval = !day && live && !selected ? 60000 : false;
-  const q = useQuery({
-    queryKey: ["dragon", "radar", market, day],
-    queryFn: () => request<Radar>("dragon/radar?" + params),
-    refetchInterval: interval,
-  });
-  const quotes = useQuery({
-    queryKey: ["dragon", "quotes"],
-    enabled: dashboard && !day,
-    queryFn: () => request<WatchlistResponse>("watchlist"),
-    refetchInterval: interval,
-  });
+    tracking = !dashboard;
   const today = new Intl.DateTimeFormat("sv-SE", {
     timeZone: "Asia/Shanghai",
   }).format(new Date());
+  const [mode, setMode] = useState("最近披露");
+  const [custom, setCustom] = useState("");
+  const day =
+    mode === "今天"
+      ? today
+      : mode === "昨天"
+        ? dayjs(today).subtract(1, "day").format("YYYY-MM-DD")
+        : custom;
+  function chooseDate(value: string, date = "") {
+    setPicked([]);
+    setMode(value);
+    setCustom(date);
+  }
+  const showQuotes = dashboard && (!day || day === today);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [market, setMarket] = useState("全部市场"),
+    [kind, setKind] = useState("全部"),
+    [keyword, setKeyword] = useState(""),
+    [selected, setSelected] = useState<Listing>();
+  const params = new URLSearchParams();
+  if (day) params.set("day", day);
+  if (market !== "全部市场") params.set("market", market);
+  const q = useQuery({
+    queryKey: ["dragon", "radar", market, day],
+    queryFn: () => request<Radar>("dragon/radar?" + params),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const quotes = useQuery({
+    queryKey: ["dragon", "quotes"],
+    enabled: showQuotes,
+    queryFn: () => request<WatchlistResponse>("watchlist"),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
   const signals = (quotes.data?.items ?? []).filter(
     (r) =>
       (market === "全部市场" || r.market === market) &&
@@ -151,10 +175,6 @@ function Listings({ view, open }: Props) {
         b.day.localeCompare(a.day) ||
         (b.net ?? -Infinity) - (a.net ?? -Infinity),
     );
-  function filter(v: string) {
-    setKind(filters.includes(v) ? v : "全部");
-    setKeyword(filters.includes(v) ? "" : v);
-  }
   const columns: TableColumnsType<Listing> = [
     {
       title: "股票",
@@ -226,65 +246,90 @@ function Listings({ view, open }: Props) {
   ];
   return (
     <PageFrame
-      title={dashboard ? "龙虎榜总览" : tracking ? "个股追踪" : "每日龙虎榜"}
-      tags={data && <Tag color="blue">披露观察日 {data.day}</Tag>}
+      title={dashboard ? "龙虎榜总览" : "龙虎榜跟踪"}
+      tabs={tabs}
+      tags={
+        data && (
+          <Tag color="blue">
+            {day ? "观察日" : rows.length ? "最近披露" : "暂无披露 · 截至"}{" "}
+            {data.day}
+          </Tag>
+        )
+      }
       actions={
-        <Flex gap={10} align="center">
-          {!day && (
-            <>
-              <Switch size="small" checked={live} onChange={setLive} />
-              每分钟读取本地
-            </>
-          )}
-          <Button
-            loading={q.isFetching}
-            onClick={() => {
-              void q.refetch();
-              if (dashboard && !day) void quotes.refetch();
-            }}
-          >
-            刷新
-          </Button>
-        </Flex>
+        <Button
+          loading={q.isFetching}
+          onClick={() => {
+            void q.refetch();
+            if (showQuotes) void quotes.refetch();
+          }}
+        >
+          刷新
+        </Button>
       }
       filters={
-        <>
-          <Select
-            value={market}
-            onChange={setMarket}
-            options={options(["全部市场", "SH", "SZ", "BJ"])}
-            style={{ width: 115 }}
-          />
-          <DatePicker
-            placeholder="最新披露"
-            value={day ? dayjs(day) : null}
-            disabledDate={(d) => d.format("YYYY-MM-DD") > today}
-            onChange={(d) => setDay(d?.format("YYYY-MM-DD") || "")}
-          />
-          <Select
-            value={kind}
-            style={{ width: 126 }}
-            onChange={setKind}
-            options={options(filters)}
-          />
-          <Input
-            allowClear
-            style={{ width: 260 }}
-            placeholder="股票、原因、行业或席位"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-          />
-        </>
+        dashboard ? (
+          <>
+            <Segmented
+              aria-label="披露日期"
+              options={["最近披露", "今天", "昨天"]}
+              value={mode}
+              onChange={(value) => chooseDate(String(value))}
+            />
+            <DatePicker
+              aria-label="指定日期"
+              placeholder="指定日期"
+              value={custom ? dayjs(custom) : null}
+              disabledDate={(d) => d.format("YYYY-MM-DD") > today}
+              onChange={(d) =>
+                chooseDate(d ? "指定日期" : "最近披露", d?.format("YYYY-MM-DD"))
+              }
+            />
+          </>
+        ) : (
+          <>
+            <Select
+              value={market}
+              onChange={setMarket}
+              options={options(["全部市场", "SH", "SZ", "BJ"])}
+              style={{ width: 115 }}
+            />
+            <DatePicker
+              placeholder="最新披露"
+              value={day ? dayjs(day) : null}
+              disabledDate={(d) => d.format("YYYY-MM-DD") > today}
+              onChange={(d) => chooseDate("指定日期", d?.format("YYYY-MM-DD"))}
+            />
+            <Select
+              value={kind}
+              style={{ width: 126 }}
+              onChange={setKind}
+              options={options(filters)}
+            />
+            <Input
+              allowClear
+              style={{ width: 260 }}
+              placeholder="股票、原因、行业或席位"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+            />
+          </>
+        )
       }
-      onReset={() => {
-        setMarket("全部市场");
-        setDay("");
-        filter("全部");
-      }}
+      onReset={
+        dashboard
+          ? undefined
+          : () => {
+              setMarket("全部市场");
+              chooseDate("最近披露");
+              setKind("全部");
+              setKeyword("");
+            }
+      }
     >
       <Flex vertical gap={12} className="dragon-research">
         {q.error && <Alert type="error" message={q.error.message} />}
-        {dashboard && !day && (
+        {showQuotes && (
           <Alert
             type="info"
             showIcon
@@ -294,7 +339,7 @@ function Listings({ view, open }: Props) {
                 {signals.length
                   ? signals.map((r) => (
                       <a key={r.symbol} onClick={() => open(r)}>
-                        {r.name || r.symbol} {r.change_pct}%{" "}
+                        {r.name || "名称缺失"} {r.symbol} {r.change_pct}%{" "}
                         {r.quote_at?.slice(11, 16)}
                       </a>
                     ))
@@ -329,8 +374,7 @@ function Listings({ view, open }: Props) {
             data={data}
             rows={rows}
             select={setSelected}
-            filter={filter}
-            date={setDay}
+            date={(date) => chooseDate("指定日期", date)}
           />
         )}
         <Card
@@ -341,11 +385,20 @@ function Listings({ view, open }: Props) {
             shown.length +
             " 条"
           }
-          extra={dashboard && <a href="#/dragon/daily">每日龙虎榜 →</a>}
         >
-          <CollectSelected origin="dragon" symbols={shown.filter(r=>picked.includes(r.day+r.symbol)).map(r=>r.symbol)} clear={()=>setPicked([])}/>
+          <CollectSelected
+            origin="dragon"
+            symbols={shown
+              .filter((r) => picked.includes(r.day + r.symbol))
+              .map((r) => r.symbol)}
+            clear={() => setPicked([])}
+          />
           <Table<Listing>
-            rowSelection={{selectedRowKeys:picked,onChange:keys=>setPicked(keys.map(String))}}
+            key={day + market}
+            rowSelection={{
+              selectedRowKeys: picked,
+              onChange: (keys) => setPicked(keys.map(String)),
+            }}
             size="small"
             loading={q.isLoading}
             rowKey={(r) => r.day + r.symbol}

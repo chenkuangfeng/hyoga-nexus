@@ -9,7 +9,7 @@ type Entry = { day: string; edition: string; settlement: Row[] | null };
 type Report = {
   payload: LabSnapshot & {
     backtest: Row[];
-    selected: { symbol: string; cases: Row[] }[];
+    selected: { stock_label: string; cases: Row[] }[];
     counts: Row;
   };
 };
@@ -86,12 +86,12 @@ export function SampleReport({ lab }: { lab: boolean }) {
               <summary>相似案例</summary>
               <Grid
                 rows={d.selected.flatMap((r) =>
-                  r.cases.map((c) => ({ ...c, target: r.symbol })),
+                  r.cases.map((c) => ({ ...c, target: r.stock_label })),
                 )}
                 fields={{
                   target: "入选股票",
                   day: "相似日期",
-                  symbol: "样本股票",
+                  stock_label: "样本股票",
                   style: "形态",
                   profit: "净收益（%）",
                 }}
@@ -119,7 +119,7 @@ export function SampleReport({ lab }: { lab: boolean }) {
                 fields={{
                   day: "交易日",
                   edition: "版本",
-                  symbol: "股票",
+                  stock_label: "股票",
                   status: "结算状态",
                   profit: "净收益（%）",
                 }}

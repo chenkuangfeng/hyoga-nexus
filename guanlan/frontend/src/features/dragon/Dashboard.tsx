@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "../../api";
 import { Annotation, type Alias } from "./Annotation";
 import { ListPage } from "../shared/ListPage";
+import { InstitutionTable } from "./InstitutionTable";
 import { ProfileTable } from "./ProfileTable";
 import { SearchOutlined } from "@ant-design/icons";
 import { Performance } from "./Performance";
@@ -73,15 +74,24 @@ export function ProfilesPage() {
     </Button>
   );
   const [category, setCategory] = useState("全部类型");
-  const listed = profiles.filter(
-    (r) =>
-      (category === "全部类型" ||
+  const institutions = mode === "机构席位";
+  const hot = mode === "游资席位";
+  const listed = profiles
+    .filter((r) => {
+      if (hot)
+        return (
+          /^游资[：:]\s*\S/.test(r.label ?? "") && !r.name.includes("股通专用")
+        );
+      if (mode === "我的关注") return favorites.includes(r.code);
+      return (
+        category === "全部类型" ||
         (category.endsWith("标注")
           ? r.label?.includes(category.slice(0, 2))
-          : r.name?.includes(category))) &&
-      (mode === "全部席位" || favorites.includes(r.code)) &&
-      [r.name, r.label, r.code].join(" ").includes(search.trim()),
-  );
+          : r.name?.includes(category))
+      );
+    })
+    .map((r, i) => ({ ...r, rank: i + 1 }))
+    .filter((r) => [r.name, r.label, r.code].join(" ").includes(search.trim()));
   const active = profiles.find((r) => r.code === code);
   const current = active?.code;
   const aliases = useQuery({
@@ -152,7 +162,7 @@ export function ProfilesPage() {
           title: "证券",
           render: (_, r) => (
             <Button type="link" onClick={() => setEntry(r)}>
-              {r.symbol}
+              {r.stock_name || "名称缺失"} {r.symbol}
             </Button>
           ),
         },
@@ -198,7 +208,10 @@ export function ProfilesPage() {
             onPick={(p) => setRows(matches.filter((r) => r.day === p.label))}
           />
         </Card>
-        {chart("个股资金博弈", (r) => r.symbol)}
+        {chart(
+          "个股资金博弈",
+          (r) => (r.stock_name || "名称缺失") + " " + r.symbol,
+        )}
         <Card size="small" title="上榜原因 · 按股票去重">
           <Bars
             points={[...new Set(matches.flatMap((r) => r.reasons))]
@@ -272,8 +285,17 @@ export function ProfilesPage() {
       title="席位分析"
       tabs={{
         activeKey: mode,
-        onChange: modeChange,
-        items: ["全部席位", "我的关注"].map((key) => ({ key, label: key })),
+        onChange: (next) => {
+          modeChange(next);
+          setSearch("");
+          setCategory("全部类型");
+          setCode(undefined);
+          setRows(undefined);
+        },
+        items: ["全部席位", "机构席位", "游资席位", "我的关注"].map((key) => ({
+          key,
+          label: key,
+        })),
       }}
       filters={
         <>
@@ -281,8 +303,10 @@ export function ProfilesPage() {
             className="gl-list-search"
             prefix={<SearchOutlined />}
             allowClear
-            aria-label="搜索席位"
-            placeholder="搜索网名、营业部或席位代码"
+            aria-label={institutions ? "搜索股票" : "搜索席位"}
+            placeholder={
+              institutions ? "搜索股票名称或代码" : "搜索网名、营业部或席位代码"
+            }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -299,19 +323,21 @@ export function ProfilesPage() {
               label: ["沪市 SH", "深市 SZ", "北交所 BJ"][i],
             }))}
           />
-          <Select
-            aria-label="席位类型"
-            style={{ width: 116 }}
-            value={category}
-            onChange={setCategory}
-            options={[
-              "全部类型",
-              "营业部",
-              "股通专用",
-              "游资标注",
-              "量化标注",
-            ].map((value) => ({ value, label: value }))}
-          />
+          {mode === "全部席位" && (
+            <Select
+              aria-label="席位类型"
+              style={{ width: 116 }}
+              value={category}
+              onChange={setCategory}
+              options={[
+                "全部类型",
+                "营业部",
+                "股通专用",
+                "游资标注",
+                "量化标注",
+              ].map((value) => ({ value, label: value }))}
+            />
+          )}
           <DatePicker
             aria-label="截至日期"
             placeholder="最新交易日"
@@ -366,31 +392,59 @@ export function ProfilesPage() {
           }
         />
       )}
-      <ProfileTable
-        key={JSON.stringify([mode, search, market, window, day])}
-        profiles={listed}
-        loading={query.isFetching}
-        range={
-          data?.start && data.day ? (
-            <span
-              title={
-                "读取于 " + new Date(query.dataUpdatedAt).toLocaleTimeString()
-              }
+      {hot && (
+        <Alert
+          type="info"
+          showIcon
+          message="仅列有效期内标注为「游资：网名」的席位。可在全部席位打开营业部，填写网名、来源和有效期。同名不同代码独立排名，标注不证明交易人身份。"
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                modeChange("全部席位");
+                setSearch("");
+              }}
             >
-              {data.start} 至 {data.day}
-            </span>
-          ) : null
-        }
-        select={(value) => {
-          setSide("全部");
-          setCode(value);
-        }}
-        follow={star}
-        refresh={() => {
-          setRows(undefined);
-          void query.refetch();
-        }}
-      />
+              去标注
+            </Button>
+          }
+        />
+      )}
+      {institutions ? (
+        <InstitutionTable
+          rows={data?.institutions ?? []}
+          days={data?.days ?? 0}
+          search={search}
+          loading={query.isFetching}
+          refresh={() => void query.refetch()}
+        />
+      ) : (
+        <ProfileTable
+          key={JSON.stringify([mode, search, market, window, day])}
+          profiles={listed}
+          loading={query.isFetching}
+          range={
+            data?.start && data.day ? (
+              <span
+                title={
+                  "读取于 " + new Date(query.dataUpdatedAt).toLocaleTimeString()
+                }
+              >
+                {data.start} 至 {data.day}
+              </span>
+            ) : null
+          }
+          select={(value) => {
+            setSide("全部");
+            setCode(value);
+          }}
+          follow={star}
+          refresh={() => {
+            setRows(undefined);
+            void query.refetch();
+          }}
+        />
+      )}
       {mode === "我的关注" &&
         favorites
           .filter(

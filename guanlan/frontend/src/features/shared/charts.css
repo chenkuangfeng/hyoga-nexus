@@ -23,7 +23,8 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.gl-bars button:hover,
+.gl-bars button:disabled { cursor: default; }
+.gl-bars button:enabled:hover,
 .gl-bars button:focus-visible {
   background: #729ad619;
 }

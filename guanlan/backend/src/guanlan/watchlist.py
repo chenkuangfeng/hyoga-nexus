@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from .collection import hongkong
 from .collection.catalog import FEEDS, OWNER
 from .collection.tables import table_columns, table_name
+from .market.names import security_names as _latest_collected_names
 from .market.windows import ZONE
 from .service import audit, daily_symbols
 
@@ -127,17 +128,6 @@ def _serialize_val(val):
     if isinstance(val, (date, datetime)):
         return val.isoformat()
     return val
-
-
-def _latest_collected_names(db: Connection, symbols: list[str]) -> dict[str, str]:
-    """从独立表 security_master 补全证券名称。"""
-    if not symbols:
-        return {}
-    rows = db.execute(
-        """SELECT symbol, name FROM security_directory WHERE symbol = ANY(%s)""",
-        (symbols,),
-    ).fetchall()
-    return {r["symbol"]: r["name"] for r in rows if r["name"]}
 
 
 def list_watchlist(db: Connection) -> dict:

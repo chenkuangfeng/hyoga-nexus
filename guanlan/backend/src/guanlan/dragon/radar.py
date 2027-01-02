@@ -196,6 +196,7 @@ def snapshot(db, markets, end: date, latest: bool):
             picks.append(
                 dict(
                     symbol=item["symbol"],
+                    name=names.get(item["symbol"]),
                     score=item.get("score"),
                     edition=report["edition"],
                 )

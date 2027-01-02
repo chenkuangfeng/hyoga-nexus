@@ -275,12 +275,24 @@ def test_radar(cfg):
     day = datetime.now(ZONE).date() - timedelta(days=1)
     with cfg.db() as db:
         seed(db, day)
+        db.execute("""INSERT INTO security_master(market,symbol,business_date,provider,identity_key,job_id,name)
+            SELECT 'SH','SH.600001',%s,'csv','fixture',id,'样本甲' FROM job WHERE request_key='dragonfixture'""", (day,))
+        db.execute("""INSERT INTO dragon_report(market,day,edition,payload,settlement)
+            VALUES ('SH',%s,'18:00','{"model":{"name":"样本"},"selected":[{"symbol":"SH.600001","cases":[{"symbol":"SH.600002"}]}]}',
+            '[{"symbol":"SH.600001","status":"未到期"}]')""", (day,))
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
         client.headers["X-Guanlan"] = "1"
         assert client.post("login", json={"password": "test-password"}).is_success
         assert client.get("dragon?market=SH").json()["latest"] == str(day)
         result = client.get("dragon/radar").json()
         assert result["day"] == str(day)
+        assert result["picks"][0]["name"] == result["rows"][0]["name"] == "样本甲"
+        entry = client.get("dragon?market=SH").json()["rows"][0]
+        assert entry["settlement"][0]["stock_label"] == "样本甲 SH.600001"
+        report = client.get(f"dragon/report?market=SH&day={day}&edition=18:00").json()
+        pick = report["payload"]["selected"][0]
+        assert pick["stock_label"] == "样本甲 SH.600001"
+        assert pick["cases"][0]["stock_label"] == "名称缺失 SH.600002"
         assert len(result["rows"]) == 20
         last = result["rows"][-1]
         assert last["hits"] == 20 and last["repeat"] == ["A", "B"]
@@ -299,3 +311,17 @@ def test_radar_totals():
     assert summarize([sale, sale, multi])["net"] == -100
     assert summarize([multi])["net"] is None
     assert summarize([sale, dict(sale, net=5)])["window"] == "金额冲突"
+
+
+def test_anonymous_institution_days():
+    """同日多条买榜不重复，买卖同日只记一个活跃日。"""
+    from guanlan.overview.seats import institution_stocks
+
+    day = datetime.now(ZONE).date()
+    row = dict(name="机构专用", symbol="SH.600001", day=day, window="单日",
+               conflict=False, details=[{"side": "buy"}])
+    rows = [row, row, dict(row, details=[{"side": "sell"}]),
+            dict(row, day=day - timedelta(days=1)), dict(row, symbol="SH.600002", window="区间")]
+    assert institution_stocks(rows, {"SH.600001": "样本甲"}) == [
+        dict(name="样本甲", symbol="SH.600001", day=day, active=2, buy_days=2, sell_days=1)
+    ]

@@ -34,7 +34,7 @@ export type Radar = {
   day: string;
   coverage: Record<string, { days: number; count: number }>;
   rows: Listing[];
-  picks: { symbol: string; score: number | null; edition: string }[];
+  picks: { name?: string | null; symbol: string; score: number | null; edition: string }[];
 };
 export const money = (n: number | null) =>
   n == null
@@ -45,7 +45,7 @@ export const money = (n: number | null) =>
 export const pct = (n: number | null) =>
   n == null ? "—" : (n * 100).toFixed(2) + "%";
 export const label = (r: Listing) =>
-  [r.name, r.symbol].filter(Boolean).join(" ");
+  [r.name || "名称缺失", r.symbol].filter(Boolean).join(" ");
 /** 仅对明确披露的单日净额求和。 */
 export function net(rows: Listing[]) {
   const known = rows.filter((r) => r.net != null);

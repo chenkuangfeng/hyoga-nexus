@@ -3,7 +3,25 @@
 from collections import defaultdict
 from datetime import date
 
+from ..market.names import security_names
 from ..review.seats import disclosures, is_interval, performance
+
+
+def institution_stocks(seats, names):
+    """匿名机构仅统计单日榜出现天数，买卖榜分别去重，不能跨行拼接金额。"""
+    grouped = defaultdict(lambda: {"buy": set(), "sell": set()})
+    for row in seats:
+        if row["window"] != "单日" or "机构专用" not in row["name"] or row["conflict"]:
+            continue
+        for detail in row["details"]:
+            if detail["side"] in ("buy", "sell"):
+                grouped[row["symbol"]][detail["side"]].add(row["day"])
+    result = []
+    for symbol, sides in grouped.items():
+        dates = sides["buy"] | sides["sell"]
+        result.append(dict(symbol=symbol, name=names.get(symbol), day=max(dates),
+                           active=len(dates), buy_days=len(sides["buy"]), sell_days=len(sides["sell"])))
+    return sorted(result, key=lambda r: (-r["active"], -r["day"].toordinal(), r["symbol"]))
 
 
 def profiles(records, days):
@@ -45,8 +63,17 @@ def profiles(records, days):
         score = round(
             50 * active / days + 30 * min(stocks / 10, 1) + 20 * min(len(rows) / 20, 1)
         )
+        recent = {}
+        for row in sorted(rows, key=lambda r: r["day"], reverse=True):
+            recent.setdefault(row["symbol"], {
+                "symbol": row["symbol"], "name": row.get("stock_name"), "day": row["day"],
+                "net": row["net"],
+            })
+            if len(recent) == 3:
+                break
         result.append(
             {
+                "recent": list(recent.values()),
                 "code": code,
                 "name": last["name"],
                 "label": last["label"],
@@ -62,7 +89,7 @@ def profiles(records, days):
                 "score": score,
             }
         )
-    return sorted(result, key=lambda r: (-r["score"], r["code"]))
+    return sorted(result, key=lambda r: (-r["score"], -r["active"], -r["stocks"], r["code"]))
 
 
 def snapshot(source, start, requested=None, *, with_performance=False):
@@ -85,6 +112,7 @@ def snapshot(source, start, requested=None, *, with_performance=False):
         (source.day, start),
     ):
         labels[alias["code"]].append(alias)
+    names = security_names(source.db, list({r["security_id"] for r in events}))
     pool_rows = source.classified_pools(start=start)
     sectors = {
         (r["business_date"], r["security_id"]): r["industry"]
@@ -139,7 +167,7 @@ def snapshot(source, start, requested=None, *, with_performance=False):
                 },
                 label=alias.get("label"),
                 evidence=alias.get("evidence"),
-                stock_name=((item.get("extra") or {}).get("raw_pool") or {}).get(
+                stock_name=names.get(row["symbol"]) or ((item.get("extra") or {}).get("raw_pool") or {}).get(
                     "name"
                 ),
                 theme=item.get("theme"),
@@ -169,6 +197,7 @@ def snapshot(source, start, requested=None, *, with_performance=False):
             item["label"] = current.get("label")
             item["performance"] = performance(groups[code], days, bars, positions)
         return {
+            "institutions": institution_stocks(seats, names),
             "profiles": items,
             "seats": result,
             "partial": partial,
@@ -191,7 +220,7 @@ def snapshot(source, start, requested=None, *, with_performance=False):
         stocks[symbol] = {
             "symbol": symbol,
             "industry": sectors.get((selected, symbol)),
-            "name": ((item.get("extra") or {}).get("raw_pool") or {}).get("name"),
+            "name": names.get(symbol) or ((item.get("extra") or {}).get("raw_pool") or {}).get("name"),
         }
         if (
             not is_interval(event, event["reason"])

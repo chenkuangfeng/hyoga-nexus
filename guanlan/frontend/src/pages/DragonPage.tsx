@@ -56,7 +56,7 @@ const measures = {
   risk: "亏损≥5%（%）",
 };
 const settled = {
-  symbol: "股票",
+  stock_label: "股票",
   status: "结算状态",
   gap: "开盘涨幅（%）",
   profit: "净收益（%）",
@@ -115,7 +115,7 @@ function Report({
       <Grid
         rows={d.selected}
         fields={{
-          symbol: "股票",
+          stock_label: "股票",
           theme: "题材 / 行业",
           style: "形态",
           buyers: "净买席位",
@@ -149,7 +149,7 @@ function Report({
               rows={x.cases}
               fields={{
                 day: "相似日期",
-                symbol: "股票",
+                stock_label: "股票",
                 style: "形态",
                 gap: "开盘涨幅（%）",
                 profit: "净收益（%）",

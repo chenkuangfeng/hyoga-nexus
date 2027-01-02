@@ -89,11 +89,8 @@ const MENU_GROUPS:MenuGroupDef[]=[
  {key:"/selection",title:"智能选股",icon:<FilterOutlined/>}]},
  {path:"/radar",name:"龙虎榜研究",icon:<FundOutlined/>,children:[
  {key:"/dragon/overview",title:"龙虎榜总览",icon:<FundOutlined/>},
- {key:"/dragon/daily",title:"每日龙虎榜",icon:<FundOutlined/>},
  {key:"/hot-money/profiles",title:"席位分析",icon:<FundOutlined/>},
- {key:"/dragon/tracking",title:"个股追踪",icon:<FundOutlined/>},
- {key:"/dragon/picks",title:"量化精选",icon:<FundOutlined/>},
- {key:"/dragon/review",title:"推荐复盘",icon:<FundOutlined/>}]},
+ {key:"/dragon/tracking",title:"龙虎榜跟踪",icon:<FundOutlined/>}]},
  {path:"/lab",name:"量化研究",icon:<FundOutlined/>,children:Object.entries(modules).map(([key,title])=>({key:key==="home"?"/quant":`/quant/${key}` as const,title,icon:<FundOutlined/>}))},
   {
     path: "/collection",
@@ -153,10 +150,16 @@ const HOME_TAB: WorkspaceTab = {
 
 const TABS_STORAGE_KEY = "guanlan:open-tabs:v1";
 
+function dragonTabFromHash() {
+  const route = window.location.hash;
+  return route === "#/dragon/picks" ? "picks" : route === "#/dragon/review" ? "review" : "tracking";
+}
+
 function parseHashKey(): TabKey | null {
   if (typeof window === "undefined") return null;
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-  if(["/dragon","/hot-money"].includes(raw))return "/dragon/overview";
+  if(["/dragon","/hot-money","/dragon/daily"].includes(raw))return "/dragon/overview";
+  if (["/dragon/picks", "/dragon/review"].includes(raw)) return "/dragon/tracking";
   if(raw==="/market"||raw==="/analysis")return HOME_TAB.key;
   const leaf=STATIC_MENUS.find(m=>m.key===raw)
   if(leaf)return leaf.key
@@ -235,6 +238,7 @@ function WorkspaceShell({
 }) {
   const initialTabState = useMemo(() => loadInitialTabs(), []);
   const [tabs, setTabs] = useState<WorkspaceTab[]>(initialTabState.tabs);
+  const [dragonTab, setDragonTab] = useState(() => dragonTabFromHash());
   const [activeKey, setActiveKey] = useState<TabKey>(initialTabState.activeKey);
   const [openKeys, setOpenKeys] = useState<string[]>(DEFAULT_OPEN_KEYS);
   const [collapsed, setCollapsed] = useState(false);
@@ -262,11 +266,11 @@ function WorkspaceShell({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const targetHash = `#${activeKey}`;
+    const targetHash = activeKey === "/dragon/tracking" ? "#/dragon/" + dragonTab : `#${activeKey}`;
     if (window.location.hash !== targetHash) {
       window.history.replaceState(null, "", targetHash);
     }
-  }, [activeKey]);
+  }, [activeKey, dragonTab]);
 
   const openStaticTab = useCallback((key: StaticTabKey) => {
     const def = STATIC_MENUS.find((m) => m.key === key);
@@ -365,6 +369,7 @@ function WorkspaceShell({
     const onHashChange = () => {
       const hashKey = parseHashKey();
       if (!hashKey) return;
+      if (hashKey === "/dragon/tracking") setDragonTab(dragonTabFromHash());
       const staticDef = STATIC_MENUS.find((m) => m.key === hashKey);
       if (staticDef) {
         openStaticTab(staticDef.key);
@@ -663,7 +668,7 @@ function WorkspaceShell({
 
           {tabs.some(t=>t.key==="/overview")&&<div hidden={activeKey!=="/overview"}><Overview active={activeKey==="/overview"}/></div>}
           {activeKey==="/picks"&&<Picks/>}
-          {activeKey.startsWith("/dragon/")&&<ResearchPage key={activeKey} view={activeKey.split("/")[2]} open={openStockTab}/>}
+          {activeKey.startsWith("/dragon/")&&<ResearchPage key={activeKey} view={activeKey === "/dragon/tracking" ? dragonTab : "overview"} open={openStockTab}/>}
           {activeKey==="/hot-money/profiles"&&<ProfilesPage/>}
           {(activeKey==="/quant"||activeKey.startsWith("/quant/"))&&<QuantPage key={activeKey} page={activeKey.split("/")[2]??"home"}/>}
           {tabs.some((tab) => tab.key === "/reviews") && (

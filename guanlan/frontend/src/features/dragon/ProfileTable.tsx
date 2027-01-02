@@ -6,8 +6,10 @@ import type { Profile } from "../overview/data";
 import { ListSummary } from "../shared/ListPage";
 import { fiveDay, percent } from "./Performance";
 
+type RankedProfile = Profile & { rank: number };
+
 type Props = {
-  profiles: Profile[];
+  profiles: RankedProfile[];
   loading: boolean;
   range: ReactNode;
   select: (code: string) => void;
@@ -26,7 +28,7 @@ export function ProfileTable({
 }: Props) {
   const { token } = theme.useToken();
   return (
-    <ProTable<Profile>
+    <ProTable<RankedProfile>
       cardProps={false}
       search={false}
       headerTitle={
@@ -52,7 +54,14 @@ export function ProfileTable({
       })}
       columns={[
         {
-          title: "游资网名",
+          title: "活跃排名",
+          dataIndex: "rank",
+          width: 88,
+          tooltip:
+            "当前分组按活跃分降序，同分依次比较活跃日、覆盖股票数和代码。搜索保留原排名。",
+        },
+        {
+          title: "席位别名",
           key: "label",
           fixed: "left",
           width: 124,
@@ -82,6 +91,36 @@ export function ProfileTable({
             "满分 100。活跃日占比计 50 分，覆盖 10 只股票得满 30 分，20 条记录得满 20 分，均按比例计分。仅代表披露活跃程度。",
           sorter: (a, b) => a.score - b.score,
           render: (_, r) => <strong>{r.score}</strong>,
+        },
+        {
+          title: "最近参与股票",
+          key: "recent",
+          width: 268,
+          tooltip:
+            "按日期倒序，每股保留最近一次，最多三只。方向按单日披露净额判断。",
+          render: (_, r) =>
+            r.recent?.length
+              ? r.recent.map((stock) => (
+                  <div key={stock.symbol}>
+                    <Typography.Text type="secondary">
+                      {stock.day.slice(5)}{" "}
+                    </Typography.Text>
+                    <a
+                      href={"#/market/" + stock.symbol}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {stock.name || "名称缺失"} {stock.symbol}
+                    </a>{" "}
+                    {stock.net == null
+                      ? "—"
+                      : stock.net > 0
+                        ? "净买"
+                        : stock.net < 0
+                          ? "净卖"
+                          : "持平"}
+                  </div>
+                ))
+              : "—",
         },
         {
           title: "所属营业部",
@@ -117,7 +156,7 @@ export function ProfileTable({
           ),
         },
         {
-          title: "游资风格",
+          title: "交易风格",
           key: "styles",
           render: (_, r) => (
             <>

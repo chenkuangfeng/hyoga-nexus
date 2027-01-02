@@ -42,7 +42,7 @@ export function Annotation({
       onFinish={(v) => save.mutate(v)}
     >
       <Form.Item name="label" label="研究别名" rules={[{ required: true }]}>
-        <Input maxLength={60} />
+        <Input placeholder="游资：网名 或其他别名" maxLength={60} />
       </Form.Item>
       <Form.Item name="evidence" label="依据" rules={[{ required: true }]}>
         <Input maxLength={300} />

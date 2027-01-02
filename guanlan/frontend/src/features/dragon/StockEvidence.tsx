@@ -19,7 +19,7 @@ export const amount = (v: number | null) =>
 const direction = (v: number | null) =>
   v == null ? "金额不全" : v > 0 ? "净买" : v < 0 ? "净卖" : "持平";
 const stock = (r: RecordSeat) =>
-  [r.stock_name, r.symbol].filter(Boolean).join(" ");
+  [r.stock_name || "名称缺失", r.symbol].filter(Boolean).join(" ");
 
 /** 以每只股票最后一次可核验净买为观察起点，仅跟踪同代码、同证券的后续单日榜。 */
 function follow(rows: RecordSeat[], entry: RecordSeat) {
@@ -149,7 +149,7 @@ export function StockEvidence({
     <Card
       className="stock-evidence"
       title={
-        "席位与资金结构 · " + (name || entry.stock_name || "") + " " + symbol
+        "席位与资金结构 · " + (name || entry.stock_name || "名称缺失") + " " + symbol
       }
     >
       <Flex vertical gap={14}>

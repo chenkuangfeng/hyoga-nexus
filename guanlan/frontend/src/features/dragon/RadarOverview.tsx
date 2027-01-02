@@ -7,13 +7,11 @@ export function RadarOverview({
   data,
   rows,
   select,
-  filter,
   date,
 }: {
   data: Radar;
   rows: Listing[];
   select: (r: Listing) => void;
-  filter: (v: string) => void;
   date: (v: string) => void;
 }) {
   const days = [...new Set(data.rows.map((r) => r.day))].sort().slice(-5);
@@ -34,18 +32,16 @@ export function RadarOverview({
     <>
       <div className="dragon-metrics">
         {[
-          ["上榜股票", rows.length, "全部"],
-          ["单日净额", money(net(rows)), "全部"],
-          ["净买入", rows.filter((r) => (r.net ?? 0) > 0).length, "净买入"],
-          ["净卖出", rows.filter((r) => (r.net ?? 0) < 0).length, "净卖出"],
-          ["重复上榜", rows.filter((r) => r.hits > 1).length, "重复上榜"],
-          ["关注命中", alerts.length, "关注命中"],
-        ].map(([title, value, key]) => (
+          ["上榜股票", rows.length],
+          ["单日净额", money(net(rows))],
+          ["净买入", rows.filter((r) => (r.net ?? 0) > 0).length],
+          ["净卖出", rows.filter((r) => (r.net ?? 0) < 0).length],
+          ["重复上榜", rows.filter((r) => r.hits > 1).length],
+          ["关注命中", alerts.length],
+        ].map(([title, value]) => (
           <Card key={title} size="small">
-            <button onClick={() => filter(String(key))}>
-              <Typography.Text type="secondary">{title}</Typography.Text>
-              <strong>{value}</strong>
-            </button>
+            <Typography.Text type="secondary">{title}</Typography.Text>
+            <strong>{value}</strong>
           </Card>
         ))}
       </div>
@@ -70,7 +66,6 @@ export function RadarOverview({
               .slice(0, 5)
               .map(([label, value]) => ({ label, value }))}
             unit="只"
-            onPick={(p) => filter(p.label)}
           />
         </Card>
         <Card size="small" title="有代码席位 · 净额前五">
@@ -85,7 +80,6 @@ export function RadarOverview({
                 link,
                 value: s.value / 1e4,
               }))}
-            onPick={(p) => filter(p.link!)}
           />
         </Card>
       </div>
@@ -98,6 +92,9 @@ export function RadarOverview({
           {data.picks.length ? (
             data.picks.map((p) => (
               <Tag key={p.symbol}>
+                {p.name ||
+                  rows.find((r) => r.symbol === p.symbol)?.name ||
+                  "名称缺失"}{" "}
                 {p.symbol} · {p.score ?? "—"} 分 · {p.edition}
               </Tag>
             ))
