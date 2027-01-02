@@ -3,11 +3,13 @@ import { seatType, seatTypes } from "./seatType";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "../../api";
 import { Annotation, type Alias } from "./Annotation";
-import { ListPage } from "../shared/ListPage";
+import { FilterBar, PageFrame } from "../shared/PageFrame";
+import { ListSummary } from "../shared/ListPage";
+import { SeatBoard } from "./SeatBoard";
 import { InstitutionTable } from "./InstitutionTable";
 import { ProfileTable } from "./ProfileTable";
-import { SearchOutlined } from "@ant-design/icons";
-import { Performance } from "./Performance";
+import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { Performance, fiveDay } from "./Performance";
 import { useEffect, useState } from "react";
 import dayjs from "dayjs";
 import {
@@ -17,6 +19,8 @@ import {
   Drawer,
   DatePicker,
   Flex,
+  Grid,
+  Empty,
   Input,
   Select,
   Segmented,
@@ -31,6 +35,8 @@ import { returning, clearReturn, visitStock } from "../stock/origin";
 import { amount, RecentBuys } from "./StockEvidence";
 /** 单一席位分析入口，切换市场时清空上一个市场的选中席位。 */
 export function ProfilesPage() {
+  const wide = Grid.useBreakpoint().lg;
+  const [expanded, setExpanded] = useState(!!returning?.code);
   const [market, setMarket] = useState(returning?.market ?? "SH");
   useEffect(clearReturn, []);
   const [day, onDay] = useState(returning?.end ?? ""),
@@ -79,6 +85,7 @@ export function ProfilesPage() {
       {favorites.includes(key) ? "取消关注" : "+ 关注"}
     </Button>
   );
+  const [rateOrder, setRateOrder] = useState<"ascend" | "descend" | null>(null);
   const [category, setCategory] = useState("全部类型");
   const institutions = mode === "机构席位";
   const hot = mode === "游资席位";
@@ -98,18 +105,26 @@ export function ProfilesPage() {
     )
     .map((r, i) => ({ ...r, rank: i + 1 }))
     .filter((r) => [r.name, r.label, r.code].join(" ").includes(search.trim()));
-  const active = profiles.find((r) => r.code === code);
+  if (rateOrder)
+    listed.sort((a, b) => {
+      const x = fiveDay(a)?.positive,
+        y = fiveDay(b)?.positive;
+      if (x == null || y == null) return Number(x == null) - Number(y == null);
+      return rateOrder === "ascend" ? x - y : y - x;
+    });
+  const active = listed.find((r) => r.code === code) ?? listed[0];
   const current = active?.code;
   const aliases = useQuery({
     queryKey: ["dragon", "aliases", stamp],
-    enabled: !!stamp && !!code,
+    enabled: !!stamp && !!current && expanded,
     queryFn: () =>
       request<Record<string, Alias>>("dragon/aliases?day=" + stamp),
   });
   const history = [...all, ...(data?.partial ?? [])]
-    .filter((r) => r.code === code)
+    .filter((r) => r.code === current)
     .sort((a, b) => a.day.localeCompare(b.day));
   const changeDay = (v: string) => {
+    setExpanded(false);
     onDay(v);
     setRows(undefined);
     setCode(undefined);
@@ -237,7 +252,7 @@ export function ProfilesPage() {
           />
         </Card>
       </div>
-      {code && (
+      {current && (
         <>
           <Card size="small" title="涨停样本统计" extra={current}>
             <Flex wrap gap={10}>
@@ -286,14 +301,26 @@ export function ProfilesPage() {
       </Card>
     </>
   );
+  const board = active && (
+    <SeatBoard
+      profile={active}
+      history={history}
+      matches={matches}
+      inspect={wide ? () => setExpanded(true) : undefined}
+      drill={setRows}
+      open={setEntry}
+    />
+  );
   return (
-    <ListPage
+    <PageFrame
+      className="gl-list-page"
       title="席位分析"
       actions={recognition.button}
       tabs={{
         activeKey: mode,
         onChange: (next) => {
           modeChange(next);
+          setRateOrder(null);
           setSearch("");
           setCategory("全部类型");
           setCode(undefined);
@@ -303,76 +330,6 @@ export function ProfilesPage() {
           key,
           label: key,
         })),
-      }}
-      filters={
-        <>
-          <Input
-            className="gl-list-search"
-            prefix={<SearchOutlined />}
-            allowClear
-            aria-label={institutions ? "搜索股票或席位" : "搜索席位"}
-            placeholder={
-              institutions
-                ? "搜索股票或机构席位"
-                : "搜索游资名、营业部或席位代码"
-            }
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <Select
-            aria-label="市场"
-            className="gl-list-market"
-            value={market}
-            onChange={(value) => {
-              setMarket(value);
-              changeDay(day);
-            }}
-            options={["SH", "SZ", "BJ"].map((value, i) => ({
-              value,
-              label: ["沪市 SH", "深市 SZ", "北交所 BJ"][i],
-            }))}
-          />
-          {mode === "全部席位" && (
-            <Select
-              aria-label="席位类型"
-              style={{ width: 116 }}
-              value={category}
-              onChange={setCategory}
-              options={["全部类型", ...seatTypes].map((value) => ({
-                value,
-                label: value,
-              }))}
-            />
-          )}
-          <DatePicker
-            aria-label="截至日期"
-            placeholder="最新交易日"
-            format="YYYY-MM-DD"
-            style={{ width: 154 }}
-            value={day ? dayjs(day) : null}
-            onChange={(value) => changeDay(value?.format("YYYY-MM-DD") ?? "")}
-          />
-          <Select
-            aria-label="统计窗口"
-            style={{ width: 116 }}
-            value={window}
-            onChange={(value) => {
-              setWindow(value);
-              setRows(undefined);
-            }}
-            options={[5, 20, 60, 120, 250].map((value) => ({
-              label: "近 " + value + " 日",
-              value,
-            }))}
-          />
-        </>
-      }
-      onReset={() => {
-        setCategory("全部类型");
-        setSearch("");
-        setMarket("SH");
-        setWindow(20);
-        changeDay("");
       }}
     >
       {recognition.feedback}
@@ -417,6 +374,146 @@ export function ProfilesPage() {
           }
         />
       )}
+      <div className="seat-layout">
+        <section className="seat-directory" aria-label="席位目录">
+          <FilterBar
+            label="席位分析筛选"
+            onReset={() => {
+              setRateOrder(null);
+              setCategory("全部类型");
+              setSearch("");
+              setMarket("SH");
+              setWindow(20);
+              changeDay("");
+            }}
+          >
+            <Select
+              aria-label="市场"
+              className="gl-list-market"
+              value={market}
+              onChange={(value) => {
+                setMarket(value);
+                changeDay(day);
+              }}
+              options={["SH", "SZ", "BJ"].map((value, i) => ({
+                value,
+                label: ["沪市 SH", "深市 SZ", "北交所 BJ"][i],
+              }))}
+            />
+            <DatePicker
+              aria-label="截至日期"
+              placeholder="最新交易日"
+              format="YYYY-MM-DD"
+
+              value={day ? dayjs(day) : null}
+              onChange={(value) => changeDay(value?.format("YYYY-MM-DD") ?? "")}
+            />
+            <Select
+              aria-label="统计窗口"
+
+              value={window}
+              onChange={(value) => {
+                setWindow(value);
+                setRows(undefined);
+              }}
+              options={[5, 20, 60, 120, 250].map((value) => ({
+                label: "近 " + value + " 日",
+                value,
+              }))}
+            />
+            <Input
+              className="gl-list-search"
+              prefix={<SearchOutlined />}
+              title={
+                institutions
+                  ? "搜索股票或机构席位"
+                  : "搜索游资名、营业部或席位代码"
+              }
+              allowClear
+              aria-label={institutions ? "搜索股票或席位" : "搜索席位"}
+              placeholder={
+                institutions
+                  ? "搜索股票或机构席位"
+                  : "搜索游资名、营业部或席位代码"
+              }
+              value={search}
+              onChange={(e) => {
+                setCode(undefined);
+                setSearch(e.target.value);
+              }}
+            />
+            {mode === "全部席位" && (
+              <Select
+                aria-label="席位类型"
+
+                value={category}
+                onChange={(v) => {
+                  setCode(undefined);
+                  setCategory(v);
+                }}
+                options={["全部类型", ...seatTypes].map((value) => ({
+                  value,
+                  label: value,
+                }))}
+              />
+            )}
+          </FilterBar>
+          <Flex
+            align="center"
+            justify="space-between"
+            style={{ margin: "8px 0" }}
+          >
+            <ListSummary count={listed.length} unit="个席位">
+              {data?.start && data.day ? data.start + " 至 " + data.day : null}
+            </ListSummary>
+            <Button
+              type="text"
+              icon={<ReloadOutlined />}
+              aria-label="刷新席位"
+              loading={query.isFetching}
+              onClick={() => {
+                setRows(undefined);
+                void query.refetch();
+              }}
+            />
+          </Flex>
+          <ProfileTable
+            profiles={listed}
+            rateOrder={rateOrder}
+            onSort={(order) => {
+              setRateOrder(order);
+              setCode(undefined);
+              setRows(undefined);
+            }}
+            loading={query.isFetching}
+            current={current}
+            select={(value, preview = true) => {
+              setSide("全部");
+              setCode(value);
+              setRows(undefined);
+              setExpanded(!wide && preview);
+            }}
+            follow={star}
+          />
+          {mode === "我的关注" &&
+            favorites
+              .filter(
+                (k) =>
+                  !profiles.some((r) => r.code === k) && k.includes(search),
+              )
+              .map((k) => (
+                <p key={k}>
+                  {k} · 窗口无单日样本 {star(k)}
+                </p>
+              ))}
+        </section>
+        {wide &&
+          (board ?? (
+            <Card loading={query.isFetching}>
+              <Empty description="暂无匹配的席位" />
+            </Card>
+          ))}
+      </div>
       {institutions && (
         <InstitutionTable
           rows={data?.institutions ?? []}
@@ -426,56 +523,20 @@ export function ProfilesPage() {
           refresh={() => void query.refetch()}
         />
       )}
-      {(!institutions || listed.length > 0) && (
-        <ProfileTable
-          key={JSON.stringify([mode, category, search, market, window, day])}
-          profiles={listed}
-          loading={query.isFetching}
-          range={
-            data?.start && data.day ? (
-              <span
-                title={
-                  "读取于 " + new Date(query.dataUpdatedAt).toLocaleTimeString()
-                }
-              >
-                {data.start} 至 {data.day}
-              </span>
-            ) : null
-          }
-          select={(value) => {
-            setSide("全部");
-            setCode(value);
-          }}
-          follow={star}
-          refresh={() => {
-            setRows(undefined);
-            void query.refetch();
-          }}
-        />
-      )}
-      {mode === "我的关注" &&
-        favorites
-          .filter(
-            (k) => !profiles.some((r) => r.code === k) && k.includes(search),
-          )
-          .map((k) => (
-            <p key={k}>
-              {k} · 窗口无单日样本 {star(k)}
-            </p>
-          ))}
       <Drawer
         width="min(910px, 100vw)"
-        open={!!code}
+        open={expanded && !!current}
         title={
           active
             ? [active.label || "待标注", active.name, active.code].join(" · ")
             : code
         }
-        onClose={() => setCode(undefined)}
-        extra={code && star(code)}
+        onClose={() => setExpanded(false)}
+        extra={current && star(current)}
       >
         <Flex vertical gap={12}>
-          {code && (
+          {!wide && board}
+          {current && (
             <>
               <Flex gap={8} wrap>
                 <Tag>
@@ -503,13 +564,13 @@ export function ProfilesPage() {
                     {seatType(active?.label, active?.name) === "机构"
                       ? "机构简称"
                       : "游资名"}
-                    与标注依据 · {aliases.data[code]?.label || "添加标注"}
+                    与标注依据 · {aliases.data[current]?.label || "添加标注"}
                   </summary>
                   <Annotation
-                    key={code + stamp + (aliases.data[code]?.label ?? "")}
+                    key={current + stamp + (aliases.data[current]?.label ?? "")}
                     day={stamp}
-                    code={code}
-                    alias={aliases.data[code]}
+                    code={current}
+                    alias={aliases.data[current]}
                     reload={() => {
                       void client.invalidateQueries({ queryKey: ["dragon"] });
                       void client.invalidateQueries({
@@ -540,6 +601,6 @@ export function ProfilesPage() {
       >
         {table(rows ?? [])}
       </Drawer>
-    </ListPage>
+    </PageFrame>
   );
 }

@@ -1,8 +1,212 @@
-.gl-seat-link > span,
-.gl-seat-name {
-  display: inline-block;
-  vertical-align: middle;
-  max-width: 190px;
+.seat-layout {
+  display: grid;
+  grid-template-columns: minmax(388px, 40%) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-top: 12px;
+}
+.seat-directory,
+.seat-board {
+  min-width: 0;
+}
+.seat-directory {
+  container-type: inline-size;
+}
+.seat-directory .gl-list-filters .ant-select {
+  min-width: 104px;
+}
+@container (min-width:374px) {
+  .seat-directory .gl-list-filters {
+    display: grid;
+    grid-template-columns: minmax(106px, 1fr) minmax(136px, 1.3fr) minmax(
+        104px,
+        1fr
+      );
+    padding: 8px;
+    gap: 6px;
+  }
+  .seat-directory .gl-list-filters > * {
+    width: 100%;
+    min-width: 0;
+  }
+  .seat-directory .gl-list-search {
+    grid-column: span 2;
+  }
+  .seat-directory .gl-list-search:has(+ .ant-select) {
+    grid-column: span 1;
+  }
+}
+.seat-title {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.seat-title .seat-name {
+  display: block;
+  padding: 0;
+  height: 23px;
+  min-width: 0;
+  font-weight: 600;
+  text-align: left;
+}
+.seat-name span,
+.seat-sub {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.seat-sub {
+  font-size: 12px;
+  color: var(--gl-muted);
+}
+.seat-selected > td {
+  background: color-mix(in srgb, var(--gl-primary) 9%, transparent) !important;
+}
+.seat-selected > td:first-child {
+  box-shadow: inset 3px 0 var(--gl-primary);
+}
+.seat-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.seat-board .seat-emblem {
+  font-size: 23px;
+  color: var(--gl-primary);
+  background: var(--gl-subtle-bg);
+  padding: 11px;
+  border-radius: 10px;
+}
+.seat-identity {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.seat-numbers {
+  margin: 10px 0;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--gl-subtle-bg);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  row-gap: 10px;
+  text-align: center;
+  color: var(--gl-muted);
+  font-size: 13px;
+}
+.seat-numbers strong {
+  display: block;
+  color: var(--gl-text);
+  font-size: 19px;
+  margin-top: 3px;
+}
+.seat-ratio {
+  display: flex;
+  overflow: hidden;
+  height: 8px;
+  border-radius: 5px;
+  background: var(--gl-border);
+  margin: 9px 0;
+}
+.seat-ratio div {
+  background: var(--in);
+  border-right: 2px solid var(--gl-surface);
+}
+.seat-in {
+  color: var(--in);
+}
+.seat-out {
+  color: var(--out);
+}
+.seat-plot {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+}
+.seat-plot button,
+.seat-trade {
+  background: transparent;
+  color: inherit;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  border-radius: 6px;
+}
+.seat-plot button {
+  flex: 1 0 58px;
+  max-width: 113px;
+  padding: 4px 0;
+  font-size: 12px;
+}
+.seat-plot button:hover,
+.seat-trade:hover {
+  background: var(--gl-subtle-bg);
+}
+.seat-board .ant-card-small > .ant-card-body {
+  padding-block: 9px;
+}
+.seat-bar {
+  display: block;
+  height: clamp(64px, 10vh, 110px);
+  position: relative;
+}
+.seat-bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--gl-border);
+}
+.seat-bar i {
+  position: absolute;
+  left: 30%;
+  width: 40%;
+  border-radius: 4px;
+  background: currentColor;
+}
+.seat-plot strong {
+  display: block;
+  margin: 4px 0;
+}
+.seat-trade {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  grid-template-columns: 50px 1fr auto;
+  text-align: left;
+  gap: 8px;
+  padding: 9px 5px;
+  border-bottom: 1px solid var(--gl-border);
+  font-size: 13px;
+}
+.seat-trade:last-child {
+  border: 0;
+}
+.seat-trade b {
+  color: var(--gl-primary);
+  font-weight: 500;
+}
+.seat-trade span:first-child,
+.seat-plot span:last-child {
+  color: var(--gl-muted);
+}
+@container (max-width:390px) {
+  .seat-numbers {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .seat-trade {
+    grid-template-columns: 40px 1fr auto;
+    font-size: 12px;
+    gap: 4px;
+  }
+}
+@media (max-width: 991px) {
+  .seat-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
