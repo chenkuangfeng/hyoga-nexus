@@ -43,8 +43,11 @@ def enrich_watchlist(db: Connection, items: list[dict], today: date) -> None:
         )
 
     # 与股票信息使用相同的目录交集和逐板块最新日期，避免旧成员残留及港股误配。
+    targets = {s for s in by_symbol if s.startswith(("SH.", "SZ.", "BJ."))}
     for kind, field in (("行业", "industries"), ("概念", "concepts")):
-        rows=relations(db, kind, date.min,today,latest=True,local=True)
+        rows = relations(
+            db, kind, date.min, today, latest=True, local=True, only_symbols=targets
+        )
         for row in rows:
             if row["symbol"] in by_symbol and row["subject"] not in by_symbol[row["symbol"]][field]:
                 by_symbol[row["symbol"]][field].append(row["subject"])

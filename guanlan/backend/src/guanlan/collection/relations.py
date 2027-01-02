@@ -22,14 +22,18 @@ def relations(
     local: bool = False,
     subject: str | None = None,
     stock_code: str | None = None,
+    only_symbols: set[str] | None = None,
 ) -> list[dict]:
     """返回观测日、板块和成员。latest 取截止日快照，否则逐日独立合并。
 
     local 仅供原本按名录读取完整名单的选股和自选使用。反查始终限制到已授权股票。
     先按股票选最新记录再展开概念，防止撤销关系残留。正查按板块选最新整批。
+    only_symbols 只缩小返回范围，空集不查。整板最新日期必须包含非目标成员。
     """
     if kind not in ("行业", "概念"):
         raise ValueError("invalid_input")
+    if only_symbols is not None and not only_symbols:
+        return []
     direct = f"同花顺{kind}成员"
     reverse = f"同花顺个股{kind}"
     full = browse_scope(db, direct, "", start, end, 1)
@@ -37,6 +41,8 @@ def relations(
     directory = browse_scope(db, "同花顺板块目录", "", start, end, 1)
     allowed = None if local else full["subjects"] if full else []
     symbols = stocks["symbols"] if stocks else []
+    if only_symbols is not None:
+        symbols = [s for s in symbols if s in only_symbols]
     if allowed == [] and not symbols:
         return []
     args = {
@@ -53,6 +59,8 @@ def relations(
         "latest": latest,
         "subject": subject,
         "stock": stock_code,
+        "codes": sorted({s[-6:] for s in only_symbols}) if only_symbols else None,
+        "targets": sorted(only_symbols) if only_symbols else None,
     }
     if kind == "行业":
         expand = "SELECT business_date,symbol,sector_l2 AS label, NULL::text AS code FROM picked"
@@ -63,17 +71,22 @@ def relations(
     # latest 时跨日只保留较新的方向。同日冲突不配对代码，未被正查覆盖的成员显式标记。
     return db.execute(
         f"""
-        WITH raw_full AS (
+        WITH raw_full AS NOT MATERIALIZED (
             SELECT business_date,subject,board_code,name,change_pct,
-                   coalesce(stock_code,lpad(record_id,6,'0')) AS stock_code,
-                   max(business_date) OVER (PARTITION BY subject) AS newest
+                   coalesce(stock_code,lpad(record_id,6,'0')) AS stock_code
             FROM {table_name(direct)}
             WHERE market='SH' AND provider='ths' AND business_date BETWEEN %(lo)s AND %(hi)s
               AND (%(allowed)s::text[] IS NULL OR subject=ANY(%(allowed)s::text[]))
               AND (%(subject)s::text IS NULL OR subject=%(subject)s)
               AND (%(at)s::timestamptz IS NULL OR updated_at<=%(at)s)
+        ), board_days AS (
+            -- 即使新批次不再包含任何自选股，也要让旧归属失效。
+            SELECT subject,max(business_date) AS newest
+            FROM raw_full WHERE %(latest)s GROUP BY subject
         ), whole AS (
-            SELECT * FROM raw_full WHERE NOT %(latest)s OR business_date=newest
+            SELECT r.* FROM raw_full r LEFT JOIN board_days d USING(subject)
+            WHERE (NOT %(latest)s OR r.business_date=d.newest)
+              AND (%(codes)s::text[] IS NULL OR r.stock_code=ANY(%(codes)s::text[]))
         ), raw_stock AS (
             SELECT symbol,business_date,{"sector_l2" if kind=="行业" else "extra"},max(business_date) OVER (PARTITION BY symbol) AS newest
             FROM {table_name(reverse)}
@@ -107,11 +120,12 @@ def relations(
         SELECT c.business_date,c.subject,c.board_code,c.stock_code,c.stock_code AS record_id,
                coalesce(c.symbol,a.symbol) AS symbol,coalesce(c.name,a.name) AS name,c.change_pct,c.method
         FROM combined c LEFT JOIN a_share a ON right(a.symbol,6)=c.stock_code
+        LEFT JOIN board_days b ON b.subject=c.subject
         WHERE (%(stock)s::text IS NULL OR c.stock_code=%(stock)s)
+          AND (%(targets)s::text[] IS NULL OR coalesce(c.symbol,a.symbol)=ANY(%(targets)s::text[]))
           AND (NOT %(latest)s OR NOT EXISTS (
               SELECT FROM picked p WHERE right(p.symbol,6)=c.stock_code AND p.business_date>c.business_date))
-          AND (NOT %(latest)s OR NOT EXISTS (
-              SELECT FROM whole w WHERE w.subject=c.subject AND w.business_date>c.business_date))
+          AND (b.newest IS NULL OR b.newest<=c.business_date)
         ORDER BY c.subject,c.stock_code,c.method
     """,
         args,
