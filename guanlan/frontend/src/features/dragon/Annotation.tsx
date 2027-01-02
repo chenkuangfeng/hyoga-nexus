@@ -1,4 +1,5 @@
-import { Form, InputNumber, Input, Button, Tag } from "antd";
+import { seatAlias, seatType } from "./seatType";
+import { Form, Select, InputNumber, Input, Button, Tag } from "antd";
 import { useMutation } from "@tanstack/react-query";
 import { request } from "../../api";
 export type Alias = {
@@ -31,7 +32,8 @@ export function Annotation({
       initialValues={
         alias
           ? {
-              label: alias.label,
+              kind: seatType(alias.label),
+              label: seatAlias(alias.label),
               since: alias.since,
               until_day: alias.until_day,
               evidence: alias.evidence,
@@ -39,10 +41,40 @@ export function Annotation({
             }
           : { since: day, until_day: day, confidence: 50 }
       }
-      onFinish={(v) => save.mutate(v)}
+      onFinish={({ kind, ...v }) =>
+        save.mutate({
+          ...v,
+          label: kind ? kind + "：" + v.label.trim() : v.label.trim(),
+        })
+      }
     >
-      <Form.Item name="label" label="研究别名" rules={[{ required: true }]}>
-        <Input placeholder="游资：网名 或其他别名" maxLength={60} />
+      <Form.Item name="kind" label="类型">
+        <Select
+          aria-label="标注类型"
+          allowClear
+          placeholder="未标注"
+          style={{ width: 110 }}
+          options={["机构", "游资"].map((value) => ({ value, label: value }))}
+        />
+      </Form.Item>
+      <Form.Item
+        name="label"
+        label="研究别名"
+        dependencies={["kind"]}
+        rules={[
+          { required: true, whitespace: true },
+          ({ getFieldValue }) => ({
+            validator(_, value) {
+              if (/^(机构|游资)[：:]/.test(value?.trim()))
+                return Promise.reject(new Error("请在类型中选择机构或游资"));
+              if (getFieldValue("kind") && value?.trim().length > 57)
+                return Promise.reject(new Error("带类型的别名最多 57 字"));
+              return Promise.resolve();
+            },
+          }),
+        ]}
+      >
+        <Input placeholder="网名或机构简称" maxLength={60} />
       </Form.Item>
       <Form.Item name="evidence" label="依据" rules={[{ required: true }]}>
         <Input maxLength={300} />

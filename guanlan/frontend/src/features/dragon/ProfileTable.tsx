@@ -1,6 +1,7 @@
+import { seatAlias, seatType } from "./seatType";
 import "./profile-table.css";
 import type { ReactNode } from "react";
-import { Button, Space, Tag, Tooltip, Typography, theme } from "antd";
+import { Button, Space, Tooltip, Typography, theme } from "antd";
 import { ProTable } from "@ant-design/pro-components";
 import type { Profile } from "../overview/data";
 import { ListSummary } from "../shared/ListPage";
@@ -58,7 +59,13 @@ export function ProfileTable({
           dataIndex: "rank",
           width: 88,
           tooltip:
-            "当前分组按活跃分降序，同分依次比较活跃日、覆盖股票数和代码。搜索保留原排名。",
+            "按活跃天数、覆盖股票数降序排列，同值按代码升序排列。搜索保留原排名。",
+        },
+        {
+          title: "类型",
+          key: "kind",
+          width: 76,
+          render: (_, r) => seatType(r.label, r.name) || "—",
         },
         {
           title: "席位别名",
@@ -76,21 +83,17 @@ export function ProfileTable({
                 maxWidth: 140,
               }}
               title={r.label ?? r.code}
-              aria-label={r.label || "待标注 " + r.code}
+              aria-label={seatAlias(r.label) || "待标注 " + r.code}
             >
-              {r.label || "待标注"}
+              {seatAlias(r.label) || "待标注"}
             </Button>
           ),
         },
         {
-          title: "活跃分",
-          dataIndex: "score",
-          width: 84,
-          align: "right",
-          tooltip:
-            "满分 100。活跃日占比计 50 分，覆盖 10 只股票得满 30 分，20 条记录得满 20 分，均按比例计分。仅代表披露活跃程度。",
-          sorter: (a, b) => a.score - b.score,
-          render: (_, r) => <strong>{r.score}</strong>,
+          title: "游资评分",
+          key: "score",
+          width: 104,
+          render: () => "—",
         },
         {
           title: "最近参与股票",
@@ -158,23 +161,8 @@ export function ProfileTable({
         {
           title: "交易风格",
           key: "styles",
-          render: (_, r) => (
-            <>
-              <Tag>{r.direction}</Tag>
-              {r.styles.map((t) => (
-                <Tag
-                  style={{
-                    color: token.colorPrimary,
-                    background: token.colorPrimaryBg,
-                    borderColor: token.colorPrimaryBorder,
-                  }}
-                  key={t}
-                >
-                  {t}
-                </Tag>
-              ))}
-            </>
-          ),
+          width: 104,
+          render: () => "—",
         },
         { title: "活跃日", dataIndex: "active", align: "right" },
         { title: "股票", dataIndex: "stocks", align: "right" },

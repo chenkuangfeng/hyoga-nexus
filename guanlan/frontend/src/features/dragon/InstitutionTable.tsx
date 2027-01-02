@@ -40,6 +40,7 @@ export function InstitutionTable({
         scroll={{ x: 800 }}
         locale={{ emptyText: "当前窗口暂无匹配的机构专用披露" }}
         columns={[
+          { title: "类型", width: 70, render: () => "机构" },
           { title: "活跃排名", dataIndex: "rank", width: 86 },
           {
             title: "股票",

@@ -143,7 +143,7 @@ test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
   page.on("pageerror", (error) => errors.push(error.message));
   const profiles = ["样本甲", "样本乙"].map((label, i) => ({
     code: "S" + i,
-    label: i ? "游资：" + label : label,
+    label: (i ? "游资：" : "机构：") + label,
     recent: [
       { symbol: "SH.600001", name: "测试股份", day: "2026-12-25", net: 100 },
     ],
@@ -151,7 +151,7 @@ test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
     score: 82,
     direction: "偏净买",
     styles: ["首板偏好"],
-    active: 10,
+    active: 10 + i,
     stocks: 8,
     count: 15,
     known: 14,
@@ -201,11 +201,24 @@ test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
   await page.getByRole("tab", { name: "机构席位" }).click();
   await expect(page.getByText("机构样本 SH.600002")).toBeVisible();
   await expect(page.getByText("5 / 20 天")).toBeVisible();
+  await expect(page.locator('tr[data-row-key="S0"]')).toContainText("机构");
   await page.getByRole("tab", { name: "游资席位" }).click();
-  await expect(page.getByText("游资：样本乙")).toBeVisible();
+  const hotRow = page.locator('tr[data-row-key="S1"]');
+  await expect(hotRow.getByText("游资", { exact: true })).toBeVisible();
+  await expect(hotRow).not.toContainText("首板偏好");
+  await expect(hotRow).not.toContainText("82");
+  await hotRow.getByRole("button", { name: "样本乙" }).click();
+  await expect(page.getByRole("dialog")).toContainText("游资评分 —");
+  await expect(page.getByRole("dialog")).toContainText("交易风格 —");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("样本甲")).toHaveCount(0);
   await expect(page.getByText("测试股份 SH.600001")).toBeVisible();
   await page.getByRole("tab", { name: "全部席位" }).click();
+  await expect(page.locator("tr[data-row-key]").first()).toHaveAttribute(
+    "data-row-key",
+    "S1",
+  );
   const row = page.getByRole("row").filter({ hasText: "样本甲" });
   await row.getByRole("button", { name: "+ 关注" }).click();
   await expect(row.getByText("取消关注")).toBeVisible();

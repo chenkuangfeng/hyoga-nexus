@@ -1,3 +1,4 @@
+import { seatType } from "./seatType";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "../../api";
 import { Annotation, type Alias } from "./Annotation";
@@ -78,18 +79,18 @@ export function ProfilesPage() {
   const hot = mode === "游资席位";
   const listed = profiles
     .filter((r) => {
-      if (hot)
-        return (
-          /^游资[：:]\s*\S/.test(r.label ?? "") && !r.name.includes("股通专用")
-        );
+      const type = seatType(r.label, r.name);
+      if (hot) return type === "游资";
+      if (institutions) return type === "机构";
       if (mode === "我的关注") return favorites.includes(r.code);
-      return (
-        category === "全部类型" ||
-        (category.endsWith("标注")
-          ? r.label?.includes(category.slice(0, 2))
-          : r.name?.includes(category))
-      );
+      return category === "全部类型" || type === category;
     })
+    .sort(
+      (a, b) =>
+        b.active - a.active ||
+        b.stocks - a.stocks ||
+        a.code.localeCompare(b.code),
+    )
     .map((r, i) => ({ ...r, rank: i + 1 }))
     .filter((r) => [r.name, r.label, r.code].join(" ").includes(search.trim()));
   const active = profiles.find((r) => r.code === code);
@@ -233,7 +234,7 @@ export function ProfilesPage() {
       </div>
       {code && (
         <>
-          <Card size="small" title="交易风格 · 涨停样本" extra={current}>
+          <Card size="small" title="涨停样本统计" extra={current}>
             <Flex wrap gap={10}>
               {Object.entries({
                 首板: sampled.filter((x) => x.streak === 1).length,
@@ -303,9 +304,9 @@ export function ProfilesPage() {
             className="gl-list-search"
             prefix={<SearchOutlined />}
             allowClear
-            aria-label={institutions ? "搜索股票" : "搜索席位"}
+            aria-label={institutions ? "搜索股票或席位" : "搜索席位"}
             placeholder={
-              institutions ? "搜索股票名称或代码" : "搜索网名、营业部或席位代码"
+              institutions ? "搜索股票或机构席位" : "搜索网名、营业部或席位代码"
             }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -329,13 +330,10 @@ export function ProfilesPage() {
               style={{ width: 116 }}
               value={category}
               onChange={setCategory}
-              options={[
-                "全部类型",
-                "营业部",
-                "股通专用",
-                "游资标注",
-                "量化标注",
-              ].map((value) => ({ value, label: value }))}
+              options={["全部类型", "机构", "游资"].map((value) => ({
+                value,
+                label: value,
+              }))}
             />
           )}
           <DatePicker
@@ -375,7 +373,7 @@ export function ProfilesPage() {
       {data?.days != null && data.days < window && (
         <Alert
           type="warning"
-          message={`日历仅覆盖 ${data.days} 天，评分按实际窗口计算`}
+          message={`日历仅覆盖 ${data.days} 天，统计按实际窗口计算`}
         />
       )}
       {query.error && (
@@ -396,7 +394,7 @@ export function ProfilesPage() {
         <Alert
           type="info"
           showIcon
-          message="仅列有效期内标注为「游资：网名」的席位。可在全部席位打开营业部，填写网名、来源和有效期。同名不同代码独立排名，标注不证明交易人身份。"
+          message="仅列有效期内标注为游资的席位。可在全部席位打开营业部，选择类型并填写网名、来源和有效期。同名不同代码独立排名，标注不证明交易人身份。"
           action={
             <Button
               size="small"
@@ -410,7 +408,7 @@ export function ProfilesPage() {
           }
         />
       )}
-      {institutions ? (
+      {institutions && (
         <InstitutionTable
           rows={data?.institutions ?? []}
           days={data?.days ?? 0}
@@ -418,9 +416,10 @@ export function ProfilesPage() {
           loading={query.isFetching}
           refresh={() => void query.refetch()}
         />
-      ) : (
+      )}
+      {(!institutions || listed.length > 0) && (
         <ProfileTable
-          key={JSON.stringify([mode, search, market, window, day])}
+          key={JSON.stringify([mode, category, search, market, window, day])}
           profiles={listed}
           loading={query.isFetching}
           range={
@@ -473,26 +472,14 @@ export function ProfilesPage() {
                 <Tag>
                   {data?.start} 至 {data?.day}
                 </Tag>
-                <Tag color="blue">活跃分 {active?.score ?? "—"}</Tag>
-                {active?.styles.map((t) => (
-                  <Tag color="blue" key={t}>
-                    {t}
-                  </Tag>
-                ))}
-                <Tag>{active?.direction ?? "无单日样本"}</Tag>
+                <Tag>类型 {seatType(active?.label, active?.name) || "—"}</Tag>
+                <Tag>活跃日 {active?.active ?? "—"}</Tag>
+                <Tag>游资评分 —</Tag>
+                <Tag>交易风格 —</Tag>
                 <Tag>
                   可核验 {active?.known ?? 0} / {active?.count ?? 0}
                 </Tag>
               </Flex>
-              <details>
-                <summary>风格判定依据</summary>
-                至少 3 条可核验记录，净买或净卖占比达到 65%
-                时标记偏向。净买且匹配涨停板型 {active?.boards ?? 0} 条，至少 3
-                条且同一板型达到 65% 才标记偏好。至少 5
-                条记录时，重复参与比例（1 − 股票数 / 记录数）达到 40%
-                标记重复参与，至多 10% 标记多股分散。金额单位为万元。
-              </details>
-
               {aliases.data && (
                 <details>
                   <summary>
@@ -521,7 +508,7 @@ export function ProfilesPage() {
               {details}
             </>
           ) : (
-            <p>当前窗口无可评分的单日记录。</p>
+            <p>当前窗口无单日记录。</p>
           )}
         </Flex>
       </Drawer>
