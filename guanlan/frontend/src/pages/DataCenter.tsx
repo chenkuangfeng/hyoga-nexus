@@ -1,3 +1,5 @@
+import { usePlanDirectory } from "../components/useCollectionPlans";
+import { datasetLabel } from "../collection";
 import { QualityRuns } from "../features/quality/QualityRuns";
 import { SourceAudit } from "../features/quality/SourceAudit";
 import { PageFrame, FilterBar } from "../features/shared/PageFrame";
@@ -28,7 +30,6 @@ import {
   Storage,
   Overview,
   StockQuality,
-  groups,
   core,
   metricMap,
   type Quality,
@@ -40,7 +41,6 @@ import type { Bar, PriceColorScheme, StaticTabKey } from "../types";
 type Navigation = { navigate: (key: StaticTabKey) => void };
 interface Metric {
   storage: string;
-  group: string;
   dataset: string;
   latest: string | null;
   modified: string | null;
@@ -98,13 +98,16 @@ export function MonitorPage({
     queryFn: () => request<Metric[]>("monitor"),
   });
   const rows = stats.data ?? [];
+  const plans = usePlanDirectory(tab === "数据集状态" || (tab === "概览" && !!q?.tasks?.length));
+  const selectedPlan = plans.data?.find(plan => plan.code === group);
+  const members = new Set(Object.values(selectedPlan?.owners ?? {}).flat());
 
   const visible = rows.filter(
     (r) =>
       (!before || (r.latest && r.latest < before)) &&
       (!storage || storage === r.storage) &&
-      (!group || group === r.group) &&
-      r.dataset.includes(text.trim()) &&
+      (!group || members.has(r.dataset)) &&
+      (r.dataset.includes(text.trim()) || datasetLabel(r.dataset).includes(text.trim())) &&
       (filter === "全部" || (filter === "采集失败" ? r.failed : !r.latest)),
   );
   return (
@@ -203,6 +206,7 @@ export function MonitorPage({
           {q ? (
             <Overview
               q={q}
+              plans={plans.data ?? []}
               jump={jump}
               datasets={() => change("数据集状态")}
               tasks={() => navigate("/tasks")}
@@ -225,6 +229,7 @@ export function MonitorPage({
       {tab === "数据集状态" && (
         <div className="qm">
           {stats.error && <Alert type="error" message={stats.error.message} />}
+          {plans.error && <Alert type="error" message={plans.error.message} />}
           <Storage data={rows} history={q?.history ?? []} />
           <Card
             title={`数据集 · ${rows.length} 项`}
@@ -258,16 +263,15 @@ export function MonitorPage({
                 }))}
               />
               <Select
-                aria-label="业务分类"
+                aria-label="采集计划"
                 value={group}
                 onChange={setGroup}
-                style={{ width: 145 }}
-                options={["", ...new Set(rows.map((r) => r.group))].map(
-                  (value) => ({
-                    value,
-                    label: groups[value] || value || "全部分类",
-                  }),
-                )}
+                loading={plans.isLoading}
+                style={{ width: 180 }}
+                options={[
+                  { value: "", label: "全部计划" },
+                  ...(plans.data ?? []).map(p => ({ value: p.code, label: p.name })),
+                ]}
               />
               <DatePicker
                 placeholder="最新日期早于"
@@ -294,6 +298,7 @@ export function MonitorPage({
                 {
                   title: "数据集",
                   dataIndex: "dataset",
+                  render: datasetLabel,
                   fixed: "left",
                   width: 125,
                 },
@@ -559,7 +564,7 @@ function Stocks({
         {data && !data.configured ? (
           <Alert
             type="info"
-            message="请先在「全市场行情」计划中配置日线。"
+            message="请先在「收盘行情」中配置全市场日线。"
             action={<Button onClick={() => navigate("/jobs")}>配置计划</Button>}
           />
         ) : (

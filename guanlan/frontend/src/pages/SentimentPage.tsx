@@ -162,7 +162,7 @@ export function SentimentPage({ active }: { active: boolean }) {
                 {b.gap && <Alert type="warning" message={b.gap} />}
               </>
             ) : (
-              "当日无可见市场汇总，请检查实时与盘中计划或切换交易日。"
+              "当日无可见市场汇总，请检查「实时行情」计划或切换交易日。"
             )}
           </Card>
           {query.data.progress && (
@@ -214,7 +214,7 @@ export function SentimentPage({ active }: { active: boolean }) {
                       pagination={{ pageSize: 10, showSizeChanger: false }}
                       locale={{
                         emptyText:
-                          "当日无可见记录，请检查资金与榜单计划或切换交易日。",
+                          "当日无可见记录，请检查「资金流向与市场情绪」计划或切换交易日。",
                       }}
                       columns={[
                         { title: "证券", dataIndex: "security_id" },

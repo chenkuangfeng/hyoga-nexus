@@ -1,3 +1,4 @@
+import type { Clock } from "../components/ScheduleConfigDrawer";
 import { datasetLabel } from "../collection";
 import { useState } from "react";
 import {
@@ -63,17 +64,6 @@ export interface Quality {
     metrics: { sizes: Record<string, number>; fields: Checks };
   }[];
 }
-export const groups: Record<string, string> = {
-  universe: "全市场行情",
-  quotes: "全市场快照",
-  realtime: "实时与盘中",
-  reference: "基础与市场",
-  prices: "行情与交易",
-  flows: "资金与榜单",
-  reports: "财务报告",
-  events: "事件",
-  macro: "宏观",
-};
 export const bytes = (n: number) =>
   n >= 1073741824
     ? (n / 1073741824).toFixed(2) + " GB"
@@ -134,11 +124,13 @@ type Jump = (issue?: string, symbol?: string, day?: string) => void;
 /** 分母为已知应有股日。趋势仅展示实际观测，不用当前数据反填历史检查。 */
 export function Overview({
   q,
+  plans,
   jump,
   datasets,
   tasks,
 }: {
   q: Quality;
+  plans: Clock[];
   jump: Jump;
   datasets: () => void;
   tasks: () => void;
@@ -209,7 +201,7 @@ export function Overview({
         </div>
       )}
       {!q.configured ? (
-        <Alert type="info" showIcon message="请在全市场行情计划中配置日线。" />
+        <Alert type="info" showIcon message="请在「收盘行情」中配置全市场日线。" />
       ) : q.running || q.checked < q.total ? (
         <Alert
           type="info"
@@ -291,7 +283,7 @@ export function Overview({
             <small>
               {byDay
                 ? "交易日覆盖 · 最多 30 个股日样本 / 股"
-                : "最近 " + span + " 次每日检查 · 全市场计划"}
+                : "最近 " + span + " 次每日检查 · 全市场日线"}
             </small>
           </Space>
           <Trend
@@ -417,7 +409,8 @@ export function Overview({
               <div key={t.id}>
                 <div className="qm-line">
                   <b>
-                    {groups[t.code] ?? t.code} · #{t.id}
+                    {plans.filter(p => p.active.some(job => job.id === t.id))
+                      .map(p => p.name).join("、") || (t.code === "单股" ? "单股采集" : "采集任务")} · #{t.id}
                   </b>
                   <small>{t.state === "queued" ? "排队中" : "执行中"}</small>
                 </div>

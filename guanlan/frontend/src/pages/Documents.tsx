@@ -475,7 +475,7 @@ function Interactions({ symbol, today }: { symbol: string; today: string }) {
           dataSource={rows}
           pagination={{ pageSize: 5, showSizeChanger: false }}
           locale={{
-            emptyText: "未找到可见问答，请检查新闻与互动采集及来源设置",
+            emptyText: "未找到可见问答，请检查「财务与公司事件」中的互动问答及来源设置",
           }}
           columns={[
             {

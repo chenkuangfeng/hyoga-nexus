@@ -1,6 +1,6 @@
 import { frequencyLabel } from "./PlanTiming";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCollectionPlans } from "./useCollectionPlans";
 import { ProTable } from "@ant-design/pro-components";
 import {
   Alert,
@@ -49,33 +49,12 @@ export function UnifiedPlans({
   history: (task: Clock) => void;
 }) {
   const { message } = App.useApp();
-  const clocks = useQuery({
-    queryKey: ["collection", "plans"],
-    queryFn: () => request<Clock[]>("plans"),
-    refetchInterval: (q) =>
-      q.state.data?.some((c) => c.active.length) ? 3500 : 30000,
-  });
+  const { clocks, items } = useCollectionPlans(tasks);
   const [pending, setPending] = useState("");
   const [view, show] = useState<{
     code: string;
     enable?: boolean;
   }>();
-  const items: Item[] = (clocks.data ?? []).map((clock) => {
-    const matching = tasks.filter((t) => clock.owners[t.code]);
-    const selected = matching.flatMap(
-      (t) =>
-        t.collection?.datasets.filter((d) =>
-          clock.owners[t.code].includes(d),
-        ) ?? [],
-    );
-    return {
-      code: clock.code,
-      name: clock.name,
-      clock,
-      tasks: matching,
-      selected: [...new Set(selected)],
-    };
-  });
   const current = items.find((r) => r.code === view?.code);
   function inherited(row: Item) {
     return row.tasks.filter(

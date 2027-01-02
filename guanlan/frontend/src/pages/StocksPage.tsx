@@ -495,7 +495,7 @@ export function StocksPage({
           emptyText: (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="未找到股票，请调整条件或在「基础与市场」采集证券名录"
+              description="未找到股票，请调整条件或在「基础数据」采集证券名录"
             />
           ),
         }}

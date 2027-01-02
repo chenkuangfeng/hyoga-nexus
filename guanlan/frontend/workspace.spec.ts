@@ -706,6 +706,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
       const plans=[
         ["base","基础数据",{reference:["证券","日历","历史成分"]}],
         ["close","收盘行情",{prices:["日线","指数"],boards:["同花顺行业日线"]}],
+        ["capital","资金流向与市场情绪",{flows:["六类池"]}],
         ["live","实时行情",{realtime:["行情快照","盘口档位"]}]
       ].map(([code,name,owners])=>{
         const matching=schedules.filter(t=>Object.keys(owners).includes(t.code));
@@ -1019,8 +1020,8 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(coverage.getByRole("button", { name: "刷新覆盖" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(coverage).toBeHidden();
-  await page.locator(".ant-select[aria-label='任务分组']").click();
-  await page.locator(".ant-select-item-option").filter({ hasText: /^基础与市场$/ }).click();
+  await page.locator(".ant-select[aria-label='采集计划']").click();
+  await page.locator(".ant-select-item-option").filter({ hasText: /^基础数据$/ }).click();
   await page.locator(".ant-select[aria-label='浏览数据集']").click();
   await page.locator(".ant-select-item-option").filter({ hasText: /^日历$/ }).click();
   await page.getByRole("button", { name: "数据覆盖" }).click();
@@ -1047,8 +1048,8 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await page.getByRole("button", { name: "补采当日成分" }).click();
   await page.getByText("确认补采", { exact: true }).click();
   await expect(page.getByText(/成分任务 #120 已提交/)).toBeVisible();
-  await page.locator(".ant-select[aria-label='任务分组']").click();
-  await page.locator(".ant-select-item-option").filter({ hasText: /^资金与榜单$/ }).click();
+  await page.locator(".ant-select[aria-label='采集计划']").click();
+  await page.locator(".ant-select-item-option").filter({ hasText: /^资金流向与市场情绪$/ }).click();
   await page.locator(".ant-select[aria-label='浏览数据集']").click();
   await page.locator(".ant-select-item-option").filter({ hasText: /^六类池$/ }).click();
   const poolDate = page.getByLabel("榜单日期");

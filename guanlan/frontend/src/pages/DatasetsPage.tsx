@@ -18,6 +18,7 @@ import {
 } from "antd";
 import { request } from "../api";
 import { datasetLabel, onlineDatasetsForGroup, useCatalog } from "../collection";
+import { useCollectionPlans } from "../components/useCollectionPlans";
 import { CoverageDrawer } from "../components/CoverageDrawer";
 import { FieldDictionary } from "../components/FieldDictionary";
 import type { ScheduleTask } from "../types";
@@ -108,7 +109,7 @@ export function DatasetsPage({ tasks = [], preview }: {
   preview?: { dataset: string; universe: boolean };
 }) {
   const { data: catalog, isError } = useCatalog();
-  const groups = tasks.filter((t) => t.kind === "collection");
+  const { clocks, items: groups } = useCollectionPlans(tasks, !preview);
   const [group, setGroup] = useState("");
   const [dataset, setDataset] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -120,18 +121,25 @@ export function DatasetsPage({ tasks = [], preview }: {
   const [detail, setDetail] = useState<Fact>();
   const active =
     groups.find((t) => t.code === group) ??
-    groups.find((t) => t.collection?.datasets.includes("日线")) ??
-    groups.find((t) => t.collection) ??
+    groups.find((t) => t.code === "close") ??
     groups[0];
-  const online = onlineDatasetsForGroup(active?.code, catalog);
-  const allGroupDatasets = catalog?.groups[active?.code] ?? [];
-  const datasets = [
-    ...online,
-    ...(active?.code === "universe" ? ["技术指标"] : []),
-    ...allGroupDatasets.filter((d) => !online.includes(d)),
-  ];
+  const owners = active?.clock.owners ?? {};
+  const datasets = [...new Set(Object.values(owners).flat())];
+  const online = new Set(Object.entries(owners).flatMap(([code, names]) => {
+    const available = onlineDatasetsForGroup(code, catalog);
+    return names.filter(d => available.includes(d));
+  }));
   const ds = preview?.dataset ?? dataset;
-  const universe = preview?.universe ?? (active?.code === "universe" || active?.code === "quotes");
+  // 全市场附加项可能也属于其他计划，查找范围时必须同时匹配计划与数据集。
+  function scopeFor(name: string) {
+    const matches = active?.tasks.filter(t =>
+      owners[t.code].includes(name) && t.collection?.datasets.includes(name)
+    ) ?? [];
+    return matches.find(t => ["universe", "quotes"].includes(t.code)) ??
+      matches.find(t => t.code === "realtime") ?? matches[0];
+  }
+  const scope = scopeFor(ds) ?? (ds === "技术指标" ? scopeFor("日线") : undefined);
+  const universe = preview?.universe ?? (scope?.code === "universe" || scope?.code === "quotes");
   const fields = catalog?.fields[ds] ?? {};
   const query = new URLSearchParams({
     ...(universe ? { universe: "true" } : {}),
@@ -145,8 +153,8 @@ export function DatasetsPage({ tasks = [], preview }: {
   if (bounds[0]) query.set("lower", bounds[0]);
   if (bounds[1]) query.set("upper", bounds[1]);
   const result = useQuery({
-    queryKey: ["collection", ds, query.toString(), active?.collection],
-    enabled: Boolean(ds),
+    queryKey: ["collection", active?.code, ds, query.toString(), scope?.collection],
+    enabled: Boolean(ds && (preview || scope)),
     queryFn: () =>
       request<Page>("datasets/" + encodeURIComponent(ds) + "?" + query),
   });
@@ -158,8 +166,8 @@ export function DatasetsPage({ tasks = [], preview }: {
   const names = showFull
     ? allDefinedKeys
     : allDefinedKeys.filter((k) => rows.some((r) => r.body[k] != null));
-  const configured = preview ? result.data?.configured !== false : active?.collection?.datasets.some(d => d === ds || (ds === "技术指标" && d === "日线"));
-  const refresh = <Button key="refresh" loading={result.isFetching} onClick={() => void result.refetch()} disabled={!ds}>刷新</Button>;
+  const configured = preview ? result.data?.configured !== false : Boolean(scope);
+  const refresh = <Button key="refresh" loading={result.isFetching} onClick={() => void result.refetch()} disabled={!ds || (!preview && !scope)}>刷新</Button>;
   const content = (
     <>
       {coverage && configured && <CoverageDrawer dataset={ds} filters={query.toString()} close={() => setCoverage(false)} />}
@@ -167,7 +175,9 @@ export function DatasetsPage({ tasks = [], preview }: {
           <FilterBar label="数据浏览筛选">
             {preview ? refresh : <>
             <Select
-              aria-label="任务分组"
+              aria-label="采集计划"
+              loading={clocks.isLoading}
+              placeholder="请选择采集计划"
               style={{ width: 170 }}
               value={active?.code}
               options={groups.map((t) => ({ label: t.name, value: t.code }))}
@@ -183,10 +193,11 @@ export function DatasetsPage({ tasks = [], preview }: {
               aria-label="浏览数据集"
               showSearch
               style={{ width: 210 }}
+              optionFilterProp="label"
               placeholder="请选择数据集"
               value={ds || undefined}
               options={datasets.map((d) => ({
-                label: d === "技术指标" ? "技术指标（本地计算）" : online.includes(d) ? datasetLabel(d) : `${datasetLabel(d)} · 暂不支持联网`,
+                label: d === "技术指标" ? "技术指标（本地计算）" : online.has(d) ? datasetLabel(d) : `${datasetLabel(d)} · 暂不支持联网`,
                 value: d,
               }))}
               onChange={(v) => {
@@ -223,7 +234,7 @@ export function DatasetsPage({ tasks = [], preview }: {
               </Space>
             )}
             {!preview && (ds === "历史成分" || ds === "六类池") && effectiveOn && configured &&
-              active?.collection?.source !== "csv" && (
+              scope?.collection?.source !== "csv" && (
                 <SnapshotRequest dataset={ds} key={ds + effectiveOn} day={effectiveOn} />
               )}
             <DatePicker.RangePicker
@@ -250,7 +261,7 @@ export function DatasetsPage({ tasks = [], preview }: {
               description="单日观测只展示当天，缺少记录不代表当日未挂牌或不属于该组。清除生效查询日后可查看全部记录和数据覆盖。"
             />
           )}
-          {isError || result.isError ? (
+          {isError || result.isError || (!preview && clocks.isError) ? (
             <Alert type="error" message="读取失败，请重试" />
           ) : !ds ? (
             <Alert type="info" showIcon message="选择数据集后查看本地记录" />
