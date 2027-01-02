@@ -1,5 +1,12 @@
 ## ADDED Requirements
 
+### Requirement: 工作台接口错误诊断
+工作台 SHALL 安全报告 API 异常。
+
+#### Scenario: 服务端或代理返回异常
+- **WHEN** 工作台遇到未处理的 API 异常或非 JSON 错误页
+- **THEN** 提示 HTTP 状态及可用请求编号，不显示解析器异常或原始正文，API 日志可按编号核对。
+
 ### Requirement: PandaData 单日龙虎榜
 系统 SHALL 支持通过已认证 SDK 只读查询指定日的异动与买卖明细。
 

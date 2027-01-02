@@ -5,6 +5,7 @@
 ## 已实现的独立基础
 
 - backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe、browser 与 quant 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。
+- 工作台 API 未处理异常返回脱敏 JSON 和 `X-Request-Id`。按请求编号核对 API 日志中的路由模板、异常类型和代码行。缺表缺字段时核对数据库目标与 Alembic 版本。代理返回纯文本或 HTML 时，前端只显示接口模块、HTTP 状态和排查提示。
 - background.py 由 serve 工厂的 lifespan 管理，每个循环通过 asyncio.to_thread 执行一次同步操作，线程独立使用数据库连接。轮询异常只记录异常类型并退避，正常关闭唤醒空闲循环、等待在途任务。/health 的后台状态仅覆盖当前进程，裸 create_app 保持纯 API。
 - jobs.py、schedules.py 和 collection/plans.py 将六个采集计划派发到十三类执行器，支持每日定时、固定间隔及五位 Cron，按幂等键或定时槽位去重。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
 [量化输入与质量设计](design/quant-inputs.md)说明数据依赖与分阶段验收。[量化研究](design/quant.md)通过[专用 MCP 工具](design/factor-agent.md)支持 Nexus 对话创建因子，使用独立 Worker 任务，独立管理训练、发布、信号和回测，不读写每日选股配置。

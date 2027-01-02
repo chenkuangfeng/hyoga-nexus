@@ -93,6 +93,25 @@ function reviewDirectoryError(response: Response, code?: string) {
   );
 }
 
+/** 非 JSON 网关错误和 API 故障只展示固定提示，不回显查询参数、响应正文或堆栈。 */
+function responseError(response: Response, method: string, path: string, code = "") {
+  if (method === "GET" && path === "plans") return planReadError(response, code);
+  if (path === "reviews") return reviewDirectoryError(response, code);
+  const id = response.headers.get("X-Request-Id");
+  const reason = code === "database_schema_unavailable"
+    ? "数据库缺少表或字段，请核对数据库连接和迁移版本。"
+    : code === "database_unavailable"
+      ? "数据库连接失败，请检查数据库服务和连接配置。"
+      : response.ok
+        ? "接口未返回有效 JSON，请核对代理地址和前后端版本。"
+        : [502, 504].includes(response.status)
+          ? "网关连接异常，请检查观澜服务和代理。"
+          : "请求失败，请检查观澜 API 日志及代理连接。";
+  const resource = path.split(/[/?#]/)[0];
+  return new Error(`${method} /api/v1/${resource} · HTTP ${response.status} · ${reason}` +
+    (id && /^[a-f0-9]{32}$/.test(id) ? " 请求编号 " + id : ""));
+}
+
 /**
  * 只向同源 `/api/v1/` 服务发起请求。
  * 自动附加 `X-Guanlan` 防跨站请求伪造头及任务提交幂等键；
@@ -134,13 +153,14 @@ export async function request<T = unknown>(
     return null;
   }
 
-  const body = (await response.json().catch((error) => {
-    if (readingPlans) throw planReadError(response);
-    if (path === "reviews") throw reviewDirectoryError(response);
-    throw error;
+  const body = (await response.json().catch(() => {
+    throw responseError(response, method, path);
   })) as { detail?: string } & T;
   if (!response.ok) {
     const detail = typeof body?.detail === "string" ? body.detail : "";
+    if (response.status >= 500 && !Object.prototype.hasOwnProperty.call(ERROR_MESSAGES, detail)) {
+      throw responseError(response, method, path, detail);
+    }
     if (readingPlans) throw planReadError(response, detail);
     if (path === "reviews") throw reviewDirectoryError(response, detail);
     throw new Error(ERROR_MESSAGES[detail] ?? (response.status < 500 && /[一-龥]/u.test(detail) ? detail : "服务暂不可用"));

@@ -1,5 +1,6 @@
 """同源个人工作台。浏览器与 MCP 分别使用不同用途的短期凭据。"""
 
+import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -21,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.fastmcp import FastMCP
-from psycopg import Connection
+from psycopg import Connection, OperationalError, errors
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
@@ -157,7 +158,33 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             and request.headers.get("x-guanlan") != "1"
         ):
             return JSONResponse({"detail": "csrf", "request_id": trace}, 403)
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            if not request.url.path.startswith("/api/v1/"):
+                raise
+            # 捕获发生在路由依赖退出、事务回滚之后。只记录路由模板与代码位置，
+            # 避免数据库报错、URL 参数和用户输入进入日志或响应。
+            detail, status = "internal_error", 500
+            if isinstance(exc, (errors.UndefinedTable, errors.UndefinedColumn)):
+                detail, status = "database_schema_unavailable", 503
+            elif isinstance(exc, OperationalError) and (
+                not exc.sqlstate or exc.sqlstate.startswith("08")
+            ):
+                detail, status = "database_unavailable", 503
+            frame = exc.__traceback__
+            while frame and frame.tb_next:
+                frame = frame.tb_next
+            logging.getLogger(__name__).error(
+                "request_id=%s route=%s error=%s at=%s:%s",
+                trace,
+                getattr(request.scope.get("route"), "path", "unknown"),
+                type(exc).__name__,
+                Path(frame.tb_frame.f_code.co_filename).name if frame else "?",
+                frame.tb_lineno if frame else 0,
+            )
+            response = JSONResponse({"detail": detail, "request_id": trace}, status)
+
         response.headers["X-Request-Id"] = trace
         response.headers["Cache-Control"] = "no-store"
         return response
