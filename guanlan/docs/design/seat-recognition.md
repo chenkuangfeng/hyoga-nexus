@@ -11,6 +11,16 @@
 - 游资和量化使用 [quantskills 公开席位观测](https://github.com/quantskills/skill-b7-lhb-monitor/tree/main/开发产物/references/seat_data)。选择不晚于截至日的最新发布版本，联网失败使用[随包副本](../../backend/src/guanlan/dragon/seat_data/README.md)。早于 2026-06-24 时仅按披露名称判断。来源没有持续更新承诺。
 - [名录匹配](../../backend/src/guanlan/dragon/seat_directory.py)统一全半角和空白，要求营业部全称一致、标签现行、A 级且至少两次独立观测。游资包括地域群体，量化仅接收明确的量化标签。其他策略、同码多名或多个强候选均不自动归属。名称规则与名录匹配分别用 100、80 标记证据强度，不代表身份概率或投资评分。
 
+## 游资名来源核验
+
+自动更新需要可按授权批量获取的游资名、营业部全称或稳定代码、交易日或名录版本。分类标签、营业部简称和组合介绍不能单独作为具名归属证据。
+
+| 来源 | 核验范围与限制 |
+| --- | --- |
+| [东方财富](https://data.eastmoney.com/Stock/tradedetail.html) | 抽查买卖榜 `RPT_BILLBOARD_DAILYDETAILSBUY`、`RPT_BILLBOARD_DAILYDETAILSSELL`，活跃、统计、明细 `RPT_OPERATEDEPT_ACTIVE`、`RPT_OPERATEDEPT_LIST_STATISTICS`、`RPT_OPERATEDEPT_TRADE_DETAILSNEW` 及排行 `RPT_RATEDEPT_RETURNT_RANKING`。六表均未见游资名字段，部分报表的 `ORG_NAME_ABBR` 为营业部简称。 |
+| [同花顺](https://data.10jqka.com.cn/market/longhu/code/002493/) | “知名游资”“一线游资”为类别，页面甚至给沪股通专用展示此类标签。不得覆盖通道分类。 |
+| [开盘啦](https://www.kaipanla.com/article/39874) | 官方介绍有知名游资组合和席位标签，未核实可免费批量获取映射的公开接口。 |
+
 ## 版本与存储
 
 [迁移 060](../../migrations/versions/060_seat_recognition.py)扩展 `lhb_seat` 的六个明细字段。类型、名称和依据独立写入 `dragon_seat_profile`，`automatic` 区分自动资料和人工标注，`directory_day` 保存名录日期。关注、评分、风格与原始明细不随识别改动。
