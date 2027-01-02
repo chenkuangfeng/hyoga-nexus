@@ -41,3 +41,22 @@ def test_quality_schedule(cfg, monkeypatch):
         assert disabled["next_run_at"] is None
         quality_plan.tick(cfg, due + timedelta(days=2))
         assert calls == [True, True]
+
+
+def test_plan_read_failures(cfg):
+    """缺记录与结构异常分别提示，读取不自动初始化生产计划。"""
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        assert len(c.get("plans").json()) == 6
+        with cfg.db() as db:
+            db.execute("DELETE FROM collection_plan WHERE code='close'")
+        response = c.get("plans")
+        assert response.status_code == 503
+        assert response.json()["detail"] == "plan_records_missing"
+        assert response.headers["X-Request-Id"]
+        with cfg.db() as db:
+            db.execute("ALTER TABLE collection_plan RENAME COLUMN revisions TO missing")
+        response = c.get("plans")
+        assert response.status_code == 503
+        assert response.json()["detail"] == "plan_schema_unavailable"

@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import Header, HTTPException
+from psycopg.errors import UndefinedColumn, UndefinedTable
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
@@ -491,7 +492,17 @@ def register(app, authenticated, days=7):
 
     @app.get("/api/v1/plans")
     def index(db=authenticated):
-        rows = {r["code"]: r for r in db.execute("SELECT * FROM collection_plan")}
+        """只在计划表或依赖字段缺失时提示核查迁移，避免泄露 SQL。"""
+        try:
+            return list_clocks(db)
+        except (UndefinedTable, UndefinedColumn) as exc:
+            raise HTTPException(503, "plan_schema_unavailable") from exc
+
+    def list_clocks(db):
+        """校验六项基础记录后再组装当前任务，读取不写入默认配置。"""
+        rows = {r["code"]: r for r in db.execute("SELECT code,managed,enabled,schedule_type,config,next_run_at,last_run_at,extra_slot,revision,revisions FROM collection_plan")}
+        if NAMES.keys() - rows.keys():
+            raise HTTPException(503, "plan_records_missing")
         active = db.execute("""SELECT id,schedule_code,state,progress,created,finished_at,
             payload->>'plan_code' AS plan_code,payload->'selection'->'datasets' AS datasets
             FROM job WHERE schedule_code IS NOT NULL AND state IN ('queued','running') ORDER BY id""").fetchall()

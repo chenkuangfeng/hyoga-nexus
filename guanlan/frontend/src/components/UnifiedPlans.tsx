@@ -128,24 +128,33 @@ export function UnifiedPlans({
       enabled,
     });
   }
-  if (clocks.isError)
-    return (
-      <Alert
-        type="error"
-        message="读取计划失败，请检查服务与数据库迁移版本"
-        action={
-          <Button
-            onClick={() => {
-              void clocks.refetch();
-            }}
-          >
-            重试
-          </Button>
-        }
-      />
-    );
+  const failure = clocks.isError && (
+    <Alert
+      type="error"
+      message={
+        clocks.data
+          ? "刷新失败，当前显示 " +
+            new Date(clocks.dataUpdatedAt).toLocaleString("zh-CN") +
+            " 读取的计划"
+          : "读取计划失败"
+      }
+      description={clocks.error.message}
+      action={
+        <Button
+          loading={clocks.isFetching}
+          onClick={() => {
+            void clocks.refetch();
+          }}
+        >
+          重试
+        </Button>
+      }
+    />
+  );
+  if (failure && !clocks.data) return failure;
   return (
     <>
+      {failure}
       <ProTable<Item>
         cardProps={false}
         size="small"

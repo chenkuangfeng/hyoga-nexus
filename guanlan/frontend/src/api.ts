@@ -58,7 +58,25 @@ const ERROR_MESSAGES: Record<string, string> = {
   not_found: "请求的记录不存在或已被移除",
 };
 
-/** 目录出错时只暴露状态、已知错误含义和服务端请求编号，不透传响应正文。 */
+/** 计划读取仅展示安全错误分类和请求编号，代理返回的 HTML 不直接显示。 */
+function planReadError(response: Response, code?: string) {
+  const id = response.headers.get("X-Request-Id");
+  const reason = code === "plan_schema_unavailable"
+    ? "计划依赖的表或字段缺失，请核对观澜数据库连接和迁移版本。"
+    : code === "plan_records_missing"
+      ? "六项采集计划的基础记录不完整，请核对 collection_plan 表。"
+      : response.status === 404
+        ? "未找到计划接口，请核对前后端版本及代理地址。"
+        : response.ok
+          ? "响应格式异常，请核对 /api 代理和前后端版本。"
+          : [502, 504].includes(response.status)
+            ? "网关未能从观澜服务取得有效响应，请检查服务及代理连接。"
+            : "请核对观澜 API 日志。";
+  return new Error(`GET /api/v1/plans · HTTP ${response.status} · ${reason}` +
+    (id && /^[a-f0-9]{32}$/.test(id) ? " 请求编号 " + id : ""));
+}
+
+/** 复盘目录只暴露状态、已知错误含义和请求编号。 */
 function reviewDirectoryError(response: Response, code?: string) {
   const id = response.headers.get("X-Request-Id");
   const reason =
@@ -88,6 +106,7 @@ export async function request<T = unknown>(
   const needsIdempotency =
     method === "POST" && ["/run", "/diagnostics"].some(end => path.split("?")[0].endsWith(end));
 
+  const readingPlans = method === "GET" && path === "plans";
   const response = await fetch("/api/v1/" + path, {
     method,
     headers: {
@@ -96,6 +115,9 @@ export async function request<T = unknown>(
       ...(needsIdempotency ? { "Idempotency-Key": crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") } : {}),
     },
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
+  }).catch((error) => {
+    if (readingPlans) throw new Error("GET /api/v1/plans · 无法连接，请检查网络和服务地址。");
+    throw error;
   });
 
   if (response.status === 401 && path !== "login") {
@@ -113,13 +135,18 @@ export async function request<T = unknown>(
   }
 
   const body = (await response.json().catch((error) => {
+    if (readingPlans) throw planReadError(response);
     if (path === "reviews") throw reviewDirectoryError(response);
     throw error;
   })) as { detail?: string } & T;
   if (!response.ok) {
     const detail = typeof body?.detail === "string" ? body.detail : "";
+    if (readingPlans) throw planReadError(response, detail);
     if (path === "reviews") throw reviewDirectoryError(response, detail);
     throw new Error(ERROR_MESSAGES[detail] ?? (response.status < 500 && /[一-龥]/u.test(detail) ? detail : "服务暂不可用"));
   }
+  if (readingPlans && (!Array.isArray(body) || !body.length || body.some(
+    (row) => !row?.owners || !Array.isArray(row.active)
+  ))) throw planReadError(response);
   return body;
 }
