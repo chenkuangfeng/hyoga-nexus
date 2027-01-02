@@ -47,7 +47,8 @@ def test_stock_units_and_scope():
     assert float(row["dividend_yield"]) == 0.015
     (row,) = fetch("复权因子", [["600519.SH", "20261230", 2.1]])
     assert row["factor"] == "2.1" and row["method"] == "tushare_adj_factor"
-    (row,) = fetch("日线", [["920001.BJ", "20261230", 10, 13, 9, 12, 20, 45]], "BJ")
+    (row,) = fetch("日线", [["920001.BJ", "20261230", 10, 13, 9, 12, 20, 45, 10, 20]], "BJ")
+    assert row["previous_close"] == 10 and float(row["change_pct"]) == 0.2
     assert row["volume"] == "2000" and row["amount"] == "45000"
     (row,) = fetch(
         "股东户数",
@@ -228,7 +229,7 @@ def test_priority_snapshot(cfg, monkeypatch, limited):
                     "data": {
                         "fields": body["fields"].split(","),
                         "items": [
-                            [code + ".SH", "20260108", 10, 12, 8, 11, 10, 20]
+                            [code + ".SH", "20260108", 10, 12, 8, 11, 10, 20, 10, 10]
                             for code in ("600001", "600002", "600099")
                         ],
                     },
@@ -283,7 +284,7 @@ def test_auto_history_partial(cfg, monkeypatch):
                 "data": {
                     "fields": body["fields"].split(","),
                     "items": [
-                        [code, d, 10, 12, 8, 11, 10, 20]
+                        [code, d, 10, 12, 8, 11, 10, 20, 10, 10]
                         for d in ("20260106", "20260108")
                     ],
                 },
@@ -385,7 +386,7 @@ def test_market_metrics_snapshot(cfg, monkeypatch):
         values = {
             "adj_factor": [1.25],
             "daily_basic": [23, 1, 5, 2, 100, 80],
-            "daily": [10, 12, 8, 11, 100, 20],
+            "daily": [10, 12, 8, 11, 100, 20, 10, 10],
         }[api]
         return httpx.Response(
             200,
@@ -530,7 +531,7 @@ def test_close_skip_without_fallback(cfg, monkeypatch):
         calls.append(body["api_name"])
         return httpx.Response(200, request=httpx.Request(method, url), json={
             "code": 0, "data": {"fields": body["fields"].split(","),
-            "items": [["600003.SH", "20260108", 10, 12, 8, 11, 10, 20]]}})
+            "items": [["600003.SH", "20260108", 10, 12, 8, 11, 10, 20, 10, 10]]}})
 
     monkeypatch.setattr(feeds, "baostock", auxiliary)
     monkeypatch.setattr(engine.CollectionClient, "request", request)

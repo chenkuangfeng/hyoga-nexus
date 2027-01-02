@@ -9,25 +9,10 @@ from psycopg.types.json import Jsonb
 
 from ..market.windows import ZONE, cutoff
 from . import query
-from .status import suspensions
+from .input_checks import DAILY, FIELDS, FIN_LABELS, checks, reports, statuses
 from .tables import table_name
 
-# 指标名、数据集与有效字段。缺失估值字段无法仅凭空值断定亏损或供应商漏报。
-DAILY = ("日线", "开盘", "最高", "最低", "收盘", "成交量", "成交额", "换手率")
-FIELDS = {
-    "估值": ("PE", "PB"),
-    "技术指标": ("MA20", "MACD"),
-    "复权因子": ("复权因子",),
-    "资金分档": ("资金净额",),
-}
 POINTS = {"股本": "total_shares", "指标": "report_period"}
-COLUMNS = {
-    "日线": "opening,high,low,closing,volume,amount,turnover",
-    "估值": "pe,pb",
-    "技术指标": "ma20,macd",
-    "复权因子": "factor",
-    "资金分档": "net",
-}
 
 
 def scope_for(db, lower=None, upper=None, page=1):
@@ -50,7 +35,13 @@ def scope_for(db, lower=None, upper=None, page=1):
                     limits[code] = min(limits.get(code, date.max), sub["lo"])
         scope["limits"][ds] = limits
     # 日期区间、配置或名录变化后不复用旧摘要。
-    key = [scope["lo"], scope["hi"], sorted(scope["symbols"]), scope["limits"]]
+    key = [
+        "quant-inputs-v1",
+        scope["lo"],
+        scope["hi"],
+        sorted(scope["symbols"]),
+        scope["limits"],
+    ]
     scope["key"] = sha256(
         json.dumps(key, default=str, sort_keys=True).encode()
     ).hexdigest()
@@ -63,11 +54,9 @@ def _observations(db, ds, codes, lo, hi):
         return {}
     table = table_name(ds)
     day = "day" if ds == "日线" else "business_date"
-    flags = ",".join(
-        f'bool_or("{col}" IS NOT NULL) AS f{i}'
-        for i, col in enumerate(COLUMNS[ds].split(","))
-    )
-    sql = f'SELECT symbol,{day} AS dt,{flags} FROM "{table}" WHERE symbol=ANY(%s) AND {day} BETWEEN %s AND %s GROUP BY symbol,{day}'
+    flags = checks(ds)
+    condition = "AND adjust='none'" if ds == "日线" else ""
+    sql = f'SELECT symbol,{day} AS dt,{flags} FROM "{table}" WHERE symbol=ANY(%s) AND {day} BETWEEN %s AND %s {condition} GROUP BY symbol,{day}'
     rows = db.facts(table, sql, (codes, lo, hi), symbols=codes, lo=lo, hi=hi)
     return {
         (r["symbol"], r["dt"]): tuple(v for k, v in r.items() if k.startswith("f"))
@@ -96,13 +85,18 @@ def inspect(db, scope, codes, detail=False):
         (codes,),
     ):
         periods[r["symbol"]].append((r["list_date"] or lo, r["delist_date"] or hi))
-    halted = suspensions(db, codes, lo, hi)
+    status = statuses(db, codes, lo, hi)
+    financial = reports(
+        db, [code for code in codes if code in scope["limits"]["指标"]], hi
+    )
     facts = {"日线": _observations(db, "日线", codes, lo, hi)}
     points = defaultdict(dict)
     prior = {}
     for ds, limits in scope["limits"].items():
         eligible = [s for s in codes if s in limits and limits[s] <= hi]
         if not eligible:
+            continue
+        if ds == "指标":
             continue
         if ds in POINTS:
             for r in db.execute(
@@ -139,6 +133,9 @@ def inspect(db, scope, codes, detail=False):
         tail = []
         counts = defaultdict(Counter)
         n = prior.get(code, 0)
+        updates = iter(financial.get(code, []))
+        upcoming = next(updates, None)
+        report = None
         for day in dates:
             key = (code, day)
             daily = facts["日线"].get(key)
@@ -150,7 +147,7 @@ def inspect(db, scope, codes, detail=False):
                 if detail:
                     matrix.append({"day": day, "status": "日历未知"})
                 continue
-            if key in halted:
+            if status.get(key) == -1:
                 if detail:
                     matrix.append({"day": day, "status": "已停牌"})
                 continue
@@ -160,6 +157,17 @@ def inspect(db, scope, codes, detail=False):
             states = {"日线": "齐全" if daily else "缺失"}
             for j, label in enumerate(DAILY[1:]):
                 states[label] = ("齐全" if daily[j] else "缺失") if daily else "缺日线"
+            states["交易状态"] = "齐全" if status.get(key) else "缺失"
+            if day >= scope["limits"]["指标"].get(code, date.max):
+                # 披露当日不可用，晚于披露日的首个交易日才进入样本。
+                while upcoming and upcoming[0] < day:
+                    report = upcoming
+                    upcoming = next(updates, None)
+                if report:
+                    points[code]["指标"] = str(report[1])
+                states["可见财报"] = "齐全" if report else "缺失"
+                for i, label in enumerate(FIN_LABELS):
+                    states[label] = "齐全" if report and report[2][i] else "缺失"
             for ds, labels in FIELDS.items():
                 if day < scope["limits"][ds].get(code, date.max):
                     continue
@@ -171,7 +179,7 @@ def inspect(db, scope, codes, detail=False):
                         value = "预热中"
                     elif flags and flags[j]:
                         value = "齐全"
-                    elif ds == "估值" and flags:
+                    elif ds == "估值" and flags and label not in ("总市值", "流通市值"):
                         value = "待核实"
                     else:
                         value = "缺失"
@@ -269,8 +277,9 @@ def cached(db, scope):
     ).fetchall()
 
 
-def scan(cfg, force=False):
+def scan(cfg):
     """按批发布检查结果。会话锁防重复运行，批次间释放事务和文件视图。"""
+    from . import source_snapshot
     from .monitor import report
 
     with cfg.db() as guard:
@@ -278,6 +287,8 @@ def scan(cfg, force=False):
             "ok"
         ]:
             return
+        guard.commit()
+        source_snapshot.scan(cfg)
         scope = scope_for(guard)
         if not scope:
             guard.execute("DELETE FROM security_quality_summary")
@@ -285,44 +296,7 @@ def scan(cfg, force=False):
         key = scope["key"]
         codes = scope["symbols"]
         start = guard.execute("SELECT clock_timestamp() AS t").fetchone()["t"]
-        previous = guard.execute(
-            "SELECT checked_at FROM dataset_quality_summary WHERE day=%s AND scope=%s",
-            (start.astimezone(ZONE).date(), key),
-        ).fetchone()
-        if previous and not force:
-            changed = guard.execute(
-                """SELECT 1 FROM job WHERE kind='collection' AND finished_at>%s LIMIT 1""",
-                (previous["checked_at"],),
-            ).fetchone()
-            if not changed:
-                count = guard.execute(
-                    "SELECT count(*) AS n FROM security_quality_summary WHERE scope=%s",
-                    (key,),
-                ).fetchone()["n"]
-                if count == len(codes):
-                    return
-                force = True
-        # 本地文件变动只重查相关证券。日历、名录和关系表采集按市场重新核验。
         dirty = sorted(codes)
-        if previous and not force:
-            last = previous["checked_at"]
-            global_change = guard.execute(
-                """SELECT 1 FROM job j WHERE j.kind='collection' AND j.finished_at>%s
-              AND (j.result IS NULL OR EXISTS(SELECT FROM jsonb_array_elements(j.result) r WHERE
-              coalesce(r->>'dataset','') NOT IN ('日线','估值','交易状态','技术指标','行情快照'))) LIMIT 1""",
-                (last,),
-            ).fetchone()
-            if not global_change:
-                dirty = sorted(
-                    codes
-                    & {
-                        r["symbol"]
-                        for r in guard.execute(
-                            "SELECT DISTINCT symbol FROM parquet_file WHERE modified>=%s",
-                            (last,),
-                        )
-                    }
-                )
         guard.commit()
         for offset in range(0, len(dirty), 32):
             with cfg.db() as db:

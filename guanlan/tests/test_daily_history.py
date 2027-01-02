@@ -24,7 +24,7 @@ def test_history_slices(cfg, monkeypatch, legacy):
         params = body["params"]
         calls.append(params)
         rows = [
-            [code + ".SH", day, 10, 12, 8, 11, 10, 20]
+            [code + ".SH", day, 10, 12, 8, 11, 10, 20, 10, 10]
             for code in CODES
             for day in [params["trade_date"]]
         ]
@@ -165,7 +165,7 @@ def test_range_rejects_invalid_batch(error):
     from guanlan.collection import tushare
 
     def request(url, json):
-        row = ["600001.SH", "20260108", 10, 12, 8, 11, 10, 20]
+        row = ["600001.SH", "20260108", 10, 12, 8, 11, 10, 20, 10, 10]
         if error == "code":
             row[0] = "600099.SH"
         if error == "day":

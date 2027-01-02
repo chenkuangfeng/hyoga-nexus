@@ -2004,7 +2004,7 @@ def test_auto_fallback_per_symbol(cfg, browser, monkeypatch):
     log = browser.get(path + "/logs").json()[0]
     assert log["state"] == "succeeded"
     assert next(r for r in log["result"] if r["symbol"] == stocks[1])["attempts"] == [
-        {"provider": "eastmoney", "error": "no_data"}, {"provider": "baostock", "error": None}
+        {"provider": "eastmoney", "error": "no_data"}, {"provider": "baostock", "error": None, "received": 1}
     ]
 
 
@@ -2220,7 +2220,7 @@ def test_licensed_daily(cfg, browser, monkeypatch, provider):
             assert request.url.host == "api.tushare.pro"
             assert body["token"] == "sample-secret" and body["params"]["ts_code"] == "600519.SH"
             data = {"code": 0, "data": {"fields": body["fields"].split(","),
-                    "items": [["600519.SH", day.replace("-", ""), 5, 7, 4, 6, 100, 56]]}}
+                    "items": [["600519.SH", day.replace("-", ""), 5, 7, 4, 6, 100, 56, 5, 20]]}}
         return httpx.Response(200, request=request, json=data)
 
     original = httpx.Client.send

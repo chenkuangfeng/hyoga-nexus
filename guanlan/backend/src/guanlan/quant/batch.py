@@ -28,13 +28,9 @@ def base_pool(db, inputs, pool):
     if pool.scope == "concept":
         members(db, out, pool.subjects, True)
     if pool.scope == "industry":
-        from .ranking import industries
+        from .ranking import industries, restrict_industries
 
-        snapshots = industries(db, out.index)
-        for d in out.index:
-            out.loc[d] &= [
-                snapshots[d].get(s[3:]) in pool.subjects for s in out.columns
-            ]
+        restrict_industries(out, industries(db, out.index), pool.subjects)
     if pool.age:
         out &= raw["age"] >= pool.age
     if pool.indices:

@@ -623,6 +623,13 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """按业务表汇总本地数据与采集表现。"""
         return monitor.report(db)
 
+    @app.get("/api/v1/monitor/sources")
+    def monitor_sources(db: Connection = authenticated):
+        """读取全部采集入口的配置及近期尝试，不触发检查或探测。"""
+        from .collection import source_audit
+
+        return source_audit.report(db)
+
     @app.get("/api/v1/monitor/quality")
     def monitor_quality(
         market: str = "",
@@ -638,7 +645,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         background_tasks: BackgroundTasks, db: Connection = authenticated
     ):
         """仅在后台核对本地数据。已有检查时由数据库会话锁合并。"""
-        background_tasks.add_task(quality.scan, cfg, True)
+        background_tasks.add_task(quality.scan, cfg)
         return {"accepted": True}
 
     @app.post("/api/v1/monitor/repair/run", status_code=202)

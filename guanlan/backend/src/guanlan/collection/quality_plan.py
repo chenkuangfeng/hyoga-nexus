@@ -87,4 +87,4 @@ def tick(cfg: Settings, now: datetime | None = None) -> None:
                WHERE code='quality'""",
             (current, due),
         )
-    quality.scan(cfg, True)
+    quality.scan(cfg)

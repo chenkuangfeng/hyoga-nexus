@@ -218,7 +218,7 @@ def test_selected_daily(cfg, monkeypatch):
                 "code": 0,
                 "data": {
                     "fields": body["fields"].split(","),
-                    "items": [["600001.SH", day, 10, 13, 9, 12, 20, 45]],
+                    "items": [["600001.SH", day, 10, 13, 9, 12, 20, 45, 10, 20]],
                 },
             },
         )

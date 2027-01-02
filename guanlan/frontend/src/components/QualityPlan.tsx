@@ -102,7 +102,7 @@ function Editor({ close }: { close: () => void }) {
     >
       <Flex vertical gap={16}>
         <Typography.Text>
-          按全市场日线计划核对本地数据，不联网。立即检查不会保存设置或改变定时时间。
+          核对所有本地来源的必填字段，再按全市场日线计划检查个股，不联网。立即检查不会保存设置或改变定时时间。
         </Typography.Text>
         {plan.error ? (
           <Alert

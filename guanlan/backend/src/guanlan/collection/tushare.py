@@ -76,7 +76,9 @@ def _query(call, token, ds, params, market=None, *, lifetime=False):
             "api_name": interface(ds, market),
             "token": token,
             "params": params,
-            "fields": FIELDS[ds] + (",delist_date" if lifetime else ""),
+            "fields": FIELDS[ds]
+            + (",pre_close,pct_chg" if ds == "日线" and market != "HK" else "")
+            + (",delist_date" if lifetime else ""),
         },
     ).json()
     if result["code"] != 0:
@@ -167,6 +169,8 @@ def _stock(ds, symbol, row, end):
         high=row["high"],
         low=row["low"],
         close=row["close"],
+        previous_close=row.get("pre_close"),
+        change_pct=_scaled(row.get("pct_chg"), Decimal("0.01")),
         raw_volume=row["vol"],
         volume_unit="share" if hk else "lot_100",
         volume=_scaled(row["vol"], 1 if hk else 100),

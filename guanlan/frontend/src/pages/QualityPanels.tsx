@@ -83,26 +83,32 @@ export const bytes = (n: number) =>
 export const percent = (v?: number[]) =>
   v?.[1] ? Math.floor((1000 * v[0]) / v[1]) / 10 : null;
 const pct = (v?: number[]) => (percent(v) == null ? "—" : percent(v) + "%");
-export const core = [
-  "日线",
-  "开盘",
-  "最高",
-  "最低",
-  "收盘",
-  "成交量",
-  "成交额",
-  "换手率",
-  "PE",
-  "PB",
-  "复权因子",
-  "MA20",
-  "MACD",
-  "资金净额",
-];
+const sections = {
+  行情: [
+    "日线",
+    "开盘",
+    "最高",
+    "最低",
+    "收盘",
+    "成交量",
+    "成交额",
+    "换手率",
+    "价格关系",
+    "可比价依据",
+    "VWAP输入",
+    "交易状态",
+    "复权因子",
+  ],
+  估值: ["PE", "PB", "PS", "总市值", "流通市值", "股息率"],
+  财务: ["可见财报", "ROE", "ROA", "毛利率", "净利率", "利润同比", "营收同比"],
+  资金: ["主力净额", "主力占比", "资金五档"],
+  技术: ["MA20", "MACD"],
+};
+export const core = Object.values(sections).flat();
 export const metricMap: Record<string, string> = {
   日线: "日线",
   技术指标: "MA20",
-  资金分档: "资金净额",
+  资金分档: "资金五档",
   估值: "PB",
   复权因子: "复权因子",
 };
@@ -137,6 +143,7 @@ export function Overview({
   datasets: () => void;
   tasks: () => void;
 }) {
+  const [section, setSection] = useState<keyof typeof sections>("行情");
   const [field, setField] = useState("日线");
   const [span, setSpan] = useState(30);
   const daily = q.fields["日线"],
@@ -223,44 +230,49 @@ export function Overview({
             </Button>
           }
         >
-          {core
-            .filter((k) => !["开盘", "最高", "最低"].includes(k))
-            .map((k) => {
-              const v = q.fields[k],
-                n = percent(v);
-              return (
-                <button
-                  className="qm-bar"
-                  key={k}
-                  disabled={!v?.[1]}
-                  onClick={() => jump(k)}
-                  title={
-                    v
-                      ? `合格 ${v[0]} / 应有 ${v[1]}，点击查看缺失股票`
-                      : "计划范围外或无样本"
+          <Select
+            aria-label="核心字段类别"
+            style={{ width: 120 }}
+            value={section}
+            onChange={setSection}
+            options={Object.keys(sections).map((value) => ({ value }))}
+          />
+          {sections[section].map((k) => {
+            const v = q.fields[k],
+              n = percent(v);
+            return (
+              <button
+                className="qm-bar"
+                key={k}
+                disabled={!v?.[1]}
+                onClick={() => jump(k)}
+                title={
+                  v
+                    ? `合格 ${v[0]} / 应有 ${v[1]}，点击查看缺失股票`
+                    : "计划范围外或无样本"
+                }
+              >
+                <span>{k}</span>
+                <Progress
+                  size="small"
+                  percent={n ?? 0}
+                  showInfo={false}
+                  strokeColor={
+                    n != null && n < 95 ? "#dc9437" : "var(--gl-primary)"
                   }
-                >
-                  <span>{k}</span>
-                  <Progress
-                    size="small"
-                    percent={n ?? 0}
-                    showInfo={false}
-                    strokeColor={
-                      n != null && n < 95 ? "#dc9437" : "var(--gl-primary)"
-                    }
-                  />
-                  <b>
-                    {n == null
-                      ? v?.[3]
-                        ? "预热中"
-                        : v?.[2]
-                          ? "待核实"
-                          : "—"
-                      : n + "%"}
-                  </b>
-                </button>
-              );
-            })}
+                />
+                <b>
+                  {n == null
+                    ? v?.[3]
+                      ? "预热中"
+                      : v?.[2]
+                        ? "待核实"
+                        : "—"
+                    : n + "%"}
+                </b>
+              </button>
+            );
+          })}
           <small>点击指标查看缺项。未配置或没有适用样本时显示 —。</small>
         </Card>
         <Card
@@ -551,9 +563,18 @@ export function StockQuality({
   const scenarios: Record<string, string[]> = {
     "K 线": ["日线", "开盘", "最高", "最低", "收盘"],
     技术分析: ["日线", "MA20", "MACD"],
-    估值分析: ["PE", "PB"],
-    资金分析: ["资金净额"],
-    回测基础行情: ["日线", "成交量", "复权因子"],
+    估值分析: sections.估值,
+    财务分析: sections.财务,
+    主力资金: ["主力净额", "主力占比"],
+    回测基础行情: [
+      "日线",
+      "收盘",
+      "成交量",
+      "成交额",
+      "价格关系",
+      "可比价依据",
+      "交易状态",
+    ],
   };
   const problems = data.matrix.filter(
     (r) =>
@@ -666,8 +687,9 @@ export function StockQuality({
         ]}
       />
       <small>
-        不在计划范围的项目显示 —。估值记录存在但 PE 或 PB
-        为空时需核实适用性。MA20 和 MACD 分别从第 20、34 根日线开始检查。
+        不在计划范围的项目显示 —。估值倍数或股息率
+        为空时需核实适用性。财务从披露后的首个交易日起使用。资金五档核对各档净额，主力占比单独检查。MA20
+        和 MACD 分别从第 20、34 根日线开始检查。
       </small>
       <Space wrap>
         {watched &&
@@ -684,8 +706,9 @@ export function StockQuality({
               description={
                 ds === "行情快照"
                   ? symbol
-                  : ds === "技术指标" ? symbol + " · 使用已收盘的本地历史日线。"
-                  : symbol + " · 按单股任务近十年范围执行，不限当前筛选日期。"
+                  : ds === "技术指标"
+                    ? symbol + " · 使用已收盘的本地历史日线。"
+                    : symbol + " · 按单股任务近十年范围执行，不限当前筛选日期。"
               }
               onConfirm={() => refresh.mutate(ds)}
             >

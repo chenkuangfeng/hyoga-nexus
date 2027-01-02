@@ -2876,6 +2876,7 @@ def run(cfg, task):
                     tracker.writing = False
                 backoff.record(source, ds, None)
                 tracker.log("更新成功", source, received=len(batch), written=written)
+                attempt["received"] = len(batch)
                 item["received"] += len(batch)
                 item["written"] += written
                 if prefer and source == tushare.PROVIDER and ds == "日线" and not repair:

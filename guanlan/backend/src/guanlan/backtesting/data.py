@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 
+from ..market.inputs import BASE_SQL, trading_state
 from ..selection.store import MARKETS, Gap, calendar
 
 
@@ -58,25 +59,15 @@ def panel(db, end, rules, size):
         if r["symbol"] not in idx or r["business_date"] not in dx:
             continue
         cell = (dx[r["business_date"]], idx[r["symbol"]])
-        tag = (r["risk_tag"] or "").strip().upper()
-        if r["suspended"]:
-            status[cell] = -1
-        elif r["suspended"] is not None:
-            if tag in ("1", "ST", "*ST", "SST", "S*ST") or re.match(
-                r"^S?[*]?ST", (r["quote"] or "").upper()
-            ):
-                status[cell] = -2
-            elif tag in ("0", "NORMAL", "正常") or r["quote"]:
-                status[cell] = 1
+        status[cell] = trading_state(r)
     fields = ["open", "high", "low", "close", "volume", "amount", "turnover", "base"]
     raw = {k: np.full(shape, np.nan) for k in fields}
     for r in db.stream_facts(
         "daily_bar",
-        """SELECT symbol,day,opening::double AS o,
+        f"""SELECT symbol,day,opening::double AS o,
         high::double AS h,low::double AS l,closing::double AS c,volume::double AS v,
         amount::double AS a,turnover::double AS t,
-        coalesce(nullif(reference_price::double,0),nullif(previous_close::double,0),
-        closing::double/nullif(1+change_pct::double,0))::double AS base
+        {BASE_SQL} AS base
         FROM daily_bar WHERE day BETWEEN ? AND ? AND adjust='none'""",
         [days[0], days[-1]],
         lo=days[0],
@@ -98,6 +89,9 @@ def panel(db, end, rules, size):
             (status == 1)
             & (
                 ~np.isfinite(raw["close"])
+                | (raw["close"] <= 0)
+                | (raw["amount"] < 0)
+                | (raw["volume"] < 0)
                 | ~np.isfinite(raw["volume"])
                 | ~np.isfinite(raw["amount"])
             )
@@ -105,8 +99,23 @@ def panel(db, end, rules, size):
     )
     if missing.any():
         i, j = np.argwhere(missing)[0]
+        reason = (
+            "交易状态"
+            if status[i, j] == 0
+            else "、".join(
+                title
+                for key, title in (
+                    ("close", "收盘价"),
+                    ("amount", "成交额"),
+                    ("volume", "成交量"),
+                )
+                if not np.isfinite(raw[key][i, j])
+                or raw[key][i, j] < 0
+                or (key == "close" and raw[key][i, j] == 0)
+            )
+        )
         raise Gap(
-            f"{days[i]} {symbols[j]} 等 {missing.sum()} 个股票日缺交易状态、量额或行情"
+            f"{days[i]} {symbols[j]} 的{reason}缺失或无效，共 {missing.sum()} 个股票日异常"
         )
     raw = {k: frame(v) for k, v in raw.items()}
     raw["age"] = frame(age)
@@ -116,12 +125,14 @@ def panel(db, end, rules, size):
     raw["close"] = raw["close"].where(active)
     prev = raw["close"].ffill().shift()
     ratios = raw["base"] / prev
-    if (
-        ((prev.notna() & raw["close"].notna()) & (~np.isfinite(ratios) | (ratios <= 0)))
-        .any()
-        .any()
-    ):
-        raise Gap("连续行情缺少可比价格，请检查昨收或涨跌幅")
+    broken = (
+        prev.notna() & raw["close"].notna() & (~np.isfinite(ratios) | (ratios <= 0))
+    )
+    if broken.any().any():
+        i, j = np.argwhere(broken.to_numpy())[0]
+        raise Gap(
+            f"{days[i]} {symbols[j]} 连续行情缺少可比价格，请检查参考价、昨收或涨跌幅"
+        )
     scale = ratios.where(prev.notna() & raw["close"].notna(), 1.0).cumprod()
     f = {k: raw[k].where(active) / scale for k in ("open", "high", "low", "close")}
     f["volume"] = raw["volume"].where(active)

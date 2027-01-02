@@ -1,29 +1,11 @@
 """按请求读取非行情特征，避免日线策略加载完整财务库。"""
 
-from datetime import date
-
 import numpy as np
 import pandas as pd
 
+from ..market.inputs import FINANCIAL, FLOW, VALUATIONS, financial_updates
 from ..selection.store import Gap
 
-VALUATIONS = {
-    "pe": "市盈率",
-    "pb": "市净率",
-    "ps": "市销率",
-    "market_cap": "总市值（元）",
-    "float_cap": "流通市值（元）",
-    "dividend_yield": "股息率",
-}
-FINANCIAL = {
-    "roe": "净资产收益率",
-    "roa": "总资产收益率",
-    "gross_margin": "毛利率",
-    "net_margin": "净利率",
-    "profit_yoy": "净利润同比",
-    "revenue_yoy": "营收同比",
-}
-FLOW = {"net": "主力净流入（元）", "net_ratio": "主力净流入占比"}
 EXTRA = {
     f"{prefix}.{key}": {"group": label, "formula": name}
     for prefix, label, source in (
@@ -33,24 +15,6 @@ EXTRA = {
     )
     for key, name in source.items()
 }
-
-
-def visibility(extra):
-    """披露日没有时分时，从下一交易日开始可用；缺日期不猜测。"""
-    values = []
-    for key in (
-        "published_at",
-        "filing_date",
-        "disclosure_date",
-        "announce_date",
-        "ann_date",
-    ):
-        if value := extra.get(key):
-            try:
-                values.append(date.fromisoformat(str(value)[:10]))
-            except ValueError:
-                return None
-    return max(values, default=None)
 
 
 def supplement(db, inputs, keys, *, preview=False):
@@ -80,8 +44,8 @@ def load_extra(db, inputs, keys, *, preview=False):
             continue
         if prefix == "FIN":
             records = db.execute(
-                "SELECT * FROM financial_indicator WHERE report_period<=%s ORDER BY report_period,updated_at,id",
-                (days[-1],),
+                "SELECT symbol,report_period,extra,roe,roa,gross_margin,net_margin,profit_yoy,revenue_yoy FROM financial_indicator WHERE report_period<=%s AND symbol=ANY(%s) ORDER BY symbol,report_period,updated_at,id",
+                (days[-1], list(eligible.columns)),
             )
         elif prefix == "VAL":
             records = db.stream_facts(
@@ -96,14 +60,16 @@ def load_extra(db, inputs, keys, *, preview=False):
                 "SELECT * FROM capital_flow WHERE bucket='主力' AND business_date BETWEEN %s AND %s ORDER BY updated_at,id",
                 (days[0], days[-1]),
             )
-        for row in records:
+        updates = (
+            financial_updates(records)
+            if prefix == "FIN"
+            else ((None, r) for r in records)
+        )
+        for released, row in updates:
             s = row["symbol"]
             if s not in eligible:
                 continue
             if prefix == "FIN":
-                released = visibility(row["extra"] or {})
-                if not released or released < row["report_period"]:
-                    continue
                 start = days.searchsorted(released, side="right")
                 if start == len(days):
                     continue
@@ -129,7 +95,7 @@ def members(db, pool, subjects, concept=False):
     )
     rows = db.execute(
         f"""SELECT subject,business_date,array_agg(lpad(record_id,6,'0')) codes FROM {table}
-    WHERE (%s OR provider='ths') AND subject=ANY(%s) AND business_date<=%s AND record_id ~ '^[0-9]{1,6}$' GROUP BY 1,2 ORDER BY business_date DESC""",
+    WHERE (%s OR provider='ths') AND subject=ANY(%s) AND business_date<=%s AND record_id ~ '^[0-9]{{1,6}}$' GROUP BY 1,2 ORDER BY business_date DESC""",
         (not concept, subjects, pool.index[-1]),
     ).fetchall()
     if not rows:
@@ -140,4 +106,4 @@ def members(db, pool, subjects, concept=False):
             r = rows.pop()
             current[r["subject"]] = set(r["codes"])
         codes = set().union(*current.values())
-        pool.loc[d] &= [s[3:] in codes for s in pool.columns]
+        pool.loc[d] &= np.array([s[3:] in codes for s in pool.columns], dtype=bool)

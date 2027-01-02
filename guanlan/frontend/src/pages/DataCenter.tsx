@@ -1,3 +1,4 @@
+import { SourceAudit } from "../features/quality/SourceAudit";
 import { PageFrame, FilterBar } from "../features/shared/PageFrame";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -122,7 +123,7 @@ export function MonitorPage({
       tabs={{
         activeKey: tab,
         onChange: (k) => (k === "个股完整度" ? jump() : change(k)),
-        items: ["概览", "个股完整度", "数据集状态"].map((k) => ({
+        items: ["概览", "个股完整度", "来源检查", "数据集状态"].map((k) => ({
           key: k,
           label: k === "概览" ? "监控概览" : k,
         })),
@@ -148,7 +149,8 @@ export function MonitorPage({
           }
         />
       )}
-      {tab !== "数据集状态" && (
+      {tab === "来源检查" && <SourceAudit />}
+      {tab !== "来源检查" && tab !== "数据集状态" && (
         <FilterBar
           label="监控范围"
           onReset={() => {
@@ -569,7 +571,7 @@ function Stocks({
               rowKey="symbol"
               size="small"
               loading={summary.isFetching}
-              scroll={{ x: 1780 }}
+              scroll={{ x: 2350 }}
               dataSource={data?.rows ?? []}
               rowSelection={{
                 selectedRowKeys: selected,
@@ -615,7 +617,12 @@ function Stocks({
                   "MA20",
                   "MACD",
                   "复权因子",
-                  "资金净额",
+                  "主力净额",
+                  "主力占比",
+                  "资金五档",
+                  "可比价依据",
+                  "交易状态",
+                  "可见财报",
                 ].map((k) => ({
                   title: k,
                   width: 93,

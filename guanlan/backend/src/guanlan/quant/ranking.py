@@ -36,6 +36,15 @@ def industries(db, days):
     return result
 
 
+def restrict_industries(pool, sectors, subjects):
+    """逐日在已有股票池上取行业交集，无历史映射的证券不能入池。"""
+    for day in pool.index:
+        pool.loc[day] &= np.array(
+            [sectors[day].get(symbol[3:]) in subjects for symbol in pool.columns],
+            dtype=bool,
+        )
+
+
 def prediction(db, inputs, version, live):
     """历史禁止调用最终模型。当天按模型原股票池重新过滤。"""
     f, raw, eligible = inputs
@@ -111,8 +120,7 @@ def rank_panel(db, inputs, spec, live=False):
     if spec.symbols:
         pool.loc[:, ~pool.columns.isin(spec.symbols)] = False
     if spec.sectors:
-        for d in c.index:
-            pool.loc[d] &= [sectors[d].get(s[3:]) in spec.sectors for s in c.columns]
+        restrict_industries(pool, sectors, spec.sectors)
     cache = {**f, "amount": raw["amount"], "turnover": raw["turnover"], "波动率": vol}
     for key in keys - cache.keys():
         if key.startswith("#"):

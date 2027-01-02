@@ -9,7 +9,7 @@ from guanlan.collection import quality, quality_plan
 
 def test_quality_schedule(cfg, monkeypatch):
     calls = []
-    monkeypatch.setattr(quality, "scan", lambda settings, force: calls.append(force))
+    monkeypatch.setattr(quality, "scan", lambda settings: calls.append(settings is cfg))
     path = "monitor/schedule"
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers["X-Guanlan"] = "1"

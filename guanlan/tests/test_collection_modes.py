@@ -52,7 +52,7 @@ def test_snapshot_once(cfg, monkeypatch):
                 "data": {
                     "fields": body["fields"].split(","),
                     "items": [
-                        [code + ".SH", "20260108", 10, 12, 8, 11, 10, 20]
+                        [code + ".SH", "20260108", 10, 12, 8, 11, 10, 20, 10, 10]
                         for code in CODES
                     ],
                 },
