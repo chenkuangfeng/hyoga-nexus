@@ -1,11 +1,12 @@
 """批量截止日样本，不向真实来源发起请求。"""
 
+from plan_data import configure, stop_plan
 from datetime import datetime, timedelta
 from decimal import Decimal
 
 import httpx
 import pytest
-from guanlan import jobs, schedules
+from guanlan import jobs
 from guanlan.collection import closing, engine
 from guanlan.collection.catalog import Selection
 from guanlan.collection.tet import Fetcher
@@ -52,23 +53,26 @@ def prepare(db, source, datasets):
         FROM generate_series(600001,600003) i;
         INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
         VALUES ('SH','2026-01-08','2026-01-08','csv','a',1,true)""")
-    schedules.update_task(
-        db,
-        "universe",
-        collection=Selection(
+    configure(db, collection=Selection(
             source=source, exchanges=["SH"], years=1, datasets=datasets
         ),
     )
 
 
 def execute(cfg, key, trigger="manual"):
+    """按前置依赖顺序运行各数据集，汇总本批断言所需的结果。"""
+    from guanlan.collection.plans import selected
+
     with cfg.db() as db:
-        assert engine.enqueue(db, "universe", key, trigger, now=NOW)
-    assert jobs.run_one(cfg)
+        keys = sorted(selected(db,"close"),key=lambda k: {"close/交易状态":0,"close/日线":1}.get(k,2))
+        ids = [engine.enqueue(db, dataset, f"{key}:{dataset}", trigger, now=NOW) for dataset in keys]
+        assert ids and all(ids)
+    for _ in ids:
+        assert jobs.run_one(cfg)
     with cfg.db() as db:
-        job = db.execute("SELECT * FROM job WHERE request_key=%s", (key,)).fetchone()
-        assert job["state"] == "succeeded", job["result"]
-        return job
+        rows = db.execute("SELECT * FROM job WHERE id=ANY(%s) ORDER BY id",(ids,)).fetchall()
+        assert all(row["state"]=="succeeded" for row in rows), rows
+        return {field:[part for row in rows for part in row[field]] for field in ("result","dataset_progress")}
 
 
 def test_batch_end_to_end(cfg, monkeypatch):
@@ -176,8 +180,8 @@ def test_status_and_identity(cfg, monkeypatch):
         # 模拟后两只尚未落盘，上一条作业已经暂停。
         db.remove("security_status", "SH.600002")
         db.remove("security_status", "SH.600003")
-        assert engine.enqueue(db, "universe", "stopped", "manual", now=NOW)
-        assert schedules.stop_active(db, "universe")
+        assert engine.enqueue(db, "close/交易状态", "stopped", "manual", now=NOW)
+        assert stop_plan(db, "close")
     resumed = execute(cfg, "resumed")
     assert resumed["dataset_progress"][0]["skipped"] == 1
     assert len(calls) == 2 and calls[-1].endswith("sh600002,sh600003")
@@ -204,7 +208,7 @@ def test_paused_initialization_keeps_status(cfg, monkeypatch):
         calls.append(start)
         if len(calls) == 2:
             with cfg.db() as db:
-                assert schedules.stop_active(db, "universe")
+                assert stop_plan(db, "close")
         for code in [*CODES, "600099"]:
             yield {"security_id": "SH." + code, "trade_date": str(start), "suspended": True}
 
@@ -215,28 +219,28 @@ def test_paused_initialization_keeps_status(cfg, monkeypatch):
         db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
             SELECT 'SH',d,d,'csv',d::text,1,d='2026-01-07' FROM generate_series(
                 '2026-01-02'::date,'2026-01-07'::date,'1 day'::interval) d""")
-        assert engine.enqueue(db, "universe", "pause", "manual", initialize=True, now=NOW)
+        assert engine.enqueue(db, "close/交易状态", "pause", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     with cfg.db() as db:
         assert db.execute("SELECT state FROM job WHERE request_key='pause'").fetchone()["state"] == "cancelled"
         assert {(r["symbol"], r["business_date"]) for r in db.facts(
             "security_status", "SELECT symbol,business_date FROM security_status"
         )} == {("SH." + code, first) for code in CODES}
-        assert engine.enqueue(db, "universe", "resume", "manual", initialize=True, now=NOW)
+        assert engine.enqueue(db, "close/交易状态", "resume", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     assert calls == [first, DAY, DAY]
     with cfg.db() as db:
         job = db.execute("SELECT * FROM job WHERE request_key='resume'").fetchone()
         assert job["state"] == "succeeded"
         assert job["dataset_progress"][0]["success"] == 3
-        assert engine.enqueue(db, "universe", "covered", "manual", initialize=True, now=NOW)
+        assert engine.enqueue(db, "close/交易状态", "covered", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     assert calls == [first, DAY, DAY]
     with cfg.db() as db:
         job = db.execute("SELECT * FROM job WHERE request_key='covered'").fetchone()
         assert job["dataset_progress"][0]["restored"] == 3
         db.execute("UPDATE trade_calendar SET is_open=true WHERE business_date='2026-01-06'")
-        assert engine.enqueue(db, "universe", "holes", "manual", initialize=True, now=NOW)
+        assert engine.enqueue(db, "close/交易状态", "holes", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     assert calls == [first, DAY, DAY, DAY.replace(day=6)]
 
@@ -257,7 +261,7 @@ def test_initial_tencent_batch(cfg, monkeypatch):
     monkeypatch.setattr(engine.universe, "missing", lambda *_: [])
     with cfg.db() as db:
         prepare(db, "tencent", ["交易状态", "日线"])
-        assert engine.enqueue(db, "universe", "init", "manual", initialize=True, now=NOW)
+        assert engine.enqueue(db, "close/交易状态", "init", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     assert calls == ["https://qt.gtimg.cn/q=sh600001,sh600002,sh600003"]
     with cfg.db() as db:
@@ -288,7 +292,7 @@ def test_tencent_empty_window_keeps_later_bars(cfg, monkeypatch):
     monkeypatch.setattr(engine.universe, "missing", lambda *_: [(first, first), (DAY, DAY)])
     with cfg.db() as db:
         prepare(db, "tencent", ["日线"])
-        assert engine.enqueue(db, "universe", "daily", "manual", initialize=True, now=NOW)
+        assert engine.enqueue(db, "close/日线", "daily", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     with cfg.db() as db:
         job = db.execute("SELECT * FROM job WHERE request_key='daily'").fetchone()
@@ -326,18 +330,20 @@ def test_shared_status_day_and_missing_calendar(cfg, monkeypatch):
         prepare(db, "baostock", ["交易状态", "日线"])
         db.execute("""INSERT INTO security_master(market,symbol,business_date,provider,identity_key,job_id,name,list_date)
             VALUES ('SZ','SZ.000001','2026-01-05','csv','sz',1,'深市样本','2026-01-02')""")
-        schedules.update_task(
-            db, "universe", collection=Selection(
+        configure(db, collection=Selection(
                 source="baostock", exchanges=["SH", "SZ"], years=1, datasets=["交易状态", "日线"]
             ),
         )
-        assert engine.enqueue(db, "universe", "both", "manual", initialize=True, now=NOW)
+        from guanlan.collection.plans import dispatch
+        ids = dispatch(db, "close", "both", NOW, manual=True, initialize=True)
+        assert len(ids) == 2
+    assert jobs.run_one(cfg)
     assert jobs.run_one(cfg)
     assert calls == [(DAY, DAY)]
     with cfg.db() as db:
-        job = db.execute("SELECT * FROM job WHERE request_key='both'").fetchone()
+        job = db.execute("SELECT * FROM job WHERE id=%s", (ids[1],)).fetchone()
         assert job["state"] == "succeeded", job["result"]
-        assert job["dataset_progress"][1]["skipped"] == 4
+        assert job["dataset_progress"][0]["skipped"] == 4
         assert db.facts("security_status", "SELECT count(*) n FROM security_status").fetchone()["n"] == 4
 
 
@@ -361,10 +367,10 @@ def test_initial_long_daily_range(cfg, monkeypatch, source):
     with cfg.db() as db:
         prepare(db, source, ["日线"])
         db.execute("UPDATE security_master SET list_date='2010-01-01'")
-        schedules.update_task(db, "universe", collection=Selection(
+        configure(db, collection=Selection(
             source=source, exchanges=["SH"], years=10, datasets=["日线"]
         ))
-        assert engine.enqueue(db, "universe", "long", "manual", initialize=True, now=NOW)
+        assert engine.enqueue(db, "close/日线", "long", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     assert calls == [("SH." + code, DAY.replace(year=2016), DAY) for code in CODES]
     with cfg.db() as db:
@@ -399,7 +405,7 @@ def test_tencent_pacing_and_pages(cfg, monkeypatch):
     monkeypatch.setattr(engine.universe, "missing", lambda *_: [(DAY - timedelta(days=601), DAY)])
     with cfg.db() as db:
         prepare(db, "tencent", ["日线"])
-        assert engine.enqueue(db, "universe", "paced", "manual", initialize=True, now=NOW)
+        assert engine.enqueue(db, "close/日线", "paced", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     assert gates == ["tencent"] * 6
     for code in CODES:
@@ -439,7 +445,7 @@ def test_history_backup_can_return_to_primary(cfg, monkeypatch):
             market,symbol,business_date,provider,identity_key,job_id,name,list_date)
             SELECT 'SH','SH.'||i,'2026-01-05','csv',i::text,1,'样本','2026-01-02'
             FROM generate_series(600004,600006) i""")
-        assert engine.enqueue(db, "universe", "adaptive", "manual", initialize=True, now=NOW)
+        assert engine.enqueue(db, "close/日线", "adaptive", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     assert calls == [
         (i, provider) for i in range(1, 5) for provider in ("eastmoney", "baostock")

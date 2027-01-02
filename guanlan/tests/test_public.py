@@ -1,5 +1,6 @@
 """公开来源的 SDK 参数、交易日、任务范围与授权浏览回归。"""
 
+from plan_data import save_plan
 import inspect
 from datetime import date
 
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from guanlan import jobs
 from guanlan.api import create_app
 from guanlan.collection import public
-from guanlan.collection.catalog import OWNER, PUBLIC, SCHEMA, Selection, markets
+from guanlan.collection.catalog import PRIMARY_PLAN, PUBLIC, SCHEMA, Selection, markets
 from guanlan.collection.engine import normalize
 from guanlan.collection.public_catalog import DATASETS
 
@@ -21,7 +22,7 @@ def test_catalog_sdk_contract():
 
     assert len(DATASETS) == 46
     for name, spec in DATASETS.items():
-        assert OWNER[name] == spec.group
+        assert name in PRIMARY_PLAN
         assert (name in PUBLIC) == (spec.scope != "stock")
         assert set(spec.markets.split()) == set(markets("auto", name))
         assert (
@@ -107,14 +108,14 @@ def test_public_schedule(cfg, monkeypatch):
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
         client.headers["X-Guanlan"] = "1"
         assert client.post("login", json={"password": "test-password"}).is_success
-        path = "schedules/boards"
+        path = "plans/close"
         plan = {
             "source": "auto",
             "datasets": ["同花顺行业日线"],
             "years": 1,
             "targets": {"ths_industry": ["电池", "银行"]},
         }
-        assert client.patch(path, json={"collection": plan}).is_success
+        assert save_plan(client, path, plan).is_success
         for i in range(2):
             assert client.post(
                 path + "/run", headers={"Idempotency-Key": str(i)}
@@ -126,7 +127,7 @@ def test_public_schedule(cfg, monkeypatch):
             assert result["total"] == 2
             assert result["rows"][0]["body"]["closing"] == "12.34"
         plan["targets"]["ths_industry"] = ["银行"]
-        assert client.patch(path, json={"collection": plan}).is_success
+        assert save_plan(client, path, plan).is_success
         result = client.get("datasets/同花顺行业日线").json()
         assert result["total"] == 1 and result["rows"][0]["body"]["subject"] == "银行"
 

@@ -11,49 +11,6 @@ from .collection import engine, plans, pools, universe
 from .config import Settings
 
 
-def run_schedule_now(
-    db: Connection,
-    code: str,
-    idempotency_key: str,
-    *,
-    initialize=False,
-    retry_from=None,
-    fill=None,
-) -> int | None:
-    """按计划任务编码立即手动触发一次执行；任务不存在返回 None，空清单或忙碌抛 ValueError。"""
-    row = db.execute(
-        "SELECT code,kind FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
-    ).fetchone()
-    if not row:
-        return None
-    if row["kind"] == "collection":
-        job_id = engine.enqueue(
-            db,
-            code,
-            f"collection:{code}:"
-            + (
-                f"fill:{fill}:"
-                if fill
-                else f"retry:{retry_from}:"
-                if retry_from is not None
-                else "initialize:"
-                if initialize
-                else "manual:"
-            )
-            + idempotency_key,
-            "manual",
-            initialize=initialize,
-            retry_from=retry_from,
-            fill=fill,
-            operation=None if initialize or fill or retry_from is not None else "history",
-        )
-        if not job_id:
-            raise ValueError("busy_or_empty")
-        db.execute("UPDATE schedule_task SET last_run_at=now() WHERE code=%s", (code,))
-        return job_id
-    return None
-
-
 def schedule(db: Connection, now: datetime | None = None) -> None:
     """扫描已启用且到期的计划任务并派发执行；空范围不派发。"""
     current = (
@@ -63,62 +20,6 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
     )
     local = current.astimezone(ZoneInfo(schedules.DEFAULT_TIMEZONE))
     managed = plans.schedule(db, local)
-    due_rows = db.execute(
-        """SELECT code,kind,schedule_type,schedule_config,timezone,next_run_at
-           FROM schedule_task
-           WHERE enabled = true AND next_run_at IS NOT NULL AND next_run_at <= %s
-           ORDER BY CASE code WHEN 'reference' THEN 1 WHEN 'universe' THEN 2 WHEN 'prices' THEN 3 ELSE 4 END
-           FOR UPDATE SKIP LOCKED""",
-        (current,),
-    ).fetchall()
-
-    for row in due_rows:
-        tz_name = row["timezone"] or schedules.DEFAULT_TIMEZONE
-        slot_local = row["next_run_at"].astimezone(ZoneInfo(tz_name))
-        slot_stamp = slot_local.strftime("%Y%m%d%H%M")
-        # 前置行情仍在执行时保留到期槽位，下一轮继续检查。
-        if (
-            row["code"] in ("prices", "flows", "universe", "boards")
-            and (row["code"] != "flows" or {"筹码分布","资金分档"}.intersection(
-                (row["schedule_config"].get("collection") or {}).get("datasets",[])
-            ))
-            and db.execute(
-                """SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')""",
-                ("reference" if row["code"] in ("universe", "boards") else "universe",),
-            ).fetchone()
-        ):
-            continue
-        if row["kind"] == "collection":
-            remaining = [
-                d
-                for d in row["schedule_config"]
-                .get("collection", {})
-                .get("datasets", [])
-                if plans.category(row["code"], d) not in managed
-            ]
-            engine.enqueue(
-                db,
-                row["code"],
-                f"collection:{row['code']}:auto:{slot_stamp}",
-                "scheduled",
-                now=local,
-                only=remaining if managed else None,
-                operation="history",
-            )
-        next_at = schedules.next_runs(
-            row["schedule_type"],
-            row["schedule_config"],
-            after=current,
-            count=1,
-            tz_name=tz_name,
-        )[0]
-        db.execute(
-            """UPDATE schedule_task
-               SET last_run_at=%s, next_run_at=%s, updated_at=now()
-               WHERE code=%s""",
-            (current, next_at, row["code"]),
-        )
-
     pools.follow_today(db, local, managed)
 
 
@@ -149,13 +50,13 @@ def claim(db: Connection) -> dict | None:
                  ARRAY(SELECT jsonb_array_elements_text(q.payload #> '{selection,datasets}'))
               OR (prior.payload #> '{selection,datasets}' ? '交易状态'
                   AND q.payload #> '{selection,datasets}' ? '日线')
-              OR ((prior.schedule_code='universe' OR prior.payload #> '{selection,datasets}' ? '日线')
+              OR ((prior.payload #> '{selection,datasets}' ? '日线')
                   AND q.payload #> '{selection,datasets}' ?| ARRAY['技术指标','筹码分布'])))
-        ORDER BY CASE WHEN q.schedule_code='flows'
+        ORDER BY CASE WHEN q.payload->>'plan_code'='capital'
             AND q.payload #> '{selection,datasets}' ?| ARRAY['龙虎榜','席位']
-            AND EXISTS(SELECT FROM job h WHERE h.state='running' AND h.schedule_code='universe')
+            AND EXISTS(SELECT FROM job h WHERE h.state='running' AND h.payload #> '{selection,datasets}' ? '日线')
             THEN 0 ELSE 1 END, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id,generation,payload,kind,schedule_code,trigger_type,created,
+        RETURNING id,generation,payload,kind,dataset_key,trigger_type,created,
         dataset_progress AS resume_progress, CASE WHEN payload ? 'auto_resume' THEN progress END AS resume_floor,
         CASE WHEN payload ? 'plan_code' THEN completed_units END AS saved_unit""").fetchone()
 
@@ -172,7 +73,7 @@ def _freeze_members(db: Connection, task: dict) -> None:
     """在首次领取时固定同批目录结果。租约接管复用原名单，目录失败不回退到示例。"""
     payload = task["payload"]
     parent = db.execute(
-        "SELECT state,result,payload FROM job WHERE id=%s AND schedule_code='reference'",
+        "SELECT state,result,payload FROM job WHERE id=%s AND payload->>'unit_dataset'='同花顺板块目录'",
         (payload["directory_job"],),
     ).fetchone()
 
@@ -236,6 +137,6 @@ def score_after_close(settings: Settings) -> None:
 
     with settings.db() as db:
         if not db.execute(
-            "SELECT 1 FROM job WHERE schedule_code IN ('universe','prices') AND state IN ('queued','running')"
+            "SELECT 1 FROM job WHERE dataset_key LIKE 'close/%' AND state IN ('queued','running')"
         ).fetchone():
             automatic_scores(db)

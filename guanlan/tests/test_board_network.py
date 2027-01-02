@@ -65,7 +65,7 @@ def test_upgrade_mixed_plan(cfg):
             INSERT INTO job(kind,request_key,payload,state) VALUES
             ('collection','old','{"selection":{"datasets":["行业成员"]}}','queued'),
             ('collection','keep','{"selection":{"datasets":["龙虎榜"]}}','queued')""")
-    command.upgrade(config, "head")
+    command.upgrade(config, "060")
     with cfg.db() as db:
         configs = {
             r["code"]: r["schedule_config"].get("collection")

@@ -7,7 +7,7 @@ from . import catalog, licensed
 
 def routes():
     """枚举显式可选的采集入口。自动择源是策略，衍生数据只归本地或导入。"""
-    for dataset in sorted(catalog.OWNER):
+    for dataset in sorted(catalog.PRIMARY_PLAN):
         providers = ("local",) if dataset in catalog.DERIVED else catalog.FEEDS
         for provider in (*providers, "csv"):
             for market in catalog.markets(provider, dataset):

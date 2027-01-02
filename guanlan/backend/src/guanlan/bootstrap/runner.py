@@ -65,8 +65,6 @@ def _version(db: Connection) -> str:
 _READ = {
     "collection_plan": """SELECT code,managed,enabled,schedule_type,config,next_run_at,
         last_run_at,extra_slot,revision,revisions FROM collection_plan""",
-    "schedule_task": """SELECT code,name,description,kind,network,enabled,schedule_type,
-        schedule_config,timezone,next_run_at,last_run_at,updated_at FROM schedule_task""",
     "collection_sources": "SELECT singleton,options FROM collection_sources",
     "collection_settings": "SELECT singleton,pick_days FROM collection_settings",
     "selection_settings": "SELECT singleton,spec,diagnostic,attempted_at FROM selection_settings",
@@ -89,15 +87,11 @@ def _validate(item: Default, row: dict) -> None:
             raise BootstrapError(
                 "selection_settings.spec 不符合智能选股配置要求"
             ) from None
-    if item.table == "schedule_task" and row["kind"] != "collection":
-        raise BootstrapError(f"{item.label} 类型异常，请核对采集执行器")
-    if item.table == "collection_plan" or (
-        item.table == "schedule_task" and row["enabled"]
-    ):
+    if item.table == "collection_plan":
         try:
             validate_schedule(
                 row["schedule_type"],
-                row["config" if item.table == "collection_plan" else "schedule_config"],
+                row["config"],
             )
         except ScheduleError as exc:
             raise BootstrapError(f"{item.label} 调度时间无效，请核对配置") from exc
@@ -114,7 +108,7 @@ def _missing(db: Connection) -> list[Default]:
             AND i.indimmediate AND i.indnkeyatts=1""",
             (table,),
         ).fetchone()
-        key = "code" if table in ("collection_plan", "schedule_task") else "singleton"
+        key = "code" if table == "collection_plan" else "singleton"
         if not primary or primary["name"] != key:
             raise BootstrapError(f"{table} 缺少必要主键 {key}，请核对数据库结构")
         for row in db.execute(query):

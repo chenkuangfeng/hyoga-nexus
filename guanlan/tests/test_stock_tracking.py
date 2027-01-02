@@ -1,12 +1,13 @@
 """新跟踪表、批量接口、独立派发与选股范围回归。"""
 
+from plan_data import configure as set_data
 import json
 from datetime import timedelta
 
 import httpx
 import pytest
 from fastapi import HTTPException
-from guanlan import jobs, schedules, stock_tracking, watchlist
+from guanlan import jobs, stock_tracking, watchlist
 from guanlan.collection import engine, plans, selected_stocks, tushare
 from guanlan.collection.catalog import Selection
 from guanlan.collection.progress import DatasetProgress
@@ -74,10 +75,7 @@ def test_independent_workers(cfg):
 def test_other_plan_same_owner(cfg):
     with cfg.db() as db:
         watchlist.add_items(db, watchlist.WatchlistAddRequest(symbols=[S]))
-        schedules.update_task(
-            db,
-            "reports",
-            collection=Selection(source="auto", datasets=["估值"], years=2),
+        set_data(db, collection=Selection(source="auto", datasets=["估值"], years=2),
         )
         assert plans.dispatch(db, "close", "value", NOW)
         task = jobs.claim(db)
@@ -87,13 +85,13 @@ def test_other_plan_same_owner(cfg):
             enabled=False,
             schedule_type="daily",
             config={"time": "16:00"},
-            parts={"reports": Selection(source="auto", datasets=["利润表"], years=3)},
+            datasets={"利润表": Selection(source="auto", datasets=["利润表"], years=3)},
         )
-        plans.apply_parts(db, "finance", change)
+        plans.save_datasets(db, "finance", change.datasets, change.rate)
         assert (
             db.execute(
-                "SELECT schedule_config FROM schedule_task WHERE code='reports'"
-            ).fetchone()["schedule_config"]["requests_per_minute"]
+                "SELECT settings FROM collection_dataset WHERE code='finance/利润表'"
+            ).fetchone()["settings"]["requests_per_minute"]
             == 45
         )
         engine.guard(db, task, 10)

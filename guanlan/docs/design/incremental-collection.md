@@ -1,6 +1,6 @@
 # 采集进度与刷新策略
 
-六个采集计划通过十三个执行器调用[采集引擎](../../backend/src/guanlan/collection/engine.py)。[策略注册表](../../backend/src/guanlan/collection/cursors.py)覆盖 103 个数据集。新增数据集缺少策略或者重复归类时启动检查会报错。
+六个采集计划直接调用[采集引擎](../../backend/src/guanlan/collection/engine.py)。[策略注册表](../../backend/src/guanlan/collection/cursors.py)覆盖 103 个数据集。新增数据集缺少策略或者重复归类时启动检查会报错。
 
 ## 计划任务 → 配置
 

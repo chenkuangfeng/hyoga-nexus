@@ -18,7 +18,7 @@ import {
 } from "antd";
 import { request } from "../api";
 import { type Catalog, type Selection, datasetLabel } from "../collection";
-import { type ScheduleTask } from "../types";
+import type { JobBrief } from "../types";
 import {
   Estimate,
   poolDraft,
@@ -34,7 +34,10 @@ const defaultStockRule: Rule = {
 export type Clock = {
   code: string;
   name: string;
-  owners: Record<string, string[]>;
+  datasets: string[];
+  batch: string[];
+  batch_only: string[];
+  configured: Record<string, { collection: Selection; requests_per_minute: number }>;
   managed: boolean;
   enabled: boolean;
   revision: number;
@@ -50,18 +53,16 @@ export type Clock = {
   };
   summary: string;
   next_run_at?: string;
-  active: { datasets?: string[]; id: number; state: string; progress: number; plan_code: string }[];
+  active: (JobBrief & { datasets?: string[]; plan_code: string })[];
   last?: { state: string; created: string };
 };
 export type Item = {
   name: string;
   code: string;
   clock: Clock;
-  tasks: ScheduleTask[];
   selected: string[];
 };
 type Draft = Rule & {
-  owner: string;
   ds: string;
   enabled: boolean;
   wide: boolean;
@@ -82,7 +83,7 @@ const time = (value?: string) =>
         hour12: false,
       })
     : "";
-/** 将目录按数据集显示，旧计划只取属于本时钟的选择，跨组授权由服务端合并。 */
+/** 每个计划按数据集展示授权，保存时仅提交当前计划选择的项目。 */
 export function Configure({
   row,
   catalog,
@@ -101,19 +102,8 @@ export function Configure({
   const [intervals, setIntervals] = useState(plan.refresh_minutes ?? {});
   const [revisions, setRevisions] = useState(plan.revisions ?? {});
   const [config, setConfig] = useState(plan.config);
-  const [enabled, setEnabled] = useState(
-    enable ||
-      plan.enabled ||
-      (!plan.managed &&
-        row.tasks
-          .filter((t) =>
-            t.collection?.datasets.some((ds) =>
-              plan.owners[t.code].includes(ds),
-            ),
-          )
-          .every((t) => t.enabled) &&
-        row.selected.length > 0),
-  );
+  const [enabled, setEnabled] = useState(enable || plan.enabled);
+  const selections = Object.values(plan.configured).map(item => item.collection);
   const [rate, setRate] = useState<number | null>(null);
   const { data: sources } = useSources();
   const [retries, setRetries] = useState<number | null>(null);
@@ -121,15 +111,11 @@ export function Configure({
   const [preview, setPreview] = useState(false);
   const [search, setSearch] = useState("");
   const [targets, setTargets] = useState<Record<string, string[]>>(() =>
-    Object.assign({}, ...row.tasks.map((t) => t.collection?.targets ?? {})),
+    Object.assign({}, ...selections.map(item => item.targets ?? {})),
   );
-  const [full, setFull] = useState<string[]>(() => {
-    const saved = row.tasks.find((t) => t.code === "boards")?.collection;
-    return saved?.all_boards ?? [];
-  });
+  const [full, setFull] = useState<string[]>(() => selections.flatMap(item => item.all_boards ?? []));
   const [exchanges, setExchanges] = useState(
-    row.tasks.find((t) => t.collection?.exchanges?.length)?.collection
-      ?.exchanges ?? ["SH", "SZ", "BJ"],
+    selections.find(item => item.exchanges?.length)?.exchanges ?? ["SH", "SZ", "BJ"],
   );
   // 只有空白草稿使用预设，用户明确清空后也应保留空选择。
   const marketDefault = plan.code !== "finance";
@@ -137,67 +123,28 @@ export function Configure({
   const selectable = (r: Pick<Draft, "legacy" | "ds">) =>
     !r.legacy && !!catalog.options[r.ds]?.auto?.length;
   const [items, setItems] = useState<Draft[]>(() => {
-    // 日线附加项在其他计划已有主配置，首次全选不重复派发或扩大财务范围。
-    const primary = new Set(row.tasks
-      .filter(t => !["quotes", "universe"].includes(t.code))
-      .flatMap(t => plan.owners[t.code]));
-    const drafts: Draft[] = row.tasks.flatMap((t) => {
-      const old = t.collection,
-        wide = ["quotes", "universe"].includes(t.code);
-      return plan.owners[t.code]
-        .filter(
-          (ds) =>
-            !(
-              ds === "分钟" &&
-              t.code === "prices" &&
-              !old?.datasets.includes(ds)
-            ),
-        )
-        .map((ds) => {
-          const rule = old?.rules?.[ds];
-          const legacy = !!(
-            old?.markets?.length ||
-            old?.symbols?.length ||
-            old?.source === "csv"
-          );
-          return {
-            owner: t.code,
-            ds,
-            wide,
-            legacy,
-            enabled:
-              !!old?.datasets.includes(ds) ||
-              (initial &&
-                selectable({ legacy, ds }) &&
-                (!wide || (marketDefault && primary.has(ds)))),
-            ...rule,
-            source:
-              rule?.source ||
-              (wide || legacy || old?.datasets.includes(ds)
-                ? old?.source
-                : undefined) ||
-              "auto",
-            years: rule?.years || old?.years || (wide ? 5 : 3),
-            ...poolDraft(
-              !legacy &&
-                !wide &&
-                !catalog.public.includes(ds) &&
-                !old?.datasets.includes(ds)
-                ? (marketDefault ? { scope: "market" } : defaultStockRule)
-                : rule,
-            ),
-          };
-        });
+    // 全市场与股票池是同一数据集的备选范围，每次只保存其中一种。
+    return plan.datasets.flatMap(ds => {
+      const saved = plan.configured[ds]?.collection;
+      const batch = plan.batch.includes(ds);
+      const scopes = plan.batch_only.includes(ds) ? [true] : batch ? [false, true] : [false];
+      return scopes.map(wide => {
+        const old = !!saved?.exchanges?.length === wide ? saved : undefined;
+        const rule = old?.rules?.[ds];
+        const legacy = !!(old?.markets?.length || old?.symbols?.length || old?.source === "csv");
+        return {
+          ds, wide, legacy,
+          enabled: !!old || (initial && selectable({ legacy, ds }) &&
+            !plan.batch_only.includes(ds) && wide === batch),
+          ...rule,
+          source: rule?.source || old?.source || "auto",
+          years: rule?.years || old?.years || (wide ? 5 : 3),
+          ...poolDraft(!old && !wide && !catalog.public.includes(ds)
+            ? (marketDefault ? { scope: "market" } : defaultStockRule) : rule),
+        };
+      });
     });
-    // 历史双范围只形成一行。已有全市场优先，同范围分钟线优先实时执行器。
-    const chosen = new Map<string, Draft>();
-    for (const d of drafts.filter((i) => i.enabled)) {
-      const prior = chosen.get(d.ds);
-      if (!prior || d.wide || d.owner === "realtime") chosen.set(d.ds, d);
-    }
-    return drafts.map((d) => ({ ...d, enabled: chosen.get(d.ds) === d }));
   });
-  // 目录保留执行器边界。界面按数据集归并，避免全选时同时启动全市场和逐股任务。
   const variants = new Map<string, Draft[]>();
   for (const item of items) {
     const group = variants.get(item.ds) ?? [];
@@ -206,7 +153,7 @@ export function Configure({
   }
   const groups = Array.from(variants.values());
   const extras = groups
-    .filter((g) => g.length === 1 && g[0].owner === "universe")
+    .filter((g) => plan.batch_only.includes(g[0].ds))
     .flat();
   const rows = groups
     .filter((g) => !extras.includes(g[0]))
@@ -306,7 +253,7 @@ export function Configure({
       items.map((x) =>
         x === r
           ? { ...x, ...patch }
-          : r.wide && x.owner === r.owner && (patch.source || patch.years)
+          : r.wide && x.wide && (patch.source || patch.years)
             ? { ...x, ...patch }
             : x,
       ),
@@ -331,7 +278,7 @@ export function Configure({
   ];
   const values = (k: string) =>
     targets[k] ?? catalog.target_defaults?.[k] ?? [];
-  // 目标按执行器与类别共享。行内显示具体联动项，保存协议仍使用原来的 targets。
+  // 目标在计划内按类别共享。行内显示具体联动项，保存协议仍使用原来的 targets。
   function targetPicker(r: Draft, k: string) {
     const label: string =
       (
@@ -402,8 +349,8 @@ export function Configure({
                   ...new Set([
                     ...Object.keys(indices),
                     ...(catalog.target_defaults?.index ?? []),
-                    ...row.tasks.flatMap(
-                      (t) => t.collection?.targets?.index ?? [],
+                    ...selections.flatMap(
+                      (item) => item.targets?.index ?? [],
                     ),
                   ]),
                 ].map((value) => ({
@@ -428,36 +375,25 @@ export function Configure({
   const available = rows.filter(selectable);
   const checked = available.filter((item) => selected.includes(item)).length;
   const parts: Record<string, Selection> = {};
-  for (const task of row.tasks) {
-    const rows = selected.filter((i) => i.owner === task.code);
-    if (!rows.length) continue;
-    const old = task.collection;
-    const first = rows[0];
-    const datasets = rows.map((r) => r.ds);
-    const targetKinds = [
-      ...new Set(datasets.flatMap((ds) => catalog.target_kinds?.[ds] ?? [])),
-    ];
+  for (const r of selected) {
+    const old = plan.configured[r.ds]?.collection;
+    const datasets = [r.ds];
+    const targetKind = catalog.target_kinds?.[r.ds];
     const part: Selection = {
-      source: first.wide || first.legacy ? first.source! : "auto",
-      years: first.years!,
+      source: r.wide || r.legacy ? r.source! : "auto",
+      years: r.years!,
       datasets,
       retries: retries ?? old?.retries ?? 1,
       retry_delay: delay ?? old?.retry_delay ?? 2,
-      targets: Object.fromEntries(
-        targetKinds
-          .filter((k) => targets[k]?.length)
-          .map((k) => [k, targets[k]]),
-      ),
+      targets: targetKind && targets[targetKind]?.length ? { [targetKind]: targets[targetKind] } : {},
     };
-    if (first.wide) part.exchanges = exchanges;
-    else if (first.legacy) {
+    if (r.wide) part.exchanges = exchanges;
+    else if (r.legacy) {
       part.symbols = old?.symbols;
       part.markets = old?.markets;
     } else
-      part.rules = Object.fromEntries(
-        rows.map((r) => [
-          r.ds,
-          {
+      part.rules = {
+        [r.ds]: {
             scope: r.scope,
             ...(r.scope === "mix"
               ? {
@@ -472,14 +408,10 @@ export function Configure({
             stocks: r.scope === "stocks" ? r.stocks : [],
             kind: r.kind,
             board: r.scope === "board" ? r.board : "",
-          },
-        ]),
-      );
-    if (task.code === "boards") {
-      const chosen = rows.filter(expanded).map((r) => r.ds);
-      part.all_boards = chosen;
-    }
-    parts[task.code] = part;
+        },
+      };
+    if (expanded(r)) part.all_boards = datasets;
+    parts[r.ds] = part;
   }
   const timing = useQuery({
     queryKey: ["collection", "schedule-preview", kind, config],
@@ -531,7 +463,7 @@ export function Configure({
         ? "启用前请勾选数据集"
         : wide && !exchanges.length
           ? "请指定交易所"
-          : parts.universe && !parts.universe.datasets.includes("日线")
+          : plan.code === "close" && wide && !parts["日线"]?.exchanges?.length
             ? "全市场行情需同时选择日线"
             : selected.some(
                   (r) =>
@@ -600,16 +532,6 @@ export function Configure({
         秒
       </Flex>
 
-      {!plan.managed && row.tasks.some((t) => t.enabled) && (
-        <Alert
-          type="warning"
-          message="保存后，这些数据集统一使用上方频率。请核对原计划中已开启和已关闭的项目。"
-          description={row.tasks
-            .filter((t) => t.enabled)
-            .map((t) => t.name + " · " + t.schedule_summary)
-            .join("，")}
-        />
-      )}
       {plan.code === "live" && (
         <Alert
           type="info"
@@ -654,7 +576,7 @@ export function Configure({
         />
       )}
       {extras.length > 0 &&
-        (parts.universe?.datasets.includes("日线") ||
+        (!!parts["日线"]?.exchanges?.length ||
           extras.some((i) => i.enabled)) && (
           <Space direction="vertical" style={{ width: "100%" }}>
             <Typography.Text>全市场日线附加项（可选）</Typography.Text>
@@ -749,7 +671,7 @@ export function Configure({
         size="small"
         pagination={false}
         scroll={{ x: showRules ? 890 : 730, y: 410 }}
-        rowKey={(r) => r.owner + r.ds}
+        rowKey={(r) => r.ds}
         dataSource={visible}
         columns={[
           {
@@ -869,7 +791,7 @@ export function Configure({
                     .filter(
                       (v) =>
                         v !== "csv" &&
-                        (r.owner !== "quotes" ||
+                        (!r.wide || r.ds !== "行情快照" ||
                           ["auto", "tencent"].includes(v)),
                     )
                     .map((value) => ({
@@ -956,7 +878,7 @@ export function Configure({
               enabled,
               schedule_type: kind,
               config,
-              parts,
+              datasets: parts,
               revision: plan.revision,
               refresh_minutes: Object.fromEntries(Object.entries(intervals).filter(
                 ([ds, minutes]) => minutes > 0 && selected.some(r => r.ds === ds)
@@ -975,7 +897,7 @@ export function Configure({
         selected
           .filter((r) => r.source === "auto")
           .map((r) => (
-            <div key={r.owner + r.ds}>
+            <div key={r.ds}>
               {datasetLabel(r.ds)} ·{" "}
               {Object.entries(catalog.auto_routes?.[r.ds] ?? {})
                 .map(
@@ -998,7 +920,7 @@ export function Configure({
             plan={part}
             rate={
               rate ??
-              row.tasks.find((t) => t.code === o)?.requests_per_minute ??
+              plan.configured[o]?.requests_per_minute ??
               60
             }
           />

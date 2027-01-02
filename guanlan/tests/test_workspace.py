@@ -1,5 +1,6 @@
 """使用专用 PostgreSQL 空库，所有测试在独立 schema 内迁移。"""
 
+from plan_data import run_dataset
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from guanlan import jobs, service
@@ -20,13 +21,13 @@ def test_access_and_plan(cfg, local_plan):
         assert c.post(url + "pools", json={}).status_code == 404
         assert "pools" not in c.get(url + "workspace").json()
         c.headers["Idempotency-Key"] = "abc"
-        first = c.post(url + "schedules/reference/run")
+        first = c.post(url + "plans/base/run")
         assert (
-            first.status_code == 202
-            and first.json() == c.post(url + "schedules/reference/run").json()
+            first.status_code == 200
+            and first.json() == c.post(url + "plans/base/run").json()
         )
         assert jobs.run_one(cfg)
-        assert c.get(url + "jobs/" + str(first.json()["id"])).json()["progress"] == 100
+        assert c.get(url + "jobs/" + str(first.json()["ids"][0])).json()["progress"] == 100
         state = c.get(url + "workspace")
         assert "secret-value" not in state.text
         assert state.json()["jobs"][0]["result"][0]["written"] == 1
@@ -41,7 +42,7 @@ def test_access_and_plan(cfg, local_plan):
                 )
                 == b"secret-value"
             )
-            j = jobs.run_schedule_now(db, "reference", "extra")
+            j = run_dataset(db, "base/日历", "extra")
             task = jobs.claim(db)
         assert c.post(url + f"jobs/{j}/cancel").is_success
         with cfg.db() as db:
@@ -57,7 +58,7 @@ def test_lease(cfg, local_plan):
     with cfg.db() as db:
         jobs.schedule(db)
         assert not jobs.claim(db)
-        jobs.run_schedule_now(db, "reference", "one")
+        run_dataset(db, "base/日历", "one")
     with cfg.db() as db:
         first = jobs.claim(db)
         with cfg.db() as concurrent:

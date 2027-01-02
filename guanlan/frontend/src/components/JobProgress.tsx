@@ -38,12 +38,12 @@ export function JobPoller({ job }: { job: JobBrief }) {
   useEffect(() => {
     if (!data || data.state === job.state) return;
     void queryClient.invalidateQueries({ queryKey: ["workspace"] });
-    if (job.schedule_code) {
+    if (job.dataset_key) {
       void queryClient.invalidateQueries({
         queryKey: ["schedule-logs"],
       });
     }
-  }, [data?.state, job.state, job.schedule_code]);
+  }, [data?.state, job.state, job.dataset_key]);
   return null;
 }
 

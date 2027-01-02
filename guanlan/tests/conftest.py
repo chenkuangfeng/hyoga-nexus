@@ -1,5 +1,6 @@
 """使用专用 PostgreSQL 空库，所有测试在独立 schema 内迁移。"""
 
+from plan_data import configure
 import os
 import uuid
 
@@ -42,7 +43,6 @@ def local_plan(cfg, tmp_path):
     """隔离 CSV 任务供调度、租约及幂等测试使用。"""
     from datetime import datetime
 
-    from guanlan import schedules
     from guanlan.collection.catalog import Selection
     from guanlan.market import ZONE
 
@@ -54,14 +54,13 @@ def local_plan(cfg, tmp_path):
         source="csv", datasets=["日历"], markets=["SH"], symbols=[], years=1
     )
     with cfg.db() as db:
-        schedules.update_task(db, "reference", collection=plan)
+        configure(db, collection=plan)
     return plan
 
 
 @pytest.fixture()
 def daily_plan(cfg):
     """配置停用的腾讯日线，测试中仅使用替身。"""
-    from guanlan import schedules
     from guanlan.collection.catalog import Selection
 
     plan = Selection(
@@ -72,5 +71,5 @@ def daily_plan(cfg):
         years=3,
     )
     with cfg.db() as db:
-        schedules.update_task(db, "prices", collection=plan)
+        configure(db, collection=plan)
     return plan

@@ -1,5 +1,7 @@
 """清单内联网授权、日线解析和可恢复的分页写入。"""
 
+from plan_data import save_plan
+from plan_data import run_dataset
 from datetime import date, datetime, timedelta
 
 import httpx
@@ -105,9 +107,9 @@ def test_daily(cfg, monkeypatch):
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers.update({"X-Guanlan": "1", "Idempotency-Key": "a"})
         assert c.get("market").status_code == 401
-        assert c.post("schedules/prices/run").status_code == 401
+        assert c.post("plans/close/run").status_code == 401
         c.post("login", json={"password": "test-password"})
-        assert c.post("schedules/prices/run").status_code == 409
+        assert c.post("plans/close/run").status_code == 409
         plan = {
             "source": "tencent",
             "markets": ["HK", "SH"],
@@ -115,16 +117,16 @@ def test_daily(cfg, monkeypatch):
             "years": 3,
             "datasets": ["日线"],
         }
-        assert c.patch("schedules/prices", json={"collection": plan}).is_success
+        assert save_plan(c, "plans/close", plan).is_success
         assert not c.get("market").json()["automatic"]
         assert not calls
         for key in ["a", "b", "c"]:
             c.headers["Idempotency-Key"] = key
-            job = c.post("schedules/prices/run").json()["id"]
-            assert c.post("schedules/prices/run").json()["id"] == job
+            job = c.post("plans/close/run").json()["ids"][0]
+            assert c.post("plans/close/run").json()["ids"][0] == job
             assert (
                 c.post(
-                    "schedules/prices/run", headers={"Idempotency-Key": "busy"}
+                    "plans/close/run", headers={"Idempotency-Key": "busy"}
                 ).status_code
                 == 409
             )
@@ -151,13 +153,13 @@ def test_daily(cfg, monkeypatch):
 @pytest.mark.parametrize("action", ["cancel", "remove", "expire"])
 def test_stop_in_flight(cfg, monkeypatch, action, daily_plan):
     with cfg.db() as db:
-        job = jobs.run_schedule_now(db, "prices", "test")
+        job = run_dataset(db, "close/日线", "test")
 
     def source(client, symbol, start, end):
         with cfg.db() as db:
             if action == "remove":
                 db.execute(
-                    "UPDATE schedule_task SET schedule_config=schedule_config-'collection' WHERE code='prices'"
+                    "DELETE FROM collection_dataset WHERE code='close/日线'"
                 )
             elif action == "cancel":
                 db.execute("UPDATE job SET state='cancelled'")

@@ -17,25 +17,23 @@ from .public_catalog import DATASETS, DEFAULTS, THS_DATASETS
 EASTMONEY_ROUTES = dict.fromkeys(("六类池", "龙虎榜", "席位"), "eastmoney")
 
 THS_KINDS = {n: d.scope for n, d in THS_DATASETS.items() if d.scope.startswith("ths_")}
-GROUPS = {
-    # 保留各数据集原本的主计划，扩展授权仅由全市场计划显式选择。
-    "universe": "日线 复权因子 交易状态 估值 股本 指标 资金分档",
-    "quotes": "行情快照",
-    "realtime": "行情快照 分钟 热榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价",
-    "reference": "证券 日历 交易状态 股本 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格",
-    "prices": "日线 指数 复权因子 分钟 技术指标",
-    "flows": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易 筹码分布",
-    "reports": "估值 指数估值 财报头 财报原项 利润表 资产负债表 现金流量表 指标 预告快报 分部经营",
-    "events": "公司行动 事件索引 回购 股东机构 研报预测 调研 文件 股东户数 股份解禁 股份质押 股东增减持 风险事件",
-    "macro": "利率曲线 宏观发布 汇率",
+# 目录直接声明业务计划归属。同名附加项仅允许在收盘行情按交易所采集。
+PLAN_DATASETS = {
+    "base": "证券 日历 股本 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格 同花顺板块目录 北交所两融标的 同花顺个股行业 同花顺个股概念 同花顺行业成员 同花顺概念成员 指数成分权重 中证调样公告".split(),
+    "live": "行情快照 分钟 热榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价 港股人气榜 盘口快照 分时成交明细 盘前分钟 港股分钟".split(),
+    "close": "日线 复权因子 交易状态 估值 股本 指标 资金分档 指数 技术指标 筹码分布 指数估值 同花顺行业日线 同花顺概念日线 中证指数估值 指数PB".split(),
+    "capital": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易 同花顺行业资金首页 同花顺概念资金首页 北交所两融汇总 北交所两融明细 全市场资金流 北向历史汇总 个股投票 机构参与度".split(),
+    "finance": "财报头 财报原项 利润表 资产负债表 现金流量表 指标 预告快报 分部经营 商誉减值专题 商誉减值预期专题 港股盈利预测 公司行动 事件索引 回购 股东机构 研报预测 调研 文件 股东户数 股份解禁 股份质押 股东增减持 风险事件 IPO审核进度 深市互动问答 沪市互动问答 个股新闻".split(),
+    "other": "利率曲线 宏观发布 汇率 社融 M2同比 PPI同比 出口同比 工业增加值同比 非制造业PMI AH配对比价 转债正股比价 转债价值序列 沪市ETF份额 深市ETF份额 基金股票组合 基金行业配置 互联互通机构统计".split(),
+ }
+BATCH_DATASETS = {'live': ['行情快照'], 'close': ['日线', '复权因子', '交易状态', '估值', '股本', '指标', '资金分档']}
+BATCH_ONLY = frozenset(['股本', '指标', '资金分档'])
+PRIMARY_PLAN = {
+    ds: code for code, names in PLAN_DATASETS.items() for ds in names
+    if not (code == "close" and ds in BATCH_ONLY)
 }
-for _name, _item in DATASETS.items():
-    GROUPS[_item.group] = (GROUPS.get(_item.group, "") + " " + _name).strip()
-OWNER = {ds: code for code, names in GROUPS.items() for ds in names.split()}
-OWNERS: dict[str, set[str]] = {}
-for _code, _names in GROUPS.items():
-    for _ds in _names.split():
-        OWNERS.setdefault(_ds, set()).add(_code)
+
+
 SOURCES = {
     "auto": "自动择源",
     "akshare": "AKShare 公开数据",
@@ -143,7 +141,7 @@ def dictionary():
                 ds, {"keys": key.split(","), "market": market, "fields": {}, "batch": batch}
             )
             item["fields"][field] = [name, unit, rule]
-    if set(result) - {"溯源", "覆盖"} != set(OWNER):
+    if set(result) - {"溯源", "覆盖"} != set(PRIMARY_PLAN):
         raise RuntimeError("collection_dictionary_mismatch")
     return result
 
@@ -200,7 +198,7 @@ class Selection(TaskScope, extra="forbid"):
             provider = rule.source or self.source
             if (
                 ds not in self.datasets
-                or ds not in OWNER
+                or ds not in PRIMARY_PLAN
                 or self.source == "csv"
                 or provider == "csv"
                 or self.exchanges
@@ -237,7 +235,7 @@ class Selection(TaskScope, extra="forbid"):
         if self.markets and any(s.split(".")[0] not in self.markets for s in self.symbols):
             raise ValueError("invalid_input")
         for ds in self.datasets:
-            if ds not in OWNER:
+            if ds not in PRIMARY_PLAN:
                 raise ValueError("invalid_input")
             supported = set(markets(self.source, ds))
             if not supported:
@@ -256,7 +254,7 @@ class Selection(TaskScope, extra="forbid"):
 
 def markets(provider: str, ds: str) -> list[str]:
     """本地文件也按数据字典区分 A 股和港股特有项目。"""
-    if ds not in OWNER:
+    if ds not in PRIMARY_PLAN:
         return []
     if ds in THS_DATASETS and provider not in ("auto", "ths"):
         return []

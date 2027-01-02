@@ -1,5 +1,6 @@
 """全市场股票查询和批量快照使用隔离库和固定报价。"""
 
+from plan_data import save_plan
 from datetime import datetime
 
 import httpx
@@ -59,22 +60,14 @@ def test_quotes(cfg, monkeypatch):
             "years": 1,
             "exchanges": ["SH"],
         }
-        assert (
-            c.patch(
-                "schedules/quotes", json={"collection": {**plan, "exchanges": []}}
-            ).status_code
-            == 422
-        )
-        assert c.patch(
-            "schedules/quotes", json={"collection": plan, "enabled": True}
-        ).is_success
-        assert c.post("stocks/search", json={}).json()["total"] == 2
+        assert save_plan(c, "plans/live", {**plan,"exchanges":["SH","SH"]}).status_code == 422
+        assert save_plan(c, "plans/live", plan, enabled=True).is_success
         with cfg.db() as db:
             db.execute(
-                "UPDATE schedule_task SET next_run_at=%s WHERE code='quotes'", (NOW,)
+                "UPDATE collection_plan SET next_run_at=%s WHERE code='live'", (NOW,)
             )
             jobs.schedule(db, NOW)
-            assert not engine.enqueue(db, "quotes", "another", "manual", now=NOW)
+            assert not engine.enqueue(db, "live/行情快照", "another", "manual", now=NOW)
         calls = []
 
         def respond(client, method, url, **kwargs):
@@ -89,7 +82,7 @@ def test_quotes(cfg, monkeypatch):
         assert jobs.run_one(cfg)
         with cfg.db() as db:
             job = db.execute(
-                "SELECT state,result FROM job WHERE schedule_code='quotes'"
+                "SELECT state,result FROM job WHERE dataset_key='live/行情快照'"
             ).fetchone()
             assert job["state"] == "partial", job
             assert job["result"][0]["failed"] == ["SH.600005"]

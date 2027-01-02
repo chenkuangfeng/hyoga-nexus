@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from .catalog import OWNER, SCHEMA
+from .catalog import PRIMARY_PLAN, SCHEMA
 from .cursors import POLICY
 from .public_catalog import DATASETS, TABLES
 
@@ -77,7 +77,7 @@ DATASET_TABLES: dict[str, str] = {
     "宏观发布": "macro_release",
 }
 
-if set(DATASET_TABLES) != set(OWNER) or len(set(DATASET_TABLES.values())) != len(OWNER):
+if set(DATASET_TABLES) != set(PRIMARY_PLAN) or len(set(DATASET_TABLES.values())) != len(PRIMARY_PLAN):
     raise RuntimeError("dataset_tables_mismatch")
 
 # 仅拉当日的数据集，保留粒度由 identity_components 决定。

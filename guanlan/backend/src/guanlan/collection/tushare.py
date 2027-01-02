@@ -207,7 +207,7 @@ def daily_range(call, token, symbols, start, end):
 
 
 def snapshot(call, token, ds, day):
-    """一次读取沪深京同日截面。只在任务内缓存，由执行器逐批选出授权证券。"""
+    """一次读取沪深京同日截面。只在任务内缓存，由采集引擎逐批选出授权证券。"""
     if ds not in BULK:
         raise ValueError("unsupported_source")
     rows = {}

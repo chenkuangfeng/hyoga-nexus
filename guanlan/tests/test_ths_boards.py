@@ -1,5 +1,6 @@
 """隔离验证同花顺目录、分页拒绝、独立提交和概念指数身份。"""
 
+from plan_data import configure
 from datetime import date, datetime
 
 import httpx
@@ -140,7 +141,7 @@ def test_ths_pipeline(cfg, monkeypatch):
     from datetime import timedelta
 
     from fastapi.testclient import TestClient
-    from guanlan import jobs, schedules
+    from guanlan import jobs
     from guanlan.api import create_app
     from guanlan.collection import engine
     from guanlan.collection.plans import dispatch
@@ -181,22 +182,13 @@ def test_ths_pipeline(cfg, monkeypatch):
     monkeypatch.setattr(engine.CollectionClient, "request", request)
     monkeypatch.setattr(engine, "reserve", lambda *_: True)
     with cfg.db() as db:
-        schedules.update_task(
-            db,
-            "flows",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="auto", years=1, datasets=["同花顺概念资金首页"]
             ),
         )
-        schedules.update_task(
-            db,
-            "reference",
-            collection=Selection(source="auto", years=1, datasets=["同花顺板块目录"]),
+        configure(db, collection=Selection(source="auto", years=1, datasets=["同花顺板块目录"]),
         )
-        schedules.update_task(
-            db,
-            "boards",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="auto",
                 years=1,
                 datasets=["同花顺行业成员", "同花顺概念日线", "同花顺个股概念"],
@@ -356,7 +348,7 @@ def test_retire_snapshots(cfg):
                     VALUES ('collection',%s,%s,'queued')""",
                 (ds, Jsonb({"selection": {"datasets": [ds]}})),
             )
-    command.upgrade(Config("alembic.ini"), "head")
+    command.upgrade(Config("alembic.ini"), "060")
     with cfg.db() as db:
         result = db.execute(
             "SELECT schedule_config FROM schedule_task WHERE code='boards'"

@@ -1,5 +1,6 @@
 """采集摘要与租约隔离，使用本地任务和可控时钟。"""
 
+from plan_data import run_dataset
 from guanlan import jobs, sync
 from guanlan.collection import progress
 from guanlan.collection.progress import DatasetProgress
@@ -34,7 +35,7 @@ def test_summary(monkeypatch):
 
 def test_snapshot_lease(cfg, local_plan):
     with cfg.db() as db:
-        jobs.run_schedule_now(db, "reference", "snapshot")
+        run_dataset(db, "base/日历", "snapshot")
         first = jobs.claim(db)
         tracker = first["dataset_tracker"] = DatasetProgress(
             [("日历", "SH", [], None)]

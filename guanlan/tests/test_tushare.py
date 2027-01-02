@@ -1,5 +1,6 @@
 """仅用脱敏替身验证 Tushare 字段、额度及数据边界。"""
 
+from plan_data import configure as set_data, run_dataset
 from datetime import date, timedelta
 
 import httpx
@@ -96,7 +97,7 @@ def test_throttle(unit, seconds):
 
 
 def test_quota_isolation(cfg, monkeypatch):
-    from guanlan import jobs, schedules
+    from guanlan import jobs
     from guanlan.collection.catalog import Selection
 
     def reject(*args, **kwargs):
@@ -109,10 +110,7 @@ def test_quota_isolation(cfg, monkeypatch):
     monkeypatch.setattr(licensed, "credential", lambda *args: "offline")
     monkeypatch.setattr(httpx.Client, "request", reject)
     with cfg.db() as db:
-        schedules.update_task(
-            db,
-            "reports",
-            collection=Selection(
+        set_data(db, collection=Selection(
                 source="tushare_pro",
                 datasets=["估值"],
                 symbols=["SH.600519"],
@@ -120,7 +118,7 @@ def test_quota_isolation(cfg, monkeypatch):
                 years=1,
             ),
         )
-        assert jobs.run_schedule_now(db, "reports", "test")
+        assert run_dataset(db, "close/估值", "test")
     assert jobs.run_one(cfg)
     with cfg.db() as db:
         assert "daily_basic" in health(db)["tushare_pro"]["cooldowns"]
@@ -131,7 +129,7 @@ def test_quota_isolation(cfg, monkeypatch):
 
 def test_index_resume_on_hourly_limit(cfg, monkeypatch):
     """每次只允许一个指数成功，下一次从缺失代码接着取。"""
-    from guanlan import jobs, schedules
+    from guanlan import jobs
     from guanlan.collection.catalog import Selection
 
     calls = []
@@ -151,16 +149,13 @@ def test_index_resume_on_hourly_limit(cfg, monkeypatch):
     monkeypatch.setattr(licensed, "credential", lambda *args: "offline")
     monkeypatch.setattr(httpx.Client, "request", request)
     with cfg.db() as db:
-        schedules.update_task(
-            db,
-            "prices",
-            collection=Selection(source="tushare_pro", datasets=["指数"], years=1),
+        set_data(db, collection=Selection(source="tushare_pro", datasets=["指数"], years=1),
         )
     for n in range(2):
         with cfg.db() as db:
             db.execute("DELETE FROM source_cooldown")
             db.execute("DELETE FROM collection_pace")
-            assert jobs.run_schedule_now(db, "prices", f"resume-{n}")
+            assert run_dataset(db, "close/指数", f"resume-{n}")
         assert jobs.run_one(cfg)
         with cfg.db() as db:
             assert (
@@ -309,8 +304,7 @@ def test_auto_history_partial(cfg, monkeypatch):
         db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
             SELECT 'SH',d,d,'csv',d::text,1,true FROM generate_series(
                 '2026-01-06'::date,'2026-01-07'::date,'1 day'::interval) d""")
-        assert engine.enqueue(
-            db, "universe", "history", "manual", initialize=True, now=NOW
+        assert engine.enqueue(db, "close/日线", "history", "manual", initialize=True, now=NOW
         )
     assert jobs.run_one(cfg)
     assert calls[1::2] == [("20260107", "20260107")] * 3
@@ -425,7 +419,7 @@ def test_market_metrics_snapshot(cfg, monkeypatch):
 
 def test_multi_valuation_preserves_current(cfg, monkeypatch):
     """多股只取一次估值截面，备用历史范围不覆盖当日。"""
-    from guanlan import jobs, schedules
+    from guanlan import jobs
     from guanlan.collection.catalog import Selection
     from test_closing import NOW
 
@@ -462,10 +456,7 @@ def test_multi_valuation_preserves_current(cfg, monkeypatch):
     monkeypatch.setattr(engine.CollectionClient, "request", request)
     monkeypatch.setattr(engine.Fetcher, "extract_data", staticmethod(backup))
     with cfg.db() as db:
-        schedules.update_task(
-            db,
-            "reports",
-            collection=Selection(
+        set_data(db, collection=Selection(
                 source="auto",
                 datasets=["估值"],
                 symbols=["SH.600001", "SH.600002"],
@@ -473,7 +464,7 @@ def test_multi_valuation_preserves_current(cfg, monkeypatch):
                 years=1,
             ),
         )
-        assert engine.enqueue(db, "reports", "mixed", "manual", now=NOW)
+        assert engine.enqueue(db, "close/估值", "mixed", "manual", now=NOW)
     assert jobs.run_one(cfg)
     assert calls == [
         "daily_basic",
@@ -538,7 +529,7 @@ def test_close_skip_without_fallback(cfg, monkeypatch):
     with cfg.db() as db:
         prepare(db, "auto", ["日线"])
         db.execute("UPDATE security_master SET list_date=NULL")
-        assert engine.enqueue(db, "universe", "skip", "manual", operation="incremental", now=NOW)
+        assert engine.enqueue(db, "close/日线", "skip", "manual", operation="incremental", now=NOW)
     assert jobs.run_one(cfg)
     with cfg.db() as db:
         job = db.execute("SELECT * FROM job WHERE request_key='skip'").fetchone()

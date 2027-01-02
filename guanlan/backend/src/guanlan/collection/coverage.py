@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from psycopg import Connection
 
 from ..market.windows import ZONE, cutoff
-from .catalog import DERIVED, FEEDS, OWNERS, SOURCES, available_markets
+from .catalog import DERIVED, FEEDS, SOURCES, available_markets
 from .public_catalog import THS_DATASETS
 from .query import browse_scope
 from .status import suspensions
@@ -175,15 +175,10 @@ def report(
     latest = {}
     providers = {"local"} if dataset in DERIVED else {p for p in FEEDS if available_markets(p, dataset)}
     for job in db.execute(
-        """SELECT result,finished_at FROM job WHERE schedule_code=ANY(%s) AND finished_at IS NOT NULL
-           ORDER BY finished_at DESC,id DESC LIMIT 20""",
-        (
-            sorted(
-                OWNERS[dataset] & {"universe", "quotes"}
-                if universe
-                else OWNERS[dataset] - {"universe", "quotes"}
-            ),
-        ),
+        """SELECT result,finished_at FROM job WHERE payload->>'unit_dataset'=%s
+           AND (coalesce(jsonb_array_length(payload #> '{selection,exchanges}'),0)>0)=%s
+           AND finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 20""",
+        (dataset, universe),
     ):
         # 任务按结束时间倒序，组内按原执行顺序的逆序取最近一次。
         for item in reversed(job["result"] or []):

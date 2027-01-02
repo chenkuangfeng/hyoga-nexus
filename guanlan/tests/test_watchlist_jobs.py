@@ -1,10 +1,11 @@
 """自选与计划共用执行器，使用隔离数据库与离线来源。"""
 
+from plan_data import configure
 from datetime import datetime
 
 import httpx
 import pytest
-from guanlan import jobs, schedules, watchlist
+from guanlan import jobs, watchlist
 from guanlan.collection import engine
 from guanlan.collection.catalog import Selection
 from guanlan.collection.tet import Fetcher
@@ -41,7 +42,7 @@ def test_watchlist_quote_batches(cfg, monkeypatch):
     monkeypatch.setattr(engine.time, "sleep", lambda _: None)
     with cfg.db() as db:
         watchlist.add_items(db, watchlist.WatchlistAddRequest(symbols=symbols))
-        schedules.update_task(db, "realtime", requests_per_minute=24, collection=Selection(
+        configure(db, requests_per_minute=24, collection=Selection(
             source="tencent", datasets=["行情快照"], years=1, retries=1, retry_delay=3,
         ))
         jid = engine.enqueue_quotes(db, None, "batch")["job_id"]
@@ -89,10 +90,10 @@ def test_stock_plan_resume(cfg, monkeypatch):
     seen, slots = [], []
     with cfg.db() as db:
         watchlist.add_items(db, watchlist.WatchlistAddRequest(symbols=[STOCK]))
-        schedules.update_task(db, "reference", requests_per_minute=23, collection=Selection(
+        configure(db, requests_per_minute=23, collection=Selection(
             source="baostock", datasets=["交易状态"], years=2, retries=0, retry_delay=1,
         ))
-        schedules.update_task(db, "prices", requests_per_minute=48, collection=Selection(
+        configure(db, requests_per_minute=48, collection=Selection(
             source="eastmoney", datasets=["日线"], years=4, retries=2, retry_delay=4,
         ))
 
@@ -112,7 +113,7 @@ def test_stock_plan_resume(cfg, monkeypatch):
     monkeypatch.setattr(engine, "reserve", lambda db, source, rate: not slots.append((source, rate)))
     for key in ("pause", "resume", "force"):
         with cfg.db() as db:
-            jid = engine.enqueue_stock(db, STOCK, key, {"prices", "reference"}, force=key == "force")["job_id"]
+            jid = engine.enqueue_stock(db, STOCK, key, plan_codes={"close"}, force=key == "force")["job_id"]
         assert jobs.run_one(cfg)
         with cfg.db() as db:
             job = db.execute("SELECT * FROM job WHERE id=%s", (jid,)).fetchone()
@@ -126,23 +127,23 @@ def test_stock_plan_resume(cfg, monkeypatch):
 
 
 def test_minute_policy_conflict_and_recheck(cfg):
-    """分钟同时属于两个组，优先主组。冻结后调整限速会阻断出站和在途复用。"""
+    """分钟仅归实时行情。冻结后调整限速会阻断出站和在途复用。"""
     with cfg.db() as db:
         watchlist.add_items(db, watchlist.WatchlistAddRequest(symbols=[STOCK]))
-        for code, source, years in (("realtime", "auto", 1), ("prices", "sina", 2)):
-            schedules.update_task(db, code, requests_per_minute=30, collection=Selection(
+        for source, years in (("auto", 1), ("sina", 2)):
+            configure(db, requests_per_minute=30, collection=Selection(
                 source=source, datasets=["分钟"], years=years, retries=2, retry_delay=5,
             ))
-        engine.enqueue_stock(db, STOCK, "new", {"prices", "realtime"})
+        engine.enqueue_stock(db, STOCK, "new", plan_codes={"live"})
     with cfg.db() as db:
         task = jobs.claim(db)
         assert task["payload"]["stock_policies"] == {"分钟": {
-            "group": "prices", "source": "sina", "years": 2, "rate": 30, "retries": 2, "retry_delay": 5,
+            "plan": "live", "source": "sina", "years": 2, "rate": 30, "retries": 2, "retry_delay": 5,
         }}
         engine.guard(db, task, 15)
     with cfg.db() as db:
-        schedules.update_task(db, "prices", requests_per_minute=15)
+        configure(db, requests_per_minute=15, collection=Selection(source="sina",datasets=["分钟"],years=2,retries=2,retry_delay=5))
         with pytest.raises(engine.StockSyncConflict):
-            engine.enqueue_stock(db, STOCK, "changed", {"prices", "realtime"})
+            engine.enqueue_stock(db, STOCK, "changed", plan_codes={"live"})
         with pytest.raises(engine.Stopped):
             engine.guard(db, task, 20)

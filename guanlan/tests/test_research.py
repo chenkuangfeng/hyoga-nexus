@@ -61,29 +61,16 @@ def test_quality_matrix(cfg, client):
     """有授权的空市场与未配置市场明确区分，所有 P0 列真实执行聚合。"""
     import csv
 
-    from guanlan.collection.catalog import GROUPS, SCHEMA
+    from guanlan.collection.catalog import SCHEMA
     from guanlan.research.quality import matrix
     from psycopg.types.json import Jsonb
 
     assert client.get("research/quality.csv").status_code == 200
     with cfg.db() as db:
-        for code, names in GROUPS.items():
-            db.execute(
-                "UPDATE schedule_task SET schedule_config=%s WHERE code=%s",
-                (
-                    Jsonb(
-                        {
-                            "collection": {
-                                "source": "csv",
-                                "years": 1,
-                                "markets": ["SH", "HK"],
-                                "datasets": names.split(),
-                            }
-                        }
-                    ),
-                    code,
-                ),
-            )
+        from guanlan.collection.catalog import PRIMARY_PLAN
+        for ds, code in PRIMARY_PLAN.items():
+            db.execute("INSERT INTO collection_dataset(plan_code,dataset,settings) VALUES (%s,%s,%s)",
+                       (code,ds,Jsonb({"collection":{"source":"csv","years":1,"markets":["SH","HK"],"datasets":[ds]}})))
         rows = list(matrix(db))
         assert all(r["status"] == "empty" for r in rows if r["market"] == "SH")
         assert all(r["status"] == "unconfigured" for r in rows if r["market"] == "SZ")

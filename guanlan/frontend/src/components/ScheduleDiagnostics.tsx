@@ -28,7 +28,6 @@ const labels = {
 };
 type Row = {
   scope: string;
-  owner: string;
   wide: boolean;
   base: number | null;
   dataset: string;
@@ -276,9 +275,7 @@ export function ScheduleDiagnostics({
                   onConfirm={() =>
                     run.mutate(
                       "fill=" +
-                        encodeURIComponent(r.dataset) +
-                        "&owner=" +
-                        r.owner,
+                        encodeURIComponent(r.dataset),
                     )
                   }
                 >

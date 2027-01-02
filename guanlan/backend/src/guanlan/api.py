@@ -26,7 +26,7 @@ from psycopg import Connection, OperationalError, errors
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from . import jobs, market, purge, schedules, service, stocks, watchlist
+from . import market, purge, schedules, service, stocks, watchlist
 from .background import background
 from .bootstrap.runner import startup
 from .collection import (
@@ -39,7 +39,7 @@ from .collection import (
     selected_stocks,
     universe,
 )
-from .collection.catalog import Selection, supported
+from .collection.catalog import Selection
 from .config import Settings
 from .dragon.service import router as dragon_router
 from .overview.api import router as overview_router
@@ -73,10 +73,9 @@ class QualityRepair(BaseModel, extra="forbid"):
     dataset: Literal["技术指标", "估值", "资金分档", "复权因子", "股本", "指标"]
 
 
-class StockSyncRequest(BaseModel):
-    """明确选择采集分组，旧客户端可省略整个请求体。"""
+class StockSyncRequest(BaseModel, extra="forbid"):
+    """按业务计划选择单股项目，省略请求体时使用已授权范围。"""
 
-    groups: list[str] | None = Field(default=None, min_length=1)
     plans: list[str] | None = Field(default=None, min_length=1)
     force: bool = Field(default=False, strict=True)
 
@@ -93,16 +92,6 @@ class Credential(BaseModel):
 class SchedulePreviewRequest(BaseModel):
     schedule_type: Literal["daily", "interval", "cron"]
     schedule_config: dict[str, Any]
-
-
-class ScheduleUpdateRequest(BaseModel, extra="forbid"):
-    collection: Selection | None = None
-    requests_per_minute: int | None = Field(None, strict=True, ge=6, le=200)
-    name: str | None = Field(default=None, min_length=1, max_length=64)
-    description: str | None = Field(default=None, max_length=256)
-    enabled: bool | None = None
-    schedule_type: Literal["daily", "interval", "cron"] | None = None
-    schedule_config: dict[str, Any] | None = None
 
 
 def create_service() -> FastAPI:
@@ -266,7 +255,6 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             "watchlist_symbols": watch_symbols,
             "watchlist_markets": watchlist.list_markets(db),
             "jobs": plans.recent_jobs(db, days=cfg.job_detail_days),
-            "schedules": schedules.list_tasks(db),
             "credentials": [
                 r["name"]
                 for r in db.execute("SELECT name FROM provider_secret ORDER BY name")
@@ -345,10 +333,10 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     ):
         """提交单股联网采集，返回新建或复用的任务编号。"""
         try:
-            if data and bool(data.groups) == bool(data.plans):
+            if data and not data.plans:
                 raise ValueError("invalid_stock_groups")
             result = engine.enqueue_stock(
-                db, symbol, f"stock:{uuid4()}", set(data.groups) if data and data.groups else None,
+                db, symbol, f"stock:{uuid4()}",
                 plan_codes=set(data.plans) if data and data.plans else None,
                 force=data.force if data else False,
             )
@@ -488,7 +476,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     ):
         """仅提交计划范围内的单日缺口，重复请求复用同一任务。"""
         job_id = engine.enqueue(
-            db, "prices", f"repair:{symbol}:{day}:{idempotency_key}", "manual",
+            db, "close/日线", f"repair:{symbol}:{day}:{idempotency_key}", "manual",
             repair=(symbol, day),
         )
         if not job_id:
@@ -502,7 +490,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     ):
         """限定在基础计划的回溯范围内，按一个日期请求固定指数与行业名单。"""
         job_id = engine.enqueue(
-            db, "reference", f"members:{day}:{idempotency_key}", "manual", snapshot=("历史成分", day)
+            db, "base/历史成分", f"members:{day}:{idempotency_key}", "manual", snapshot=("历史成分", day)
         )
         if not job_id:
             raise HTTPException(409, "members_unavailable")
@@ -515,7 +503,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     ):
         """仅按指定日期采集沪深京六类池，不展开同组其他任务。"""
         job_id = engine.enqueue(
-            db, "flows", f"limit-pools:{day}:{idempotency_key}", "manual", snapshot=("六类池", day)
+            db, "capital/六类池", f"limit-pools:{day}:{idempotency_key}", "manual", snapshot=("六类池", day)
         )
         if not job_id:
             raise HTTPException(409, "pools_unavailable")
@@ -527,9 +515,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         return {
             "rows": market.summary(db),
             "automatic": db.execute(
-                """SELECT CASE WHEN p.managed THEN p.enabled AND coalesce(s.schedule_config->'collection'->'datasets' ? '日线',false)
-                    ELSE s.enabled END AS enabled FROM schedule_task s CROSS JOIN collection_plan p
-                    WHERE s.code='prices' AND p.code='close'"""
+                """SELECT EXISTS(SELECT FROM collection_plan p JOIN collection_dataset d
+                    ON p.code=d.plan_code WHERE d.code='close/日线' AND p.enabled
+                    AND coalesce(jsonb_array_length(d.settings #> '{collection,exchanges}'),0)=0) AS enabled"""
             ).fetchone()["enabled"],
         }
 
@@ -561,7 +549,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     def get_job(job_id: int, db: Connection = authenticated):
         """独立按 ID 查询进度，断线或任务离开最近列表后仍可读取。"""
         row = db.execute(
-            """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
+            """SELECT id,kind,dataset_key,payload->>'stock_symbol' AS stock_symbol,payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
                       state,generation,progress,dataset_progress,result,error
                FROM job WHERE id=%s AND (kind<>'collection' OR %s=0 OR finished_at IS NULL
                OR finished_at>=now()-make_interval(days=>%s))""",
@@ -582,11 +570,6 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             raise HTTPException(409, "not_active")
         service.audit(db, "job_cancelled")
         return row
-
-    @app.get("/api/v1/schedules")
-    def list_schedules(db: Connection = authenticated):
-        """返回所有计划任务的调度配置、运行状态与未来触发预览。"""
-        return schedules.list_tasks(db)
 
     @app.post("/api/v1/schedules/estimate")
     def estimate_scope(data: Selection, db: Connection = authenticated):
@@ -616,36 +599,6 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             ),
             "next_runs": [dt.isoformat() for dt in runs],
         }
-
-    @app.patch("/api/v1/schedules/{code}")
-    def update_schedule(
-        code: str, data: ScheduleUpdateRequest, db: Connection = authenticated
-    ):
-        """更新计划任务名称、说明、启停状态或执行频率。"""
-        try:
-            updated = schedules.update_task(
-                db,
-                code,
-                requests_per_minute=data.requests_per_minute,
-                collection=data.collection,
-                name=data.name,
-                description=data.description,
-                enabled=data.enabled,
-                schedule_type=data.schedule_type,
-                schedule_config=data.schedule_config,
-            )
-        except schedules.ScheduleError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        if not updated:
-            raise HTTPException(404, "not_found")
-        selection = updated.get("collection")
-        if (
-            selection
-            and updated["enabled"]
-            and not supported(selection)
-        ):
-            raise HTTPException(409, "unsupported_source")
-        return updated
 
     @app.get("/api/v1/monitor")
     def monitor_tables(db: Connection = authenticated):
@@ -744,7 +697,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """原子校验整批缺口，重试使用相同幂等键。"""
         pairs = sorted({(item.symbol, item.day) for item in batch.items})
         job_id = engine.enqueue(
-            db, "universe", f"gaps:universe:{idempotency_key}", "manual", repairs=pairs,
+            db, "close/日线", f"gaps:universe:{idempotency_key}", "manual", repairs=pairs,
         )
         if not job_id:
             raise HTTPException(409, "gap_unavailable")
@@ -761,61 +714,6 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
                 "SELECT pg_size_pretty((SELECT coalesce(sum(bytes),0)::bigint FROM parquet_file WHERE dataset='daily_bar')) AS bars,pg_size_pretty(pg_database_size(current_database())) AS database"
             ).fetchone(),
         }
-
-    @app.get("/api/v1/schedules/{code}/diagnostics")
-    def diagnostics(code: str, db: Connection = authenticated):
-        """按计划读取最近执行明细，诊断期间不访问行情源。"""
-        from .collection.recovery import diagnose
-
-        result = diagnose(db, code)
-        if result is None:
-            raise HTTPException(404, "not_found")
-        return result
-
-    @app.post("/api/v1/schedules/{code}/run", status_code=202)
-    def run_schedule(
-        code: str,
-        initialize: bool = False,
-        retry_from: int | None = None,
-        fill: str | None = None,
-        idempotency_key: str = Header(min_length=1, max_length=100),
-        db: Connection = authenticated,
-    ):
-        """立即手动触发指定计划任务。"""
-        try:
-            row = db.execute(
-                "SELECT schedule_config FROM schedule_task WHERE code=%s FOR UPDATE",
-                (code,),
-            ).fetchone()
-            selection = row and row["schedule_config"].get("collection")
-            if selection and not supported(selection):
-                raise HTTPException(409, "unsupported_source")
-            job_id = jobs.run_schedule_now(
-                db, code, idempotency_key, initialize=initialize, retry_from=retry_from, fill=fill
-            )
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        if job_id is None:
-            raise HTTPException(404, "not_found")
-        return {"id": job_id}
-
-    @app.post("/api/v1/schedules/{code}/stop")
-    def stop_schedule(code: str, db: Connection = authenticated):
-        """停止指定计划任务当前所有排队或运行中的在途实例。"""
-        cancelled = schedules.stop_active(db, code)
-        if cancelled is None:
-            raise HTTPException(404, "not_found")
-        if not cancelled:
-            raise HTTPException(409, "not_active")
-        return {"cancelled": cancelled}
-
-    @app.get("/api/v1/schedules/{code}/logs")
-    def schedule_logs(code: str, limit: int = 30, db: Connection = authenticated):
-        """按计划任务查看历史执行日志。"""
-        rows = schedules.list_logs(db, code, limit=limit, days=cfg.job_detail_days)
-        if rows is None:
-            raise HTTPException(404, "not_found")
-        return rows
 
     frontend = Path("frontend/dist")
     if frontend.is_dir():

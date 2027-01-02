@@ -1,10 +1,11 @@
 """北交所存量代码按官方对照表请求，回包必须核实新代码，入库保留原键。"""
 
+from plan_data import configure
 from datetime import date, datetime
 
 import httpx
 import pytest
-from guanlan import jobs, schedules
+from guanlan import jobs
 from guanlan.collection import engine, feeds
 from guanlan.collection.catalog import Selection
 from guanlan.market import SourceError, routing
@@ -70,10 +71,10 @@ def test_bse_init_keeps_local_key(cfg, monkeypatch):
             VALUES ('collection','fixture','{}','succeeded');
             INSERT INTO security_master(market,symbol,business_date,provider,identity_key,job_id,name,list_date)
             VALUES ('BJ','BJ.430017','2024-01-01','csv','bse',1,'星昊医药','2022-06-10')""")
-        schedules.update_task(db, "universe", collection=Selection(
+        configure(db, collection=Selection(
             source="tencent", exchanges=["BJ"], years=5, datasets=["日线"],
         ))
-        assert engine.enqueue(db, "universe", "bj", "manual", initialize=True,
+        assert engine.enqueue(db, "close/日线", "bj", "manual", initialize=True,
                               now=datetime(2026, 12, 27, 19, tzinfo=ZONE))
     assert jobs.run_one(cfg)
     assert requests[0][1] == "2023-05-31" and requests[-1][2] == "2026-12-25"

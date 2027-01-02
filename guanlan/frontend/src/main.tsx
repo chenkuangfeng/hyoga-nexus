@@ -699,7 +699,7 @@ function WorkspaceShell({
           {currentTab.key === "/monitor" && <MonitorPage navigate={openStaticTab} colorScheme={themeSettings.colorScheme} />}
 
           {currentTab.key === "/datasets" && (
-            <DatasetsPage tasks={data.schedules ?? []} />
+            <DatasetsPage />
           )}
 
           {currentTab.key === "/global-settings" && <GlobalSettingsPage />}
@@ -707,7 +707,6 @@ function WorkspaceShell({
             <JobsPage
               key={currentTab.key}
               logsOnly={currentTab.key === "/tasks"}
-              schedules={data.schedules ?? []}
               jobs={data.jobs}
               busy={busy}
               pendingPath={busy ? mutation.variables?.path : undefined}

@@ -24,8 +24,6 @@ export interface Catalog {
   names: Record<string, string>;
   public: string[];
   event_reports?: Record<string, number>;
-  groups: Record<string, string[]>;
-  online_groups?: Record<string, string[]>;
   tables?: Record<string, string>;
   strategies?: Record<string, string>;
   options: Record<string, Record<string, string[]>>;
@@ -39,21 +37,6 @@ export function useCatalog(enabled = true) {
     queryFn: () => request<Catalog>("datasets"),
     enabled,
   });
-}
-
-/** 获取指定任务组下已实现联网接口的数据集列表（过滤仅支持本地 CSV 的占位项）。 */
-export function onlineDatasetsForGroup(
-  code: string | undefined,
-  catalog?: Catalog | null,
-): string[] {
-  if (!code || !catalog) return [];
-  if (catalog.online_groups?.[code]) return catalog.online_groups[code];
-  const all = catalog.groups[code] ?? [];
-  return all.filter((ds) =>
-    Object.keys(catalog.options[ds] ?? {}).some(
-      (p) => p !== "auto" && p !== "csv",
-    ),
-  );
 }
 
 /** 按目录检查来源和旧计划显式市场，自选股匹配由 hasExecutableTarget 处理。 */

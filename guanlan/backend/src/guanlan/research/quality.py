@@ -3,7 +3,7 @@
 import csv
 import io
 
-from ..collection.catalog import FEEDS, OWNER, SCHEMA, available_markets, markets
+from ..collection.catalog import FEEDS, PRIMARY_PLAN, SCHEMA, available_markets, markets
 from ..collection.query import browse_scope
 from ..collection.tables import table_name
 
@@ -17,7 +17,7 @@ DAILY = {
 
 def matrix(db):
     """只查询当前计划内的事实。列名、表名均取自打包的数据字典。"""
-    for ds in sorted(OWNER):
+    for ds in sorted(PRIMARY_PLAN):
         spec = SCHEMA[ds]
         if spec["batch"] != "P0":
             continue

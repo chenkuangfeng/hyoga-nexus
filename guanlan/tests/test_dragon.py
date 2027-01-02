@@ -1,5 +1,6 @@
 """隔离数据库、无外网的龙虎榜研究验证。"""
 
+from plan_data import configure
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 
@@ -97,7 +98,7 @@ def test_history_and_replay(cfg, local_plan):
         client.headers["X-Guanlan"] = "1"
         assert client.post("login", json={"password": "test-password"}).is_success
         assert client.post(
-            "schedules/reference/run", headers={"Idempotency-Key": "dragon"}
+            "plans/base/run", headers={"Idempotency-Key": "dragon"}
         ).is_success
         alias = {
             "code": "A",
@@ -141,7 +142,7 @@ def seed(db, day):
     """在隔离库写入跨分区行情、榜单、竞价与席位样本。"""
     from guanlan.collection.catalog import Selection
     from guanlan.collection.engine import normalize, store, store_daily
-    from guanlan.schedules import update_task
+
 
     task = db.execute(
         "INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','dragonfixture','{}','succeeded') RETURNING id"
@@ -154,10 +155,7 @@ def seed(db, day):
         ("realtime", ["集合竞价"]),
         ("reports", ["指标"]),
     ]:
-        update_task(
-            db,
-            group,
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="csv", datasets=ds, markets=["SH"], years=1, symbols=[]
             ),
         )

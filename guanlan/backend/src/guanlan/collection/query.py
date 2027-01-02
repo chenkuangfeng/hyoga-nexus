@@ -10,9 +10,7 @@ from ..market.windows import ZONE, start_date
 from .boards import subjects
 from .catalog import (
     EASTMONEY_ROUTES,
-    GROUPS,
-    OWNER,
-    OWNERS,
+    PRIMARY_PLAN,
     PUBLIC,
     SCHEMA,
     SOURCES,
@@ -48,12 +46,12 @@ def catalog(db=None):
             choices[kind] = universe.directory(db, {"datasets": [name]}, end).get(name, [])
 
     return {
-        "layers": {ds: layer(ds) for ds in OWNER},
+        "layers": {ds: layer(ds) for ds in PRIMARY_PLAN},
         "names": SOURCES,
         "eastmoney_routes": EASTMONEY_ROUTES,
         "auto_routes": {
             ds: {m: candidates("auto", ds, m, prefer_tushare=preferred) for m in available_markets("auto", ds)}
-            for ds in OWNER
+            for ds in PRIMARY_PLAN
         },
         "target_defaults": DEFAULTS,
         "target_choices": choices,
@@ -62,20 +60,15 @@ def catalog(db=None):
         },
         "public": sorted(PUBLIC),
         "event_reports": {ds: len(reports) for ds, reports in REPORTS.items()},
-        "groups": {k: v.split() for k, v in GROUPS.items()},
-        "online_groups": {
-            k: [ds for ds in v.split() if available_markets("auto", ds)]
-            for k, v in GROUPS.items()
-        },
         "tables": DATASET_TABLES,
-        "strategies": {ds: strategy_of(ds) for ds in OWNER},
+        "strategies": {ds: strategy_of(ds) for ds in PRIMARY_PLAN},
         "options": {
             ds: {
                 p: available_markets(p, ds) for p in SOURCES if available_markets(p, ds)
             }
-            for ds in OWNER
+            for ds in PRIMARY_PLAN
         },
-        "fields": {ds: SCHEMA[ds]["fields"] for ds in OWNER},
+        "fields": {ds: SCHEMA[ds]["fields"] for ds in PRIMARY_PLAN},
     }
 
 
@@ -90,32 +83,19 @@ def browse_scope(
 ):
     """统一限制记录、覆盖和补采可见的任务范围。空自选不能退化为无条件查询。"""
     if (
-        dataset not in OWNER
+        dataset not in PRIMARY_PLAN
         or not 1 <= page <= 1000000
         or lower
         and upper
         and lower > upper
     ):
         raise HTTPException(422, "invalid_input")
-    rows_cfg = db.execute(
-        "SELECT schedule_config FROM schedule_task WHERE code=ANY(%s) FOR SHARE",
-        (
-            sorted(
-                OWNERS[dataset] & {"universe", "quotes"}
-                if universe
-                else OWNERS[dataset] - {"universe", "quotes"}
-            ),
-        ),
-    ).fetchall()
-    scope = next(
-        (
-            r["schedule_config"].get("collection")
-            for r in rows_cfg
-            if r["schedule_config"].get("collection")
-            and dataset in r["schedule_config"]["collection"]["datasets"]
-        ),
-        None,
-    )
+    row = db.execute(
+        """SELECT settings->'collection' AS selection FROM collection_dataset
+           WHERE dataset=%s AND (coalesce(jsonb_array_length(settings #> '{collection,exchanges}'),0)>0)=%s
+           FOR SHARE""", (dataset, universe),
+    ).fetchone()
+    scope = row["selection"] if row else None
     if not scope and dataset == "技术指标":
         # 自选计划可单独配置指标，未配置时仍能按日线范围查看后台自动计算的结果。
         return browse_scope(db, "日线", symbol, lower, upper, page, universe)

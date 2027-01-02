@@ -3,7 +3,7 @@
 from collections import Counter
 from datetime import date
 
-from .catalog import OWNER
+from .catalog import PRIMARY_PLAN
 from .public_catalog import DATASETS, DEFAULTS
 
 # 每个项目必须显式归类，避免新增接口默认为可跳过。
@@ -19,9 +19,9 @@ GROUPS = {
     "derived": "技术指标 筹码分布",
 }
 POLICY = {ds: kind for kind, names in GROUPS.items() for ds in names.split()}
-if set(POLICY) != set(OWNER) or sum(
+if set(POLICY) != set(PRIMARY_PLAN) or sum(
     len(names.split()) for names in GROUPS.values()
-) != len(OWNER):
+) != len(PRIMARY_PLAN):
     raise RuntimeError("collection_policy_mismatch")
 
 

@@ -1,5 +1,6 @@
 """使用隔离库验证合并生命周期与纯 API 的兼容性。"""
 
+from plan_data import run_dataset
 import asyncio
 import threading
 import time
@@ -14,7 +15,7 @@ def test_schedule_and_run(cfg, local_plan):
     cfg.worker_concurrency = 1
     with cfg.db() as db:
         db.execute(
-            "UPDATE schedule_task SET enabled=true,next_run_at=now() WHERE code='reference'"
+            "UPDATE collection_plan SET enabled=true,next_run_at=now() WHERE code='base'"
         )
     for _ in range(2):
         with TestClient(create_app(cfg, embedded=True)) as client:
@@ -37,7 +38,7 @@ def test_schedule_and_run(cfg, local_plan):
 def test_disabled_and_split(cfg, local_plan):
     cfg.worker_enabled = cfg.scheduler_enabled = False
     with cfg.db() as db:
-        jobs.run_schedule_now(db, "reference", "manual")
+        run_dataset(db, "base/日历", "manual")
     with TestClient(create_app(cfg, embedded=True)) as client:
         assert client.get("/health").json()["background"] == {
             "worker": [],

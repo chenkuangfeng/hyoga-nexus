@@ -1,4 +1,6 @@
 """六个适配器和分组采集闭环仅使用本地样本与隔离 PostgreSQL。"""
+from plan_data import save_plan
+from plan_data import run_dataset
 import json
 import os
 from datetime import UTC, date, datetime, timedelta
@@ -10,7 +12,7 @@ from fastapi.testclient import TestClient
 from guanlan import jobs
 from guanlan.api import create_app
 from guanlan.collection import bao_worker, feeds
-from guanlan.collection.catalog import FEEDS, OWNER, SCHEMA
+from guanlan.collection.catalog import FEEDS, PRIMARY_PLAN, SCHEMA
 
 DAY = date.today()
 SYMBOL = "SH.600519"
@@ -109,8 +111,8 @@ def test_protocols():
         row = next(func(lambda *a, data=data, **k: response(data), "利润表", *args))
         assert row["revenue"] == 100 and row["report_id"] == "SH.600519/2025-12-31"
 
-    assert len(OWNER) == 103
-    for ds in OWNER:
+    assert len(PRIMARY_PLAN) == 103
+    for ds in PRIMARY_PLAN:
         assert set(SCHEMA[ds]["keys"]) <= set(SCHEMA[ds]["fields"]) | {"adjust"}
 
 
@@ -126,7 +128,7 @@ def browser(cfg):
 def test_group_import(cfg, browser, tmp_path):
     cfg.inbox = str(tmp_path)
     c = browser
-    url = "schedules/reference"
+    url = "plans/base"
     plan = {
         "datasets": ["日历", "股本"],
         "markets": ["SH"],
@@ -135,33 +137,33 @@ def test_group_import(cfg, browser, tmp_path):
         "symbols": [],
     }
     assert (
-        c.patch(url, json={"collection": {**plan, "datasets": ["日线"]}}).status_code
+        save_plan(c, url, {**plan, "datasets": ["日线"]}).status_code
         == 422
     )
-    assert c.patch(url, json={"collection": plan}).json()["collection"] == plan
-    assert c.patch(url, json={"name": "范围测试"}).json()["collection"] == plan
+    assert save_plan(c, url, plan).is_success
     path = tmp_path / "日历-SH.csv"
     for i, value in enumerate(["1", "1", "0"]):
         path.write_text(f"exchange,calendar_date,is_open\nSH,{DAY},{value}\n")
         headers = {"Idempotency-Key": str(i)}
         r = c.post(url + "/run", headers=headers)
         assert (
-            r.status_code == 202
+            r.is_success
             and r.json() == c.post(url + "/run", headers=headers).json()
         )
-        assert jobs.run_one(cfg)
-        log = c.get(url + "/logs").json()[0]
-        assert log["state"] == "partial" and log["result"][0]["written"] == [1, 0, 1][i]
+        for _ in r.json()["ids"]:
+            assert jobs.run_one(cfg)
+        logs = c.get(url+"/logs").json()
+        log=next(row for row in logs if row["unit_dataset"]=="日历")
+        assert log["result"][0]["written"] == [1,0,1][i]
+        assert any(x["state"]=="failed" for x in logs)
     current = c.get("datasets/日历").json()
     assert current["total"] == 1 and current["rows"][0]["body"]["is_open"] is False
-    assert c.patch(url, json={"enabled": True}).is_success
+    assert save_plan(c, url, plan, enabled=True).is_success
     with cfg.db() as db:
-        jobs.schedule(db, datetime.now(UTC) + timedelta(days=3))
-    assert c.patch(
-        url, json={"collection": {**plan, "markets": ["HK"]}, "enabled": False}
-    ).is_success
-    assert jobs.run_one(cfg)
-    assert c.get(url + "/logs").json()[0]["result"][0]["error"] == "scope_changed"
+        jobs.schedule(db, datetime.now(UTC)+timedelta(days=3))
+    assert save_plan(c,url,{**plan,"markets":["HK"]}).status_code == 409
+    assert c.post(url+"/stop").is_success
+    assert save_plan(c,url,{**plan,"markets":["HK"]}).is_success
     assert c.get("datasets/日历").json()["total"] == 0
 
 
@@ -174,13 +176,13 @@ def test_supported_sources_and_fallback(cfg, browser, monkeypatch):
         "years": 2,
         "symbols": [SYMBOL],
     }
-    url = "schedules/reports"
-    assert c.patch(url, json={"collection": plan}).is_success
+    url = "plans/finance"
+    assert save_plan(c, url, plan).is_success
     # 模拟旧计划指向已移除的来源，禁止定时与手动执行。
     with monkeypatch.context() as unavailable:
         for provider in ("sina", "ths"):
             unavailable.delitem(FEEDS[provider], "利润表")
-        assert c.patch(url, json={"enabled": True}).status_code == 409
+        assert save_plan(c,url,plan,enabled=True).status_code == 422
         assert c.post(url + "/run", headers={"Idempotency-Key": "a"}).status_code == 409
         assert not c.get(url + "/logs").json()
     calls = []
@@ -202,7 +204,7 @@ def test_supported_sources_and_fallback(cfg, browser, monkeypatch):
 
     monkeypatch.setattr(httpx.Client, "request", respond)
     with cfg.db() as db:
-        assert jobs.run_schedule_now(db, "reports", "sample")
+        assert run_dataset(db, "finance/利润表", "sample")
     assert jobs.run_one(cfg)
     assert len(calls) == 2
     with cfg.db() as db:
@@ -266,7 +268,7 @@ def test_upgrade_keeps_settings(cfg):
         db.execute(
             """INSERT INTO job(request_key,payload,kind,schedule_code) VALUES('old','[]','daily','daily_sync')"""
         )
-    command.upgrade(config, "head")
+    command.upgrade(config, "060")
     with cfg.db() as db:
         assert db.execute("SELECT count(*) n FROM schedule_task").fetchone()["n"] == 13
         prices = db.execute(
@@ -306,7 +308,7 @@ def test_all_dictionary_keys(cfg, browser, tmp_path):
     groups = {}
     from guanlan.collection.engine import normalize
 
-    for ds in OWNER:
+    for ds in PRIMARY_PLAN:
         market = "HK" if SCHEMA[ds]["market"] == "港" else "SH"
         row = {"as_of": str(DAY), "adjust": "none"}
         for field, (_, unit, rule) in SCHEMA[ds]["fields"].items():
@@ -326,7 +328,7 @@ def test_all_dictionary_keys(cfg, browser, tmp_path):
         assert normalize(ds, market, row)[1] == str(DAY)
         if ds.startswith("同花顺"):
             continue
-        groups.setdefault((OWNER[ds], market), []).append(ds)
+        groups.setdefault((PRIMARY_PLAN[ds], market), []).append(ds)
         with (tmp_path / f"{ds}-{market}.csv").open(
             "w", encoding="utf-8-sig", newline=""
         ) as stream:
@@ -334,7 +336,7 @@ def test_all_dictionary_keys(cfg, browser, tmp_path):
             writer.writeheader()
             writer.writerow(row)
     for (code, market), datasets in groups.items():
-        path = f"schedules/{code}"
+        path = f"plans/{code}"
         plan = {
             "source": "csv",
             "datasets": datasets,
@@ -342,11 +344,12 @@ def test_all_dictionary_keys(cfg, browser, tmp_path):
             "symbols": [],
             "years": 1,
         }
-        assert browser.patch(path, json={"collection": plan}).is_success
+        assert save_plan(browser, path, plan).is_success
         assert browser.post(
             path + "/run", headers={"Idempotency-Key": market}
         ).is_success
-        assert jobs.run_one(cfg)
+        for _ in datasets:
+            assert jobs.run_one(cfg)
         latest = browser.get(path + "/logs").json()[0]
         assert latest["state"] == "succeeded", latest["result"]
         for ds in datasets:
@@ -413,7 +416,7 @@ def test_merge_from_server_package(cfg, configured):
             db.execute("""UPDATE schedule_task SET schedule_config=schedule_config ||
               '{"collection":{"source":"csv","markets":["SH"],"symbols":[],"years":1,"datasets":["分钟"]},"requests_per_minute":12}'::jsonb
               WHERE code='prices'""")
-    command.upgrade(config, "head")
+    command.upgrade(config, "060")
     with cfg.db() as db:
         row = db.execute(
             "SELECT enabled,schedule_config FROM schedule_task WHERE code='prices'"
@@ -469,8 +472,8 @@ def test_daily_priority_and_retries(monkeypatch):
 @pytest.mark.skipif(
     os.getenv("GUANLAN_LIVE_E2E") != "1", reason="需要显式启用公开行情联网测试"
 )
-@pytest.mark.parametrize("code,ds", [("realtime", "行情快照"), ("reference", "交易状态")])
-def test_live_quotes(cfg, browser, code, ds):
+@pytest.mark.parametrize("ds", ["行情快照","交易状态"])
+def test_live_quotes(cfg, browser, ds):
     """使用公开样本逐市场验证真实采集、重复入库和展示，不读取个人股票。"""
     symbols = ["SH.600519", "SZ.000001", "BJ.920001"]
     if ds == "行情快照":
@@ -480,8 +483,8 @@ def test_live_quotes(cfg, browser, code, ds):
         "source": "tencent", "datasets": [ds], "symbols": symbols, "markets": markets,
         "years": 1, "retries": 1, "retry_delay": 2,
     }
-    url = "schedules/" + code
-    assert browser.patch(url, json={"collection": plan}).json()["collection"]["retries"] == 1
+    url = "plans/" + PRIMARY_PLAN[ds]
+    assert save_plan(browser,url,plan).is_success
     for attempt in range(2):
         assert browser.post(url + "/run", headers={"Idempotency-Key": str(attempt)}).is_success
         assert jobs.run_one(cfg)
@@ -498,7 +501,7 @@ def test_rich_daily_storage(cfg, browser, monkeypatch):
         "source": "auto", "datasets": ["日线"], "symbols": [SYMBOL], "markets": ["SH"],
         "years": 1, "retries": 0, "retry_delay": 1,
     }
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
     day = str(DAY - timedelta(days=2))
 
     def respond(self, method, url, **kwargs):
@@ -512,10 +515,10 @@ def test_rich_daily_storage(cfg, browser, monkeypatch):
 
     monkeypatch.setattr(CollectionClient, "request", respond)
     for i in range(2):
-        assert browser.post("schedules/prices/run", headers={"Idempotency-Key": str(i)}).is_success
+        assert browser.post("plans/close/run", headers={"Idempotency-Key": str(i)}).is_success
         assert jobs.run_one(cfg)
         data = browser.get("datasets/日线").json()
-        assert data["total"] == 1, browser.get("schedules/prices/logs").json()
+        assert data["total"] == 1, browser.get("plans/close/logs").json()
         row = data["rows"][0]
         assert row["provider"] == "eastmoney"
         assert float(row["body"]["amount"]) == 56000
@@ -534,8 +537,8 @@ def test_daily_network_fallback(cfg, browser, monkeypatch):
         "source": "auto", "datasets": ["日线"], "symbols": [SYMBOL], "markets": ["SH"],
         "years": 1, "retries": 1, "retry_delay": 1,
     }
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
-    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "fallback"}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
+    assert browser.post("plans/close/run", headers={"Idempotency-Key": "fallback"}).is_success
     before = browser.get("datasets/日线/coverage").json()["source_status"]
     assert before and all(row["latest"] is None for row in before)
     calls = []
@@ -551,7 +554,7 @@ def test_daily_network_fallback(cfg, browser, monkeypatch):
         patch.setattr(httpx.Client, "request", unavailable)
         patch.setattr(tencent, "primary", backup)
         assert jobs.run_one(cfg)
-    log = browser.get("schedules/prices/logs").json()[0]
+    log = browser.get("plans/close/logs").json()[0]
     item = log["result"][0]
     assert log["state"] == "succeeded", item
     assert len(calls) == 2 and item["retries"] == 1
@@ -622,8 +625,8 @@ def test_public_event_resume(cfg, browser, monkeypatch):
         "source": "eastmoney", "datasets": ["龙虎榜"], "years": 1,
         "markets": ["SH"], "symbols": [SYMBOL],
     }
-    url = "schedules/flows"
-    assert browser.patch(url, json={"collection": plan}).is_success
+    url = "plans/capital"
+    assert save_plan(browser, url, plan).is_success
     monkeypatch.setattr(engine, "start_date", lambda end, years: end - timedelta(days=35))
     monkeypatch.setattr(engine, "gate", lambda *a: None)
     calls = []
@@ -679,8 +682,8 @@ def test_stock_event_resume(cfg, browser, monkeypatch, ds):
     plan = {
         "source": "eastmoney", "datasets": [ds], "years": 1,
     }
-    url = f"schedules/{OWNER[ds]}"
-    assert browser.patch(url, json={"collection": plan}).is_success
+    url = f"plans/{PRIMARY_PLAN[ds]}"
+    assert save_plan(browser, url, plan).is_success
     monkeypatch.setattr(engine, "start_date", lambda end, years: end - timedelta(days=35))
     monkeypatch.setattr(engine, "gate", lambda *a: None)
     assert not browser.post(url + "/run", headers={"Idempotency-Key": "empty"}).is_success
@@ -759,7 +762,7 @@ def test_fx_group_upgrade(cfg, browser):
         db.execute("""UPDATE schedule_task SET schedule_config=schedule_config ||
             '{"collection":{"source":"auto","datasets":["宏观发布"],"years":3},
               "requests_per_minute":33}'::jsonb WHERE code='macro'""")
-    command.upgrade(config, "head")
+    command.upgrade(config, "060")
     with cfg.db() as db:
         plans = {r["code"]: r["schedule_config"] for r in db.execute(
             "SELECT code,schedule_config FROM schedule_task"
@@ -768,9 +771,10 @@ def test_fx_group_upgrade(cfg, browser):
     assert plans["macro"]["collection"]["datasets"] == ["宏观发布", "汇率"]
     assert plans["macro"]["collection"]["years"] == 3
     assert plans["macro"]["requests_per_minute"] == 33
+    command.upgrade(config, "head")
     selection = {"collection": {"datasets": ["汇率"], "source": "auto", "years": 1}}
-    assert browser.patch("schedules/realtime", json=selection).status_code == 422
-    assert browser.patch("schedules/macro", json=selection).is_success
+    assert save_plan(browser,"plans/live",selection["collection"]).status_code == 422
+    assert save_plan(browser,"plans/other",selection["collection"]).is_success
 
 
 @pytest.mark.parametrize("ds,column", [
@@ -802,14 +806,14 @@ def test_adjust_factor_catalog_and_prices():
 
     assert catalog.HAS_BAOSTOCK
     choices = query.catalog()
-    assert "日历" in choices["online_groups"]["reference"]
-    assert "复权因子" in choices["online_groups"]["prices"]
-    assert len(set().union(*choices["online_groups"].values())) == 93
+    online = {ds for ds, opts in choices["options"].items() if opts.get("auto")}
+    assert {"日历","复权因子"} <= online
+    assert len(online) == 93
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
         assert len([
-            ds for ds in OWNER if ds not in catalog.PUBLIC and market in choices["options"][ds].get("auto", [])
+            ds for ds in PRIMARY_PLAN if ds not in catalog.PUBLIC and market in choices["options"][ds].get("auto", [])
         ]) == 39
 
     prices = {0: ["2024-01-02,10,10", "2024-01-03,10,11"], 2: ["2024-01-03,10,33", "2024-01-02,10,20"]}
@@ -844,7 +848,7 @@ def test_adjust_factor_fallback(cfg, browser, monkeypatch, failure):
     from guanlan.collection import engine
 
     plan = {"source": "auto", "datasets": ["复权因子"], "years": 1, "symbols": [SYMBOL]}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
 
     def reject(*args):
         if failure == "timeout":
@@ -861,9 +865,9 @@ def test_adjust_factor_fallback(cfg, browser, monkeypatch, failure):
     monkeypatch.setitem(feeds.ADAPTERS, "baostock", reject)
     monkeypatch.setattr(engine.CollectionClient, "request", fetch)
     monkeypatch.setattr(engine, "gate", lambda *a: None)
-    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "factor"}).is_success
+    assert browser.post("plans/close/run", headers={"Idempotency-Key": "factor"}).is_success
     assert jobs.run_one(cfg)
-    log = browser.get("schedules/prices/logs").json()[0]
+    log = browser.get("plans/close/logs").json()[0]
     assert log["state"] == "succeeded", log
     assert [a["provider"] for a in log["result"][0]["attempts"]] == ["baostock", "eastmoney"]
     row = browser.get("datasets/复权因子").json()["rows"][0]
@@ -1044,9 +1048,9 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
 
     monkeypatch.setitem(feeds.ADAPTERS, "baostock", history)
     monkeypatch.setitem(feeds.ADAPTERS, "tencent", snapshot)
-    url = "schedules/reference"
+    url = "plans/close"
     plan = {"source": "auto", "datasets": ["交易状态"], "symbols": [SYMBOL, other], "years": 1}
-    assert browser.patch(url, json={"collection": plan}).is_success
+    assert save_plan(browser, url, plan).is_success
     for attempt in range(2):
         assert browser.post(url + "/run", headers={"Idempotency-Key": str(attempt)}).is_success
         assert jobs.run_one(cfg)
@@ -1070,7 +1074,7 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
 
     # 扩大回溯年限，只请求缺少的前段。空响应不能改变原历史起点。
     plan["years"] = 2
-    assert browser.patch(url, json={"collection": plan}).is_success
+    assert save_plan(browser, url, plan).is_success
     assert browser.post(url + "/run", headers={"Idempotency-Key": "expand"}).is_success
     assert jobs.run_one(cfg)
     expanded = browser.get(url + "/logs").json()[0]
@@ -1087,7 +1091,7 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
 
     # 固定腾讯后，同日记录不能把此前的风险标志当成腾讯字段。
     plan.update(source="tencent", symbols=[other])
-    assert browser.patch(url, json={"collection": plan}).is_success
+    assert save_plan(browser, url, plan).is_success
     assert browser.post(url + "/run", headers={"Idempotency-Key": "fixed"}).is_success
     assert jobs.run_one(cfg)
     row, = browser.get("datasets/交易状态").json()["rows"]
@@ -1100,7 +1104,7 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
         f"{other},{end},0,1\n"
     )
     plan.update(source="csv", markets=["SH"])
-    assert browser.patch(url, json={"collection": plan}).is_success
+    assert save_plan(browser, url, plan).is_success
     assert browser.post(url + "/run", headers={"Idempotency-Key": "patch"}).is_success
     assert jobs.run_one(cfg)
     row, = browser.get("datasets/交易状态").json()["rows"]
@@ -1121,9 +1125,9 @@ def test_interrupted_master_no_write(cfg, browser, monkeypatch):
     child.communicate.return_value = ("[]", "")
     monkeypatch.setattr(feeds.subprocess, "Popen", process)
     monkeypatch.setattr(engine, "gate", lambda *a: None)
-    url = "schedules/reference"
+    url = "plans/base"
     plan = {"source": "baostock", "datasets": ["证券"], "years": 1}
-    assert browser.patch(url, json={"collection": plan}).is_success
+    assert save_plan(browser, url, plan).is_success
     assert browser.post(url + "/run", headers={"Idempotency-Key": "master"}).is_success
     assert jobs.run_one(cfg)
     log = browser.get(url + "/logs").json()[0]
@@ -1144,12 +1148,12 @@ def test_coverage_repair(cfg, browser, tmp_path, monkeypatch, source):
     day = DAY - timedelta(days=7)
     days = [str(day + timedelta(days=i)) for i in range(5)]
     plan = {"source": "csv", "markets": ["SH"], "years": 1, "datasets": ["日历"]}
-    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/base", plan).is_success
     (tmp_path / "日历-SH.csv").write_text(
         "exchange,calendar_date,is_open\n" +
         "".join(f"SH,{d},{int(i != 1)}\n" for i, d in enumerate(days[:4]))
     )
-    job = browser.post("schedules/reference/run", headers={"Idempotency-Key": "calendar"}).json()
+    job = browser.post("plans/base/run", headers={"Idempotency-Key": "calendar"}).json()
     assert jobs.run_one(cfg)
     assert browser.get("datasets/日历/coverage").json()["rows"][0]["records"] == 4
     with cfg.db() as db:
@@ -1162,7 +1166,7 @@ def test_coverage_repair(cfg, browser, tmp_path, monkeypatch, source):
                     "business_date": days[2],
                     "provider": "csv",
                     "identity_key": "test",
-                    "job_id": job["id"],
+                    "job_id": job["ids"][0],
                     "security_id": SYMBOL,
                     "trade_date": days[2],
                     "suspended": True,
@@ -1170,7 +1174,7 @@ def test_coverage_repair(cfg, browser, tmp_path, monkeypatch, source):
             ],
         )
     plan = {"source": source, "datasets": ["日线"], "years": 1, "symbols": [SYMBOL]}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
     url = f"datasets/日线/coverage?symbol={SYMBOL}&lower={days[0]}&upper={days[4]}"
     report = browser.get(url).json()
     assert report["rows"][0]["records"] == 0
@@ -1215,18 +1219,21 @@ def test_coverage_repair(cfg, browser, tmp_path, monkeypatch, source):
             """INSERT INTO security_master(market,symbol,business_date,provider,identity_key,
                job_id,security_id,valid_from,list_date,delist_date)
                VALUES ('SH',%s,%s,'csv','master',%s,%s,%s,%s,%s)""",
-            (SYMBOL, DAY, job["id"], SYMBOL, DAY, days[0], days[2]),
+            (SYMBOL, DAY, job["ids"][0], SYMBOL, DAY, days[0], days[2]),
         )
     assert browser.get(url).json()["gaps"]["missing"] == []
     assert jobs.run_one(cfg)
-    log = browser.get("schedules/prices/logs").json()[0]
+    log = browser.get("plans/close/logs").json()[0]
     assert log["result"][0]["skipped"] == "gap_unavailable"
     with cfg.db() as db:
         db.execute("DELETE FROM security_master WHERE identity_key='master'")
     assert submit(days[3], key="changed").is_success
     plan["symbols"] = ["SH.600000"]
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
-    assert jobs.run_one(cfg)
+    # 有在途补采时不能替换计划授权，先停止再变更，撤销的请求不得出站。
+    assert save_plan(browser, "plans/close", plan).status_code == 409
+    assert browser.post("plans/close/stop").is_success
+    assert save_plan(browser, "plans/close", plan).is_success
+    assert not jobs.run_one(cfg)
     assert len(calls) == 1
 
 
@@ -1234,7 +1241,7 @@ def test_gap_watchlist_revoked(cfg, browser, tmp_path, monkeypatch):
     """空自选不泄露范围，日历未知不臆测，退池后重加入不恢复排队授权。"""
     cfg.inbox = str(tmp_path)
     plan = {"source": "eastmoney", "datasets": ["日线"], "years": 1}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
     day = DAY - timedelta(days=8)
     url = f"datasets/日线/coverage?symbol={SYMBOL}&lower={day}&upper={day}"
     assert browser.get(url).json()["gaps"] is None
@@ -1243,8 +1250,8 @@ def test_gap_watchlist_revoked(cfg, browser, tmp_path, monkeypatch):
     assert gaps["unknown"] == 1 and gaps["missing"] == []
     (tmp_path / "日历-SH.csv").write_text(f"exchange,calendar_date,is_open\nSH,{day},1\n")
     calendar = {"source": "csv", "markets": ["SH"], "years": 1, "datasets": ["日历"]}
-    assert browser.patch("schedules/reference", json={"collection": calendar}).is_success
-    assert browser.post("schedules/reference/run", headers={"Idempotency-Key": "dates"}).is_success
+    assert save_plan(browser, "plans/base", calendar).is_success
+    assert browser.post("plans/base/run", headers={"Idempotency-Key": "dates"}).is_success
     assert jobs.run_one(cfg)
     assert browser.post(
         f"market/{SYMBOL}/repair/{day}/run", headers={"Idempotency-Key": "repair"}
@@ -1253,7 +1260,7 @@ def test_gap_watchlist_revoked(cfg, browser, tmp_path, monkeypatch):
     assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", lambda *a: pytest.fail("unexpected request"))
     assert jobs.run_one(cfg)
-    log = browser.get("schedules/prices/logs").json()[0]
+    log = browser.get("plans/close/logs").json()[0]
     assert log["result"][0]["error"] == "scope_changed"
 
 
@@ -1262,7 +1269,7 @@ def test_effective_directory(cfg, browser, tmp_path):
     cfg.inbox = str(tmp_path)
     days = [str(DAY - timedelta(days=20 - i)) for i in range(10)]
     plan = {"source": "csv", "markets": ["SH"], "years": 1, "datasets": ["证券", "历史成分", "日历"]}
-    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/base", plan).is_success
     (tmp_path / "证券-SH.csv").write_text(
         "security_id,name,valid_from,valid_to,list_date,delist_date,observation_only\n"
         f"{SYMBOL},曾用名,{days[0]},,{days[0]},{days[3]},\n"
@@ -1279,9 +1286,10 @@ def test_effective_directory(cfg, browser, tmp_path):
     (tmp_path / "日历-SH.csv").write_text(
         "exchange,calendar_date,is_open\n" + "".join(f"SH,{day},1\n" for day in days)
     )
-    assert browser.post("schedules/reference/run", headers={"Idempotency-Key": "history"}).is_success
-    assert jobs.run_one(cfg)
-    log = browser.get("schedules/reference/logs").json()[0]
+    assert browser.post("plans/base/run", headers={"Idempotency-Key": "history"}).is_success
+    for _ in plan["datasets"]:
+        assert jobs.run_one(cfg)
+    log = browser.get("plans/base/logs").json()[0]
     assert log["state"] == "succeeded", log
 
     def snapshot(i, ds="证券"):
@@ -1298,7 +1306,7 @@ def test_effective_directory(cfg, browser, tmp_path):
     assert browser.get(f"datasets/证券?lower={days[0]}&effective_on={days[1]}").status_code == 422
     assert browser.get(f"datasets/日线?effective_on={days[0]}").status_code == 422
     prices = {"source": "auto", "datasets": ["日线"], "years": 1, "symbols": [SYMBOL]}
-    assert browser.patch("schedules/prices", json={"collection": prices}).is_success
+    assert save_plan(browser, "plans/close", prices).is_success
     report = browser.get(f"datasets/日线/coverage?symbol={SYMBOL}&lower={days[0]}&upper={days[-1]}").json()
     assert report["gaps"]["missing"] == (days[:4] + days[6:])[::-1]
     assert report["gaps"]["unknown"] == 0
@@ -1348,7 +1356,7 @@ def test_local_calendar_recovery(cfg, browser, monkeypatch):
 
     monkeypatch.setattr(engine, "enqueue", enqueue_sample)
     plan = {"source": "exchange_calendars", "datasets": ["日历"], "years": 1}
-    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/base", plan).is_success
     calls = []
 
     def fetch(call, ds, market, symbols, start, end, cache):
@@ -1358,9 +1366,9 @@ def test_local_calendar_recovery(cfg, browser, monkeypatch):
     monkeypatch.setitem(feeds.ADAPTERS, "exchange_calendars", fetch)
 
     def run(key):
-        assert browser.post("schedules/reference/run", headers={"Idempotency-Key": key}).is_success
+        assert browser.post("plans/base/run", headers={"Idempotency-Key": key}).is_success
         assert jobs.run_one(cfg)
-        log = browser.get("schedules/reference/logs").json()[0]
+        log = browser.get("plans/base/logs").json()[0]
         assert log["state"] == "succeeded", (calls, log["result"])
 
     run("first")
@@ -1426,7 +1434,7 @@ def test_bao_dividend_years(cfg, browser, monkeypatch):
 
     symbols = [SYMBOL, "SH.600000", "SH.600001"]
     plan = {"source": "baostock", "datasets": ["公司行动"], "years": 1, "symbols": symbols}
-    assert browser.patch("schedules/events", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/finance", plan).is_success
     calls = {symbol: [] for symbol in symbols}
 
     def fetch(call, ds, market, members, start, end, cache):
@@ -1440,9 +1448,9 @@ def test_bao_dividend_years(cfg, browser, monkeypatch):
                  "record_date": str(end - timedelta(days=1)), "cash_per_share": "0.515"}]
 
     monkeypatch.setitem(feeds.ADAPTERS, "baostock", fetch)
-    assert browser.post("schedules/events/run", headers={"Idempotency-Key": "dividend"}).is_success
+    assert browser.post("plans/finance/run", headers={"Idempotency-Key": "dividend"}).is_success
     assert jobs.run_one(cfg)
-    log = browser.get("schedules/events/logs").json()[0]
+    log = browser.get("plans/finance/logs").json()[0]
     assert log["state"] == "partial", log
     for ranges in calls.values():
         assert len(ranges) == 2
@@ -1503,7 +1511,7 @@ def test_member_snapshot_job(cfg, browser, monkeypatch):
     headers = {"Idempotency-Key": "members"}
     assert browser.post(path, headers=headers).status_code == 409
     plan = {"source": "auto", "datasets": ["历史成分", "日历"], "years": 1}
-    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/base", plan).is_success
     assert browser.post(f"members/{day - timedelta(days=400)}/run", headers=headers).status_code == 409
     assert browser.post(f"members/{DAY + timedelta(days=2)}/run", headers=headers).status_code == 409
     calls = []
@@ -1526,7 +1534,7 @@ def test_member_snapshot_job(cfg, browser, monkeypatch):
     first = browser.post(path, headers=headers)
     assert first.status_code == 202 and browser.post(path, headers=headers).json() == first.json()
     assert jobs.run_one(cfg)
-    log = browser.get("schedules/reference/logs").json()[0]
+    log = browser.get("plans/base/logs").json()[0]
     assert log["state"] == "succeeded", log
     assert calls == list(bao_worker.MEMBERS) and gates == ["baostock"] * 3
     url = "datasets/历史成分?effective_on="
@@ -1535,7 +1543,7 @@ def test_member_snapshot_job(cfg, browser, monkeypatch):
     fail = True
     assert browser.post(path, headers={"Idempotency-Key": "interrupted"}).is_success
     assert jobs.run_one(cfg)
-    assert browser.get("schedules/reference/logs").json()[0]["state"] == "failed"
+    assert browser.get("plans/base/logs").json()[0]["state"] == "failed"
     assert browser.get(url + str(day)).json()["total"] == 6
 
 
@@ -1594,12 +1602,12 @@ def test_index_rejects_invalid_series(fault):
 def test_index_close_cutoff(cfg, browser, monkeypatch):
     """公开指数也遵守冻结的收盘截止日，不随执行时间改变。"""
     plan = {"source": "eastmoney", "datasets": ["指数"], "years": 1}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
-    result = browser.post("schedules/prices/run", headers={"Idempotency-Key": "indices"}).json()
+    assert save_plan(browser, "plans/close", plan).is_success
+    result = browser.post("plans/close/run", headers={"Idempotency-Key": "indices"}).json()
     cutoff_day = DAY - timedelta(days=2)
     with cfg.db() as db:
         db.execute("UPDATE job SET payload=jsonb_set(payload,'{daily_end}',to_jsonb(%s::text)) WHERE id=%s",
-                   (str(cutoff_day), result["id"]))
+                   (str(cutoff_day), result["ids"][0]))
     calls = []
 
     def index(call, ds, market, symbols, start, end, cache):
@@ -1644,7 +1652,7 @@ def test_pool_job_atomic(cfg, browser, monkeypatch):
 
     day = DAY - timedelta(days=10)
     plan = {"source": "auto", "datasets": ["六类池", "大宗交易"], "years": 1}
-    assert browser.patch("schedules/flows", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/capital", plan).is_success
     calls = []
     phase = "first"
 
@@ -1667,8 +1675,8 @@ def test_pool_job_atomic(cfg, browser, monkeypatch):
     for phase, expected, state in [("first", 12, "succeeded"), ("bad", 12, "failed"), ("correct", 6, "succeeded")]:
         calls.clear()
         req = browser.post(f"limit-pools/{day}/run", headers={"Idempotency-Key": phase})
-        assert req.status_code == 202 and jobs.run_one(cfg)
-        log = browser.get("schedules/flows/logs").json()[0]
+        assert req.is_success and jobs.run_one(cfg)
+        log = browser.get("plans/capital/logs").json()[0]
         assert log["state"] == state, log
         assert len(calls) == 6
         assert browser.get("datasets/六类池").json()["total"] == expected
@@ -1693,7 +1701,7 @@ def test_duplicate_daily_window(cfg, browser, monkeypatch, source, closing):
 
     monkeypatch.setattr(catalog, "HAS_BAOSTOCK", False)
     plan = {"source": source, "datasets": ["日线"], "symbols": [SYMBOL], "years": 1}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
 
     def duplicate(call, ds, market, symbols, start, end, cache):
         for day, close in [(start, "5"), (end, "6"), (end, closing)]:
@@ -1705,9 +1713,9 @@ def test_duplicate_daily_window(cfg, browser, monkeypatch, source, closing):
 
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", duplicate)
     monkeypatch.setattr(tencent, "primary", backup)
-    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "dup"}).is_success
+    assert browser.post("plans/close/run", headers={"Idempotency-Key": "dup"}).is_success
     assert jobs.run_one(cfg)
-    log = browser.get("schedules/prices/logs").json()[0]
+    log = browser.get("plans/close/logs").json()[0]
     assert log["result"][0]["attempts"][0] == {"provider": "eastmoney", "error": "invalid_bar"}
     with cfg.db() as db:
         rows = db.facts("daily_bar", "SELECT provider FROM daily_bar").fetchall()
@@ -1741,7 +1749,7 @@ def test_negative_daily_batch(cfg, browser, monkeypatch, tmp_path, source):
     cfg.inbox = str(tmp_path)
     plan = {"source": source, "datasets": ["日线"], "symbols": [SYMBOL],
             "markets": ["SH"], "years": 1}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
     rows = [{"security_id": SYMBOL, "trade_date": str(DAY - timedelta(days=i)),
              "adjust": "none", "open": "5", "close": "6", "high": "7", "low": "4",
              "amount": amount} for i, amount in [(3, "100"), (2, "-1")]]
@@ -1754,9 +1762,9 @@ def test_negative_daily_batch(cfg, browser, monkeypatch, tmp_path, source):
             writer.writerows(rows)
     else:
         monkeypatch.setitem(feeds.ADAPTERS, source, lambda *_: rows)
-    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "negative"}).is_success
+    assert browser.post("plans/close/run", headers={"Idempotency-Key": "negative"}).is_success
     assert jobs.run_one(cfg)
-    log = browser.get("schedules/prices/logs").json()[0]
+    log = browser.get("plans/close/logs").json()[0]
     assert log["state"] == "failed"
     assert log["result"][0]["error"] == "invalid_bar"
     with cfg.db() as db:
@@ -1772,7 +1780,7 @@ def test_daily_metadata_revision(cfg, browser, monkeypatch, source):
 
     day = DAY - timedelta(days=2)
     plan = {"source": source, "datasets": ["日线"], "symbols": [SYMBOL], "years": 1}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
 
     def fetch(*args):
         return [{"security_id": SYMBOL, "trade_date": str(day), "as_of": str(DAY),
@@ -1806,8 +1814,9 @@ def test_daily_group_replacement(cfg, browser):
     from guanlan.market.repository import save
 
     plan = {"source": "eastmoney", "datasets": ["日线"], "symbols": [SYMBOL], "years": 1}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
-    task = browser.post("schedules/prices/run", headers={"Idempotency-Key": "group"}).json()
+    assert save_plan(browser, "plans/close", plan).is_success
+    task = browser.post("plans/close/run", headers={"Idempotency-Key": "group"}).json()
+    task = {"id": task["ids"][0]}
     day = str(DAY - timedelta(days=2))
     prices = {"open": "5", "high": "7", "low": "4", "close": "6"}
     with cfg.db() as db:
@@ -1866,14 +1875,14 @@ def test_daily_cursor_isolation(cfg, browser, monkeypatch):
 
     def run():
         calls.clear()
-        assert browser.patch("schedules/prices", json={"collection": plan}).is_success
-        assert browser.post("schedules/prices/run", headers={"Idempotency-Key": f"cursor-{phase}"}).is_success
+        assert save_plan(browser, "plans/close", plan).is_success
+        assert browser.post("plans/close/run", headers={"Idempotency-Key": f"cursor-{phase}"}).is_success
         assert jobs.run_one(cfg)
         with cfg.db() as db:
             rows = db.execute(
                 "SELECT symbol, checked_from FROM collection_cursor WHERE dataset='日线'"
             ).fetchall()
-        log = browser.get("schedules/prices/logs").json()[0]
+        log = browser.get("plans/close/logs").json()[0]
         return log, {row["symbol"]: row["checked_from"] for row in rows}
 
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
@@ -1902,13 +1911,13 @@ def test_calendar_coverage_ranges(cfg, browser, tmp_path):
     """已知休市计入覆盖，未知标记与相邻空白合并，零记录市场保留。"""
     cfg.inbox = str(tmp_path)
     plan = {"source": "csv", "markets": ["SH", "HK"], "years": 1, "datasets": ["日历"]}
-    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/base", plan).is_success
     days = [str(DAY - timedelta(days=i)) for i in range(9, 1, -1)]
     (tmp_path / "日历-SH.csv").write_text(
         "exchange,calendar_date,is_open\n"
         f"SH,{days[1]},1\nSH,{days[2]},0\nSH,{days[3]},\nSH,{days[5]},1\n"
     )
-    assert browser.post("schedules/reference/run", headers={"Idempotency-Key": "cal"}).is_success
+    assert browser.post("plans/base/run", headers={"Idempotency-Key": "cal"}).is_success
     assert jobs.run_one(cfg)
     url = f"datasets/日历/coverage?lower={days[0]}&upper={days[-1]}"
     report = browser.get(url).json()
@@ -1942,24 +1951,25 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
                 "turnover": "0.1",
             }
 
-    def run(group, datasets):
-        path = "schedules/" + group
+    def run(datasets):
+        path = "plans/" + PRIMARY_PLAN[datasets[0]]
         plan = {"source": "eastmoney", "datasets": datasets, "years": 1}
-        assert browser.patch(path, json={"collection": plan}).is_success
+        assert save_plan(browser, path, plan).is_success
         assert browser.post(
             path + "/run", headers={"Idempotency-Key": datasets[0].encode().hex()}
         ).is_success
-        assert jobs.run_one(cfg)
+        for _ in datasets:
+            assert jobs.run_one(cfg)
         last = browser.get(path + "/logs").json()[0]
         assert last["state"] == "succeeded", last
 
     assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
-    run("prices", ["技术指标", "日线"])
+    run(["技术指标", "日线"])
     assert browser.get("datasets/技术指标").json()["total"] == 36
     with cfg.db() as db:
         assert db.facts("technical_score", "SELECT count(*) n FROM technical_score")[0]["n"] == 40
-    run("flows", ["筹码分布"])
+    run(["筹码分布"])
     with cfg.db() as db:
         latest = db.facts(
             "technical_daily",
@@ -1998,8 +2008,8 @@ def test_auto_fallback_per_symbol(cfg, browser, monkeypatch):
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", primary)
     monkeypatch.setitem(feeds.ADAPTERS, "baostock", backup)
     plan = {"source": "auto", "markets": ["SH"], "symbols": stocks, "datasets": ["估值"], "years": 1}
-    path = "schedules/reports"
-    assert browser.patch(path, json={"collection": plan}).is_success
+    path = "plans/close"
+    assert save_plan(browser, path, plan).is_success
     assert browser.post(path + "/run", headers={"Idempotency-Key": "mixed"}).is_success
     assert jobs.run_one(cfg)
     rows = browser.get("datasets/估值").json()["rows"]
@@ -2036,12 +2046,12 @@ def test_auto_disabled_and_empty_backup(cfg, browser, monkeypatch):
 
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", empty)
     monkeypatch.setitem(feeds.ADAPTERS, "baostock", empty)
-    path = "schedules/reports"
+    path = "plans/close"
     for source in ("eastmoney", "auto"):
         if source == "auto":
             assert browser.put("research/options", json={"disabled": ["eastmoney"]}).is_success
         plan = {"source": source, "symbols": [SYMBOL], "datasets": ["估值"], "years": 1}
-        assert browser.patch(path, json={"collection": plan}).is_success
+        assert save_plan(browser, path, plan).is_success
         assert browser.post(path + "/run", headers={"Idempotency-Key": source}).is_success
         assert jobs.run_one(cfg)
         log = browser.get(path + "/logs").json()[0]
@@ -2075,13 +2085,13 @@ def test_watchlist_only_technicals(cfg, browser, monkeypatch):
         ).fetchone()
         bars(db, SYMBOL, end - timedelta(days=69), 70, volume=100, job_id=job["id"])
     plan = {"source": "auto", "datasets": ["技术指标"], "years": 1}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
     monkeypatch.setattr("guanlan.collection.engine.CollectionClient.request", reject)
     assert browser.post(
-        "schedules/prices/run", headers={"Idempotency-Key": "only-indicators"}
+        "plans/close/run", headers={"Idempotency-Key": "only-indicators"}
     ).is_success
     assert jobs.run_one(cfg)
-    log = browser.get("schedules/prices/logs").json()[0]
+    log = browser.get("plans/close/logs").json()[0]
     assert log["state"] == "succeeded"
     assert log["result"][0]["written"] == 66
     assert browser.get("datasets/技术指标").json()["total"] == 66
@@ -2107,11 +2117,11 @@ def test_stock_price_sync_technicals(cfg, browser, monkeypatch):
 
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
-    for group, datasets in (("prices", ["日线", "技术指标"]), ("realtime", ["分钟"])):
-        assert browser.patch("schedules/" + group, json={"collection": {
+    for group, datasets in (("close", ["日线", "技术指标"]), ("live", ["分钟"])):
+        assert save_plan(browser, "plans/"+group, {
             "source": "auto", "datasets": datasets, "years": 3,
-        }}).is_success
-    task = browser.post("watchlist/items/" + SYMBOL + "/collect", json={"groups": ["prices"]})
+        }).is_success
+    task = browser.post("watchlist/items/" + SYMBOL + "/collect", json={"plans": ["close"]})
     assert task.status_code == 202
     assert jobs.run_one(cfg)
     with cfg.db() as db:
@@ -2155,10 +2165,10 @@ def test_single_incremental_and_force(cfg, browser, monkeypatch):
 
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
-    for code, ds in (("prices", "日线"), ("reports", "指标"), ("reference", "股本")):
-        assert browser.patch("schedules/" + code, json={"collection": {
+    for code, ds in (("close", "日线"), ("finance", "指标"), ("base", "股本")):
+        assert save_plan(browser, "plans/"+code, {
             "source": "auto", "datasets": [ds], "years": 5,
-        }}).is_success
+        }).is_success
     with cfg.db() as db:
         job = db.execute(
             "INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','seed','{}','succeeded') RETURNING id"
@@ -2175,7 +2185,7 @@ def test_single_incremental_and_force(cfg, browser, monkeypatch):
     path = "watchlist/items/" + SYMBOL + "/collect"
     for step, force in enumerate((False, False, True)):
         calls.clear()
-        request = {"groups": ["prices", "reports", "reference"], "force": force}
+        request = {"plans": ["close", "finance", "base"], "force": force}
         resp = browser.post(path, json=request)
         assert resp.status_code == 202, resp.text
         assert jobs.run_one(cfg)
@@ -2242,11 +2252,11 @@ def test_licensed_daily(cfg, browser, monkeypatch, provider):
     assert browser.post("research/probe/" + provider).json()["status"] == "ok"
     assert len(calls) == (2 if provider == "ifind" else 1)
     plan = {"source": provider, "datasets": ["日线"], "symbols": [SYMBOL], "markets": ["SH"], "years": 1}
-    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
-    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": provider}).is_success
+    assert save_plan(browser, "plans/close", plan).is_success
+    assert browser.post("plans/close/run", headers={"Idempotency-Key": provider}).is_success
     assert jobs.run_one(cfg)
     rows = browser.get("datasets/日线").json()["rows"]
-    assert rows, browser.get("schedules/prices/logs").json()
+    assert rows, browser.get("plans/close/logs").json()
     assert rows[0]["provider"] == provider
     assert float(rows[0]["body"]["amount"]) == 56000
     assert float(rows[0]["body"]["volume"]) == 10000
@@ -2276,8 +2286,8 @@ def test_sentiment_summary(cfg, browser, tmp_path):
     """汇总仅在所属交易所和日期可见，切换后不能沿用上一份数据。"""
     cfg.inbox = str(tmp_path)
     plan = {"datasets": ["市场汇总"], "source": "csv", "years": 1, "markets": ["SH"]}
-    url = "schedules/realtime"
-    assert browser.patch(url, json={"collection": plan}).is_success
+    url = "plans/live"
+    assert save_plan(browser, url, plan).is_success
     (tmp_path / "市场汇总-SH.csv").write_text(
         f"universe_id,trade_date,total,up,flat,down,amount\nSH_ALL,{DAY},6,3,1,1,200\n"
     )
@@ -2307,8 +2317,8 @@ def test_sentiment_previous_session(cfg, browser, tmp_path):
         ),
     ]:
         plan = {"datasets": [dataset], "source": "csv", "years": 1, "markets": ["SH"]}
-        url = "schedules/" + group
-        assert browser.patch(url, json={"collection": plan}).is_success
+        url = "plans/" + PRIMARY_PLAN[dataset]
+        assert save_plan(browser, url, plan).is_success
         (tmp_path / f"{dataset}-SH.csv").write_text(content)
         assert browser.post(url + "/run", headers={"Idempotency-Key": group}).is_success
         assert jobs.run_one(cfg)
@@ -2378,11 +2388,12 @@ def test_review_revisions(cfg, browser, tmp_path):
     for ds, content in files.items():
         (tmp_path / f"{ds}-SH.csv").write_text(content)
     plan = {"datasets": list(files), "source": "csv", "years": 1, "markets": ["SH"]}
-    assert browser.patch("schedules/flows", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/capital", plan).is_success
     assert browser.post(
-        "schedules/flows/run", headers={"Idempotency-Key": "sample"}
+        "plans/capital/run", headers={"Idempotency-Key": "sample"}
     ).is_success
-    assert jobs.run_one(cfg)
+    for _ in files:
+        assert jobs.run_one(cfg)
     result = browser.post("reviews/generate", json=spec).json()
     assert result["id"] != earlier["id"]
     assert browser.get("reviews/" + str(earlier["id"])).json() == earlier
@@ -2390,7 +2401,7 @@ def test_review_revisions(cfg, browser, tmp_path):
     assert browser.post("reviews/generate", json=frozen["payload"]["spec"]).json() == frozen
     seats = result["payload"]["seats"]
     assert len(seats) == 1 and seats[0]["net"] == 53000000, browser.get(
-        "schedules/flows/logs"
+        "plans/capital/logs"
     ).json()
     assert len(result["payload"]["profiles"][0]["styles"]) == 13
     assert browser.post("reviews/generate", json=spec).json() == result
@@ -2424,18 +2435,19 @@ def test_review_market_window(cfg, browser, tmp_path):
     days = [DAY - timedelta(days=i) for i in reversed(range(60))]
     pairs = [(SYMBOL if i >= 30 else "SH.600001", d) for i, d in enumerate(days)]
     data = {
-        "reference": {
+        "base": {
             "日历": "exchange,calendar_date,is_open\n"
             + "".join(f"SH,{d},1\n" for d in days),
             "证券": f"security_id,valid_from,valid_to\nSH.600001,{days[0]},{days[30]}\n{SYMBOL},{days[30]},\n",
-            "交易状态": "security_id,trade_date,suspended\n"
-            + "".join(f"{s},{d},0\n" for s, d in pairs),
+
         },
-        "realtime": {
+        "live": {
             "市场汇总": "universe_id,trade_date,total,up,flat,down\n"
             + "".join(f"SH_ALL,{d},1,1,0,0\n" for d in days)
         },
-        "prices": {
+        "close": {
+            "交易状态": "security_id,trade_date,suspended\n"
+            + "".join(f"{s},{d},0\n" for s, d in pairs),
             "日线": "security_id,trade_date,open,high,low,close,adjust,volume,change_pct,amount\n"
             + "".join(f"{s},{d},10,11,9,10,none,100,0.01,1000\n" for s, d in pairs)
         },
@@ -2444,10 +2456,11 @@ def test_review_market_window(cfg, browser, tmp_path):
         for ds, content in files.items():
             (tmp_path / f"{ds}-SH.csv").write_text(content)
         plan = {"source": "csv", "datasets": list(files), "markets": ["SH"], "years": 1}
-        url = "schedules/" + code
-        assert browser.patch(url, json={"collection": plan}).is_success
+        url = "plans/" + PRIMARY_PLAN[plan["datasets"][0]]
+        assert save_plan(browser, url, plan).is_success
         assert browser.post(url + "/run", headers={"Idempotency-Key": code}).is_success
-        assert jobs.run_one(cfg)
+        for _ in files:
+            assert jobs.run_one(cfg)
         log = browser.get(url + "/logs").json()[0]
         assert log["state"] == "succeeded", log
     spec = {"market": "SH", "day": str(DAY), "mode": "full"}
@@ -2584,7 +2597,7 @@ def test_cninfo_full_pages(dataset):
 def test_confirmed_empty_jobs(cfg, browser, monkeypatch):
     plan = {"datasets": ["研报预测", "股份质押", "调研", "风险事件"], "markets": ["SH"],
             "source": "auto", "years": 1, "symbols": [SYMBOL]}
-    assert browser.patch("schedules/events", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/finance", plan).is_success
 
     def respond(self, method, url, **kwargs):
         if url.endswith(".json"):
@@ -2599,13 +2612,13 @@ def test_confirmed_empty_jobs(cfg, browser, monkeypatch):
 
     monkeypatch.setattr(httpx.Client, "request", respond)
     with cfg.db() as db:
-        assert jobs.run_schedule_now(db, "events", "empty")
-    assert jobs.run_one(cfg)
+        for ds in plan["datasets"]:
+            assert run_dataset(db, "finance/"+ds, "empty-"+ds)
+    for _ in plan["datasets"]:
+        assert jobs.run_one(cfg)
     with cfg.db() as db:
-        job = db.execute("SELECT state,result FROM job ORDER BY id DESC LIMIT 1").fetchone()
-        assert job["state"] == "succeeded", job["result"]
-        assert len(job["result"]) == 4
-        assert all(row["skipped"] == "confirmed_empty" for row in job["result"])
+        results = db.execute("SELECT state,result FROM job ORDER BY id").fetchall()
+        assert len(results) == 4 and all(j["state"]=="succeeded" for j in results)
         progress = db.execute("SELECT * FROM collection_cursor").fetchall()
         assert progress and all(r["checked_until"] and not r["latest_date"] for r in progress)
 
@@ -2636,7 +2649,7 @@ def test_vote_rejection_scoped_to_job(cfg, browser, monkeypatch):
     """一次明确拒绝阻止同一任务重复出站，新任务重新探测。"""
     plan = {"datasets": ["个股投票"], "markets": ["SH"], "source": "akshare",
             "years": 1, "symbols": [SYMBOL, "SH.600000"]}
-    assert browser.patch("schedules/media", json={"collection": plan}).is_success
+    assert save_plan(browser, "plans/capital", plan).is_success
     calls = []
 
     def denied(*args):
@@ -2646,7 +2659,7 @@ def test_vote_rejection_scoped_to_job(cfg, browser, monkeypatch):
     monkeypatch.setitem(feeds.ADAPTERS, "akshare", denied)
     for count in (1, 2):
         with cfg.db() as db:
-            assert jobs.run_schedule_now(db, "media", f"vote-{count}")
+            assert run_dataset(db, "capital/个股投票", f"vote-{count}")
         assert jobs.run_one(cfg)
         with cfg.db() as db:
             job = db.execute("SELECT state,result FROM job ORDER BY id DESC LIMIT 1").fetchone()

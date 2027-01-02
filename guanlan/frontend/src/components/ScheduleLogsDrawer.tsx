@@ -272,10 +272,10 @@ export function IndicatorLogs({
   });
   const latest = new Map<string, number>();
   for (const job of jobs)
-    if (job.schedule_code)
+    if (job.dataset_key)
       latest.set(
-        job.schedule_code,
-        Math.max(job.id, latest.get(job.schedule_code) ?? 0),
+        job.dataset_key,
+        Math.max(job.id, latest.get(job.dataset_key) ?? 0),
       );
   const records = rows
     .map(({ job, metric, first }) => ({
@@ -359,9 +359,7 @@ export function IndicatorLogs({
                 onClick={() =>
                   setPreview({
                     dataset: metric.dataset,
-                    universe:
-                      job.schedule_code === "universe" ||
-                      job.schedule_code === "quotes",
+                    universe: Boolean(job.wide),
                   })
                 }
               >
@@ -505,8 +503,8 @@ export function IndicatorLogs({
             if (
               metric?.failed &&
               code &&
-              job.schedule_code &&
-              latest.get(job.schedule_code) === job.id &&
+              job.dataset_key &&
+              latest.get(job.dataset_key) === job.id &&
               ["partial", "failed"].includes(job.state)
             ) {
               return (

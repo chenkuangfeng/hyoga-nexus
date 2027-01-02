@@ -1,5 +1,7 @@
 """我的自选、自定义分组、自选驱动采集解析与个股综合总览测试。"""
 
+from guanlan.market import ZONE
+from plan_data import save_plan
 from datetime import UTC, date, datetime
 
 import httpx
@@ -10,9 +12,8 @@ from guanlan.api import create_app
 from guanlan.collection import feeds
 from guanlan.collection.catalog import (
     FEEDS,
-    GROUPS,
-    OWNER,
-    OWNERS,
+    PLAN_DATASETS,
+    PRIMARY_PLAN,
     Selection,
     markets,
     resolve_targets,
@@ -36,15 +37,9 @@ def test_selection_without_markets_and_symbols():
     plan = Selection(source="auto", datasets=["日线", "指数"], years=3)
     assert plan.markets == [] and plan.symbols == []
 
-    # 实时类数据独立在 realtime 组，不与低频盘后组混在一起
-    assert "realtime" in GROUPS
-    assert OWNER["行情快照"] == "realtime"
-    assert OWNER["热榜"] == "realtime"
-    assert OWNER["市场汇总"] == "realtime"
-    assert OWNERS["汇率"] == {"macro"}
-    assert OWNER["日线"] == "prices"
-    # 「分钟」允许同时在「实时与盘中」和「日线与分钟」两边配置，由用户自主决定
-    assert OWNERS["分钟"] == {"realtime", "prices"}
+    assert PRIMARY_PLAN["行情快照"] == PRIMARY_PLAN["热榜"] == PRIMARY_PLAN["分钟"] == "live"
+    assert PRIMARY_PLAN["汇率"] == "other"
+    assert PRIMARY_PLAN["日线"] == "close"
 
     # 103 张独立表映射完整且每张表可生成合法 DDL
     assert len(DATASET_TABLES) == 103 and len(set(DATASET_TABLES.values())) == 103
@@ -63,8 +58,8 @@ def test_selection_without_markets_and_symbols():
     assert Selection(source="auto", datasets=["席位", "两融"], years=1).markets == []
     assert Selection(source="auto", datasets=["汇率", "热榜"], years=1).markets == []
     assert Selection(source="auto", datasets=["宏观发布"], years=3).markets == []
-    online_count = sum(1 for ds in OWNER if markets("auto", ds))
-    offline_only = sorted(ds for ds in OWNER if not markets("auto", ds))
+    online_count = sum(1 for ds in PRIMARY_PLAN if markets("auto", ds))
+    offline_only = sorted(ds for ds in PRIMARY_PLAN if not markets("auto", ds))
     assert online_count == 93
     assert offline_only == [
         "交易时段状态",
@@ -378,22 +373,17 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
         assert hk_item["group_ids"] == [g1["id"], g2["id"]]
 
         # 计划任务不填市场和股票范围，自动按「我的自选」同步日线
-        assert c.patch(
-            "schedules/prices",
-            json={
-                "collection": {
+        assert save_plan(c, "plans/close", {
                     "source": "tencent",
                     "datasets": ["日线"],
                     "years": 1,
-                }
-            },
-        ).is_success
+                }).is_success
         run_resp = c.post(
-            "schedules/prices/run", headers={"Idempotency-Key": "wl-sync-1"}
+            "plans/close/run", headers={"Idempotency-Key": "wl-sync-1"}
         )
-        assert run_resp.status_code == 202
+        assert run_resp.is_success
         assert jobs.run_one(cfg)
-        log = c.get("schedules/prices/logs").json()[0]
+        log = c.get("plans/close/logs").json()[0]
         assert log["state"] == "succeeded" and len(log["result"]) == 2
 
         # 行情源名称不能替代证券主表。名录到达后自选和详情自动读取。
@@ -477,7 +467,7 @@ def test_missing_quote_refresh(cfg, monkeypatch):
         parts = [""] * 50
         for key, value in {
             1: "贵州茅台", 2: "600519", 3: "1500", 4: "1490", 5: "1495",
-            6: "100", 30: "20261225150000", 33: "1510", 34: "1480", 37: "1500",
+            6: "100", 30: datetime.now(ZONE).strftime("%Y%m%d%H%M%S"), 33: "1510", 34: "1480", 37: "1500",
             31: "10", 32: "0.67", 38: "2", 39: "18", 43: "3", 46: "1.2",
         }.items():
             parts[key] = value
@@ -497,7 +487,8 @@ def test_missing_quote_refresh(cfg, monkeypatch):
             result = c.post("watchlist/refresh", json={"symbols": ["SH.600519", "SZ.000001"]})
             assert result.status_code == 202 and not calls
             assert jobs.run_one(cfg)
-        assert c.get(f"jobs/{result.json()['job_id']}").json()["state"] == "succeeded"
+        job = c.get(f"jobs/{result.json()['job_id']}").json()
+        assert job["state"] == "succeeded", job["result"]
         assert calls == ["https://qt.gtimg.cn/q=sh600519"]
         items = {r["symbol"]: r for r in c.get("watchlist").json()["items"]}
         assert items["SH.600519"]["latest_close"] == 1500
@@ -539,27 +530,25 @@ def test_collect_one_stock(cfg, monkeypatch):
         assert c.post("watchlist/items", json={"symbols": ["SH.600519", "HK.00700"]}).is_success
         assert c.post(path, json={"groups": []}).status_code == 422
         assert c.post(path, json={"groups": ["unknown"]}).status_code == 422
-        for code, names in GROUPS.items():
-            if code in ("universe", "quotes"):
-                continue
-            configured = [ds for ds in names.split() if available_markets("auto", ds)]
+        for code, names in PLAN_DATASETS.items():
+            configured = [ds for ds in names if PRIMARY_PLAN[ds] == code and available_markets("auto", ds)]
             if configured:
-                assert c.patch("schedules/" + code, json={"collection": {
-                    "source": "auto", "datasets": configured, "years": 1,
-                }}).is_success, code
+                assert save_plan(c, "plans/" + code, {
+                    "source":"auto","datasets":configured,"years":1,
+                }).is_success, code
         first = c.post(path)
         assert first.status_code == 202
         jid = first.json()["job_id"]
         assert c.post(path).json() == {"job_id": jid, "reused": True}
-        assert c.post(path, json={"groups": ["prices"]}).status_code == 409
+        assert c.post(path, json={"plans": ["close"]}).status_code == 409
         assert c.get(f"jobs/{jid}").json()["stock_symbol"] == "SH.600519"
         with cfg.db() as db:
             task = jobs.claim(db)
-            assert task["id"] == jid and task["schedule_code"] is None
+            assert task["id"] == jid and task["dataset_key"] is None
             plan = task["payload"]["selection"]
             assert plan["years"] == 1
             assert resolve_targets(plan, ["HK.00700"]) == [
-                (ds, "SH", ["SH.600519"]) for ds in OWNER
+                (ds, "SH", ["SH.600519"]) for ds in PRIMARY_PLAN
                 if ds not in PUBLIC and "SH" in available_markets("auto", ds)
             ]
             engine.guard(db, task, 12)
@@ -590,7 +579,7 @@ def test_collect_one_stock(cfg, monkeypatch):
             assert jobs.publish(db, task, 100, error="scope_changed")
         assert jobs.run_one(cfg)
         assert seen == {
-            ds for ds in OWNER if ds not in PUBLIC | DERIVED and "HK" in available_markets("auto", ds)
+            ds for ds in PRIMARY_PLAN if ds not in PUBLIC | DERIVED and "HK" in available_markets("auto", ds)
         }
         assert c.get(f"jobs/{hk['job_id']}").json()["progress"] == 100
 
@@ -602,14 +591,12 @@ def test_deployed_collection_catalog(monkeypatch, installed):
 
     monkeypatch.setattr(catalog, "HAS_BAOSTOCK", installed)
     result = query.catalog()
-    expected = {ds for ds in OWNER if markets("auto", ds)}
+    expected = {ds for ds in PRIMARY_PLAN if markets("auto", ds)}
     if not installed:
         expected.remove("历史成分")
     assert result["options"]["日历"]["exchange_calendars"] == ["SH", "HK"]
-    assert set(result["tables"]) == set(OWNER)
-    assert len(result["groups"]) == 13
-    for group, datasets in result["groups"].items():
-        assert result["online_groups"][group] == [ds for ds in datasets if ds in expected]
+    assert set(result["tables"]) == set(PRIMARY_PLAN)
+    assert "groups" not in result and "online_groups" not in result
     for ds, options in result["options"].items():
         assert ("auto" in options) == (ds in expected)
         capability = "日线" if ds in catalog.DERIVED else ds
@@ -617,35 +604,28 @@ def test_deployed_collection_catalog(monkeypatch, installed):
         assert supported({"source": "auto", "datasets": [ds]}) == (ds in expected)
 
 
-@pytest.mark.parametrize("selected", [["realtime"], ["prices"], ["realtime", "prices"]])
-def test_sync_selected_group(cfg, selected):
-    """仅所选分组的本市场个股数据进入队列。"""
+@pytest.mark.parametrize("selected", [["live"], ["close"], ["live", "close"]])
+def test_sync_selected_plan(cfg, selected):
+    """单股只采集已选计划，撤回授权后在途任务停止。"""
     from guanlan.collection import engine
-
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers["X-Guanlan"] = "1"
-        assert c.post("login", json={"password": "test-password"}).is_success
-        assert c.post("watchlist/items", json={"symbols": ["SH.600519"]}).is_success
+        assert c.post("login", json={"password":"test-password"}).is_success
+        assert c.post("watchlist/items", json={"symbols":["SH.600519"]}).is_success
         path = "watchlist/items/SH.600519/collect"
-        request = {"groups": selected}
-        for code, datasets in (("prices", ["日线", "分钟"]), ("realtime", ["分钟", "行情快照"])):
-            assert c.patch("schedules/" + code, json={"collection": {
-                "source": "auto", "datasets": datasets, "years": 1,
-            }}).is_success
-        assert c.post(path, json=request).status_code == 202
-        assert c.post(path, json=request).json()["reused"]
-        assert c.post(path, json={**request, "force": True}).status_code == 409
+        request = {"plans": selected}
+        for code, datasets in (("close", ["日线"]), ("live", ["分钟","行情快照"])):
+            assert save_plan(c, "plans/"+code, {"source":"auto","datasets":datasets,"years":1}).is_success
+        assert c.post(path,json=request).status_code == 202
+        assert c.post(path,json=request).json()["reused"]
+        assert c.post(path,json={**request,"force":True}).status_code == 409
         with cfg.db() as db:
             task = jobs.claim(db)
             datasets = task["payload"]["selection"]["datasets"]
-            assert datasets.count("分钟") == 1
-            assert ("日线" in datasets) == ("prices" in selected)
-            assert ("行情快照" in datasets) == ("realtime" in selected)
-            assert len(datasets) == len(selected) + 1
-        for code in selected:
-            assert c.patch("schedules/" + code, json={"collection": {
-                "source": "auto", "datasets": ["日线" if code == "prices" else "行情快照"], "years": 1,
-            }}).is_success
+            assert datasets.count("分钟") == int("live" in selected)
+            assert ("日线" in datasets) == ("close" in selected)
+            assert ("行情快照" in datasets) == ("live" in selected)
+        assert save_plan(c,"plans/"+selected[0],{"datasets":[]}).is_success
         with cfg.db() as db, pytest.raises(engine.Stopped):
             engine.guard(db, task, 10)
 

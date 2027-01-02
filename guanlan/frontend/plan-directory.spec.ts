@@ -4,26 +4,25 @@ test("浏览和监控共用计划目录，按计划区分同名数据集范围",
   const url = process.env.GUANLAN_PLAN_UI_URL;
   test.skip(!url, "需本地前端地址");
   test.setTimeout(60000);
+  const setting = (ds: string, wide = false) => ({
+    collection: { datasets: [ds], source: "auto", years: 1, exchanges: wide ? ["SH"] : [] },
+    requests_per_minute: 60,
+  });
   const plans = [
-    { code: "base", name: "基础数据", owners: { reference: ["股本"] } },
-    { code: "close", name: "收盘行情", owners: {
-      universe: ["日线", "股本"], prices: ["日线"], reference: ["交易状态"],
-    } },
-  ].map(plan => ({ ...plan, active: [] }));
-  const groups = { universe: ["日线", "股本"], prices: ["日线"], reference: ["股本", "交易状态"] };
-  const schedules = Object.entries(groups).map(([code, datasets]) => ({
-    code, kind: "collection", collection: { datasets, source: "auto" },
-  }));
+    { code: "base", name: "基础数据", datasets: ["股本"], configured: { 股本: setting("股本") } },
+    { code: "close", name: "收盘行情", datasets: ["日线", "股本", "交易状态"],
+      configured: { 日线: setting("日线", true), 股本: setting("股本", true) } },
+  ].map(plan => ({ ...plan, active: [], batch: [], batch_only: [] }));
   const scopes: string[] = [];
   await page.route("**/api/v1/**", route => {
     const u = new URL(route.request().url());
     const path = decodeURIComponent(u.pathname.split("/api/v1/")[1]);
     if (path === "workspace") return route.fulfill({ json: {
-      schedules, jobs: [], watchlist_markets: [], watchlist_symbols: [], audit: [], credentials: [],
+      jobs: [], watchlist_markets: [], watchlist_symbols: [], audit: [], credentials: [],
     } });
     if (path === "plans") return route.fulfill({ json: plans });
     if (path === "datasets") return route.fulfill({ json: {
-      groups, online_groups: groups, options: {}, fields: {}, names: {}, public: [],
+      options: Object.fromEntries(["日线","股本","交易状态"].map(ds => [ds, {auto:["SH"]}])), fields: {}, names: {}, public: [],
     } });
     if (path.startsWith("datasets/")) {
       scopes.push(path.split("/")[1] + ":" + u.searchParams.has("universe"));

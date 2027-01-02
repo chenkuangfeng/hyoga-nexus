@@ -1,5 +1,6 @@
 """采集、质量检查和量化输入必须使用同一证券日与披露口径。"""
 
+from plan_data import configure
 from datetime import timedelta
 
 from fact_seed import revise
@@ -14,7 +15,7 @@ from test_universe import DAY, seed_market
 def test_routes(cfg):
     """目录取全集，主源失败、备用源成功、空返回、未执行分别统计。"""
     routes = set(source_audit.routes())
-    assert {d for _, d, _ in routes} == set(catalog.OWNER)
+    assert {d for _, d, _ in routes} == set(catalog.PRIMARY_PLAN)
     assert {p for p, _, _ in routes} == set(catalog.FEEDS) | {"csv", "local"}
     with cfg.db() as db:
         db.execute(
@@ -166,15 +167,11 @@ def test_industry_members():
 
 def test_quality_publication(cfg, monkeypatch):
     """增量保留未变股票，取消和失败都不消费下次需要的标记。"""
-    from guanlan import schedules
     from guanlan.collection import source_snapshot
 
     with cfg.db() as db:
         seed_market(db)
-        schedules.update_task(
-            db,
-            "universe",
-            collection=catalog.Selection(
+        configure(db, collection=catalog.Selection(
                 source="auto", datasets=["日线", "指标"], years=5, exchanges=["SH"]
             ),
         )

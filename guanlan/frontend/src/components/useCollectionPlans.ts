@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../api";
-import type { ScheduleTask } from "../types";
 import type { Clock, Item } from "./ScheduleConfigDrawer";
 
 /** 计划配置、浏览与监控共用服务端计划目录及活动任务。 */
@@ -14,24 +13,14 @@ export function usePlanDirectory(enabled = true) {
   });
 }
 
-/** 仅返回本计划负责的已选数据集，供配置和浏览使用。 */
-export function useCollectionPlans(tasks: ScheduleTask[], enabled = true) {
+/** 计划内直接按数据集名称获取选择与授权。 */
+export function useCollectionPlans(enabled = true) {
   const clocks = usePlanDirectory(enabled);
-  const items: Item[] = (clocks.data ?? []).map((clock) => {
-    const matching = tasks.filter((t) => clock.owners[t.code]);
-    const selected = matching.flatMap(
-      (t) =>
-        t.collection?.datasets.filter((d) =>
-          clock.owners[t.code].includes(d),
-        ) ?? [],
-    );
-    return {
-      code: clock.code,
-      name: clock.name,
-      clock,
-      tasks: matching,
-      selected: [...new Set(selected)],
-    };
-  });
+  const items: Item[] = (clocks.data ?? []).map(clock => ({
+    code: clock.code,
+    name: clock.name,
+    clock,
+    selected: clock.datasets.filter(ds => clock.configured[ds]),
+  }));
   return { clocks, items };
 }

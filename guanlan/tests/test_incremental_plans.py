@@ -1,12 +1,13 @@
 """所有计划的策略覆盖、中断后按水位恢复和来源请求裁剪，仅使用隔离数据。"""
 
+from plan_data import configure, stop_plan
 from datetime import date, datetime, timedelta
 
 import pytest
 from fact_seed import bars
-from guanlan import jobs, schedules
+from guanlan import jobs
 from guanlan.collection import engine, feeds_ext, public
-from guanlan.collection.catalog import GROUPS, OWNER, Selection
+from guanlan.collection.catalog import PLAN_DATASETS, PRIMARY_PLAN, Selection
 from guanlan.collection.tables import INCREMENTAL_STRATEGY, incremental_ranges
 from guanlan.collection.tet import Fetcher
 from guanlan.market.windows import ZONE
@@ -25,8 +26,8 @@ def run(cfg, code, key, now=NOW):
 
 
 def test_every_plan_has_incremental_policy():
-    assert len(GROUPS) == 13 and len(OWNER) == 103
-    assert set(INCREMENTAL_STRATEGY) == set(OWNER)
+    assert len(PLAN_DATASETS) == 6 and len(PRIMARY_PLAN) == 103
+    assert set(INCREMENTAL_STRATEGY) == set(PRIMARY_PLAN)
     for ds, strategy in INCREMENTAL_STRATEGY.items():
         if strategy == "period":
             old = date(2021, 1, 1)
@@ -50,7 +51,7 @@ def test_fixed_stock_cursor(cfg, monkeypatch, change):
         starts.append(q.start)
         if len(calls) == 2:
             with cfg.db() as db:
-                assert schedules.stop_active(db, "reports")
+                assert stop_plan(db, "close")
         yield {
             "security_id": symbol,
             "trade_date": str(q.end),
@@ -61,18 +62,17 @@ def test_fixed_stock_cursor(cfg, monkeypatch, change):
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     plan = Selection(source="eastmoney", datasets=["估值"], symbols=[A, B], years=1)
     with cfg.db() as db:
-        schedules.update_task(db, "reports", collection=plan)
-    assert run(cfg, "reports", "pause")["state"] == "cancelled"
+        configure(db, collection=plan)
+    assert run(cfg, "close/估值", "pause")["state"] == "cancelled"
     with cfg.db() as db:
         assert [r["symbol"] for r in db.execute("SELECT symbol FROM collection_cursor")] == [
             A
         ]
         if change in ("source", "years"):
             updated = {"source": "baostock"} if change == "source" else {"years": 2}
-            schedules.update_task(
-                db, "reports", collection=plan.model_copy(update=updated)
+            configure(db, collection=plan.model_copy(update=updated)
             )
-    job = run(cfg, "reports", "resume", NOW + timedelta(days=int(change == "date")))
+    job = run(cfg, "close/估值", "resume", NOW + timedelta(days=int(change == "date")))
     assert job["state"] == "succeeded", job["result"]
     # 已确认范围复用，跨日补尾、扩档补首，未提交的股票完整重试。
     assert calls[2:] == ([A, B] if change in ("years", "date") else [B])
@@ -119,23 +119,20 @@ def test_board_resume(cfg, monkeypatch):
         batches.append(name)
         if len(batches)==2:
             with cfg.db() as db:
-                schedules.stop_active(db,"boards")
+                stop_plan(db, "base")
         yield public.map_row(ds,name,end,{"名称":"股票","代码":"600004"})
     monkeypatch.setattr(ths_boards,"extract",extract)
     with cfg.db() as db:
         db.execute("""INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','fixture','{}','succeeded');
         INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_code,board_type)
         SELECT 'SH',current_date-1,'ths',i::text,1,'板块'||i,i::text,'industry' FROM generate_series(1,21) i""")
-        schedules.update_task(
-            db,
-            "boards",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="auto", years=1, datasets=["同花顺行业成员"], all_boards=["同花顺行业成员"]
             ),
         )
     now = datetime.now(ZONE)
-    assert run(cfg, "boards", "pause", now)["state"] == "cancelled"
-    resumed = run(cfg, "boards", "resume", now)
+    assert run(cfg, "base/同花顺行业成员", "pause", now)["state"] == "cancelled"
+    resumed = run(cfg, "base/同花顺行业成员", "resume", now)
     assert resumed["state"] == "succeeded", resumed["result"]
     # 第一个板块已提交，第二个板块取消后需要重试。
     assert batches[1] == batches[2] and batches.count(batches[0]) == 1
@@ -148,19 +145,16 @@ def test_chips_skip_and_revision(cfg):
             "INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','fixture','{}','succeeded')"
         )
         bars(db, A, DAY - timedelta(days=10), 11, turnover=0.1)
-        schedules.update_task(
-            db,
-            "flows",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="auto", datasets=["筹码分布"], symbols=[A], years=1
             ),
         )
-    assert run(cfg, "flows", "first")["state"] == "succeeded"
-    repeat = run(cfg, "flows", "repeat")
+    assert run(cfg, "close/筹码分布", "first")["state"] == "succeeded"
+    repeat = run(cfg, "close/筹码分布", "repeat")
     assert repeat["result"][0].get("skipped") == "covered", repeat["result"]
     with cfg.db() as db:
         bars(db, A, DAY - timedelta(days=2), 1, turnover=0.2, closing=16)
-    changed = run(cfg, "flows", "changed")
+    changed = run(cfg, "close/筹码分布", "changed")
     assert changed["result"][0]["received"] == 3, changed["result"]
 
 
@@ -185,7 +179,7 @@ def test_new_board_does_not_inherit_existing_window(cfg, monkeypatch):
     monkeypatch.setattr(ths_boards,"extract",extract)
     for n, subjects in enumerate([["能源"], ["能源", "银行"]]):
         with cfg.db() as db:
-            schedules.update_task(db,"boards",collection=Selection(source="auto",datasets=["同花顺行业日线"],years=3,targets={"ths_industry":subjects}))
-        result = run(cfg, "boards", "day-" + str(n), NOW + timedelta(days=n))
+            configure(db, collection=Selection(source="auto",datasets=["同花顺行业日线"],years=3,targets={"ths_industry":subjects}))
+        result = run(cfg, "close/同花顺行业日线", "day-" + str(n), NOW + timedelta(days=n))
         assert result["state"] == "succeeded", result["result"]
     assert requested[-1]==("银行", {2023,2024,2025,2026})

@@ -7,7 +7,7 @@
 - backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe、browser 与 quant 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。
 - 工作台 API 未处理异常返回脱敏 JSON 和 `X-Request-Id`。按请求编号核对 API 日志中的路由模板、异常类型和代码行。缺表缺字段时核对数据库目标与 Alembic 版本。代理返回纯文本或 HTML 时，前端只显示接口模块、HTTP 状态和排查提示。
 - background.py 由 serve 工厂的 lifespan 管理，每个循环通过 asyncio.to_thread 执行一次同步操作，线程独立使用数据库连接。轮询异常只记录异常类型并退避，正常关闭唤醒空闲循环、等待在途任务。/health 的后台状态仅覆盖当前进程，裸 create_app 保持纯 API。
-- jobs.py、schedules.py 和 collection/plans.py 将六个采集计划派发到十三类执行器，支持每日定时、固定间隔及五位 Cron，按幂等键或定时槽位去重。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
+- jobs.py、schedules.py 和 collection/plans.py 按六个采集计划逐数据集派发任务，支持每日定时、固定间隔及五位 Cron，按幂等键或定时槽位去重。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
 [量化输入与质量设计](design/quant-inputs.md)说明数据依赖与分阶段验收。[量化研究](design/quant.md)通过[专用 MCP 工具](design/factor-agent.md)支持 Nexus 对话创建因子，使用独立 Worker 任务，独立管理训练、发布、信号和回测，不读写每日选股配置。
 
 - React、Ant Design、`@ant-design/pro-components`、TanStack Query 仅查询个人工作台。前端采用 `ProLayout` 标准 Admin 左侧多级菜单，首位为[工作台](design/workbench.md)，随后依次为[龙虎榜研究](design/dragon.md)、[量化研究](design/quant.md)、`采集管理`（计划任务、任务中心）、`数据中心`（股票信息、数据监控和数据浏览）、`系统与安全`（凭据与审计）。内置可关闭多页签工作栏与多主题配置抽屉。迁移 007 建立 `watchlist_group`、`watchlist_item` 与多对多关联表 `watchlist_item_group`；未指定范围的个股类任务默认使用「我的自选」，自选计划自动匹配范围并在联网模式下隐藏仅本地 CSV 占位项。GET /api/v1/workspace 返回自选摘要、最近 30 个任务和十条审计，GET /api/v1/analysis/stocks/{symbol} 聚合[个股研究工作台](design/stock-workspace.md)本地多维数据。数据库结构只由 Alembic 管理。全市场行情独立授权，定时任务先更新截止日行情再按回溯年限补历史。当前未启用交易建议和长任务事件流。
@@ -28,7 +28,7 @@ GET /api/v1/watchlist 批量关联快照、利润表及板块成员。量比取�
 
 ## 任务范围与日线
 
-- POST /api/v1/schedules/prices/run 按已配置范围提交，PATCH /api/v1/schedules/prices 管理启停。GET /api/v1/market 返回当前日线范围与实收统计，按代码子路径查询最新版本历史。所有接口限定浏览器会话。
+- POST /api/v1/plans/close/run 按已配置范围提交，PUT /api/v1/plans/close 管理启停。GET /api/v1/market 返回当前日线范围与实收统计，按代码子路径查询最新版本历史。所有接口限定浏览器会话。
 - sync.py 在发请求前、写入前复核任务代码范围与最大回溯年数。分页写入与心跳同事务，取消或接管后的旧代次无法提交。单个标的失败可继续其他标的，限流时停止该供应商在本任务内的后续请求。部分写入不回滚已完成页。
 - 日线包 [market](design/daily-sources.md) 按市场选择已验证入口，按 600 自然日分片，按请求区间过滤源端多返回的日期，检查代码、币种、正价格及 OHLC 上下界。18 时前不采当日。仅使用 day 字段，qt 仅作最新名称、币种与标识核验。后续补两端并重查最近 7 个自然日；内部缺口可按本地日历[逐股核对和补采](design/coverage.md#数据覆盖与日线补采)，更早修订尚不能保证发现。
 - 103 项数据集采用[分层存储](design/warehouse.md)，其中 12 项及独立技术评分使用 Parquet 和 DuckDB，91 项使用 PostgreSQL，使用增量水位表 `collection_cursor`，移除 `collected` 宽表与 `revision` 版本管理。业务主键不含 `provider`，跨源同步按业务键合并并保留非空补充列；行情快照按证券保留最新一条，整行替换；`热榜`、`汇率` 等实时快照按交易日覆盖当日最新一条；日频和事件按确认首尾与计划修订窗口采集。首次观测时间不能代替披露时刻。尚未引入完整 PIT 回放。

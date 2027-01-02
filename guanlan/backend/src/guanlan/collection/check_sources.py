@@ -83,11 +83,11 @@ def main():
     cfg = Settings()
     with cfg.db() as db:
         plans = db.execute(
-            "SELECT schedule_config FROM schedule_task ORDER BY code"
+            "SELECT settings FROM collection_dataset ORDER BY code"
         ).fetchall()
     work = {}
     for row in plans:
-        config = row["schedule_config"]
+        config = row["settings"]
         plan = config.get("collection") or {}
         for name in plan.get("datasets", []):
             if args.datasets and name not in args.datasets:

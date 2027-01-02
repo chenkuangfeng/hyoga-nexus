@@ -6,7 +6,7 @@ from datetime import date
 from typing import Any
 
 from . import feeds
-from .catalog import OWNER, markets
+from .catalog import PRIMARY_PLAN, markets
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ class Fetcher:
         end: date,
     ) -> Window:
         """只接受计划命中的市场与证券，避免跨柜台查询。"""
-        if dataset not in OWNER or market not in markets(provider, dataset):
+        if dataset not in PRIMARY_PLAN or market not in markets(provider, dataset):
             raise ValueError("unsupported_source")
         if start > end:
             raise ValueError("invalid_period")

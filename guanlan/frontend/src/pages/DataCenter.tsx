@@ -100,7 +100,7 @@ export function MonitorPage({
   const rows = stats.data ?? [];
   const plans = usePlanDirectory(tab === "数据集状态" || (tab === "概览" && !!q?.tasks?.length));
   const selectedPlan = plans.data?.find(plan => plan.code === group);
-  const members = new Set(Object.values(selectedPlan?.owners ?? {}).flat());
+  const members = new Set(selectedPlan?.datasets ?? []);
 
   const visible = rows.filter(
     (r) =>

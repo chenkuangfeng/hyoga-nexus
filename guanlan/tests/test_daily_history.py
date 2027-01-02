@@ -48,9 +48,7 @@ def test_history_slices(cfg, monkeypatch, legacy):
             if i == 2:
                 db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
                 VALUES ('SH','2026-01-09','2026-01-09','csv','d',1,true)""")
-            jid = engine.enqueue(
-                db,
-                "universe",
+            jid = engine.enqueue(db, "close/日线",
                 f"test-{i}",
                 "manual",
                 initialize=legacy,
@@ -117,14 +115,13 @@ def test_bounds():
 def test_disjoint_claim(cfg):
     with cfg.db() as db:
         prepare(db, "auto", ["日线"])
-        jid = engine.enqueue(
-            db, "universe", "history", "manual", initialize=True, now=NOW
+        jid = engine.enqueue(db, "close/日线", "history", "manual", initialize=True, now=NOW
         )
         assert jobs.claim(db)["id"] == jid
-        db.execute("""INSERT INTO job(kind,schedule_code,request_key,payload)
-            VALUES ('collection','prices','same','{"selection":{"datasets":["日线"]}}'),
-            ('collection','flows','boards','{"selection":{"datasets":["龙虎榜","席位"]}}')""")
-        assert jobs.claim(db)["schedule_code"] == "flows"
+        db.execute("""INSERT INTO job(kind,dataset_key,request_key,payload)
+            VALUES ('collection',NULL,'same','{"selection":{"datasets":["日线"]}}'),
+            ('collection','capital/龙虎榜','boards','{"plan_code":"capital","selection":{"datasets":["龙虎榜"]}}')""")
+        assert jobs.claim(db)["dataset_key"] == "capital/龙虎榜"
         assert jobs.claim(db) is None
 
 

@@ -143,7 +143,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     {
       id: 101,
       kind: "collection",
-      schedule_code: "prices",
+      dataset_key: "close/日线",
       plan_codes: ["close"],
       trigger_type: "scheduled",
       created: "2026-12-26T06:00:00Z",
@@ -162,103 +162,28 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     },
   ];
   if (logsOnly) jobs.push({
-    ...jobs[0], id: 99, schedule_code: null, plan_codes: ["base", "finance"],
+    ...jobs[0], id: 99, dataset_key: null, plan_codes: ["base", "finance"],
     dataset_plans: { "股本": "base", "利润表": "finance" },
     result: [{dataset: "股本", symbol: "SH.600001"}, {dataset: "利润表", symbol: "SH.600001", error: "no_data"}],
   });
   if (logsOnly) {
     jobs[0].batch_id = 101;
     jobs.push(
-      { ...jobs[0], id: 100, schedule_code: "boards", result: [{dataset: "同花顺行业日线",symbol: "SH"}] },
+      { ...jobs[0], id: 100, dataset_key: "close/同花顺行业日线", result: [{dataset: "同花顺行业日线",symbol: "SH"}] },
       { ...jobs[0], id: 98, batch_id: 98, result: [{dataset: "指数",symbol: "SH"}] },
     );
   }
-  const schedules: any[] = [
-    {
-      code: "realtime",
-      collection: {
-        source: "tencent",
-        datasets: ["行情快照"],
-        markets: [],
-        symbols: [],
-        years: 1,
-      },
-      name: "实时与盘中",
-      description: "独立高频实时快照，按日覆盖最新一条。",
-      kind: "collection",
-      network: true,
-      enabled: false,
-      schedule_type: "interval",
-      schedule_config: { every: 15, unit: "minutes" },
-      schedule_summary: "每 15 分钟",
-      timezone: "Asia/Shanghai",
-      next_run_at: null,
-      last_run_at: null,
-      updated_at: "2026-12-26T06:00:00Z",
-      next_runs: ["2026-12-26T18:00:00+08:00"],
-      active_job: null,
-      latest_job: null,
-    },
-    {
-      code: "prices",
-      collection: {
-        source: "tencent",
-        datasets: ["日线"],
-        markets: [],
-        symbols: [],
-        years: 3,
-      },
-      name: "行情与交易",
-      description: "自动同步我的自选日线与行情。",
-      kind: "collection",
-      network: true,
-      enabled: false,
-      schedule_type: "daily",
-      schedule_config: { time: "18:00", weekdays_only: false },
-      schedule_summary: "每天 18:00",
-      timezone: "Asia/Shanghai",
-      next_run_at: null,
-      last_run_at: null,
-      updated_at: "2026-12-26T06:00:00Z",
-      next_runs: [
-        "2026-12-26T18:00:00+08:00",
-        "2026-12-27T18:00:00+08:00",
-        "2026-12-28T18:00:00+08:00",
-      ],
-      active_job: null,
-      latest_job: null,
-    },
-    {
-      code: "reference",
-      collection: {
-        source: "auto",
-        datasets: ["证券", "历史成分", "日历"],
-        markets: [],
-        symbols: [],
-        years: 1,
-      },
-      name: "基础与市场",
-      description: "证券名录与交易日历。",
-      kind: "collection",
-      network: true,
-      enabled: false,
-      schedule_type: "daily",
-      schedule_config: { time: "18:00", weekdays_only: false },
-      schedule_summary: "每天 18:00",
-      timezone: "Asia/Shanghai",
-      next_run_at: null,
-      last_run_at: null,
-      updated_at: "2026-12-26T06:00:00Z",
-      next_runs: ["2026-12-26T18:00:00+08:00"],
-      active_job: null,
-      latest_job: null,
-    },
-  ];
-  schedules.push({ ...schedules[1], code: "flows", name: "资金与榜单",
-    collection: { source: "auto", datasets: ["六类池"], markets: [], symbols: [], years: 1 } });
-  const boards = { ...schedules[1], code: "boards", name: "板块与指数",
-    collection: { source: "auto", datasets: ["同花顺行业日线"], markets: [], symbols: [], years: 1 } };
-  schedules.push(boards);
+  const plans = [
+    { code:"base", name:"基础数据", datasets:["证券","日历","历史成分"] },
+    { code:"close", name:"收盘行情", datasets:["日线","指数","同花顺行业日线"] },
+    { code:"capital", name:"资金流向与市场情绪", datasets:["六类池"] },
+    { code:"live", name:"实时行情", datasets:["行情快照","盘口档位"] },
+  ].map(p => ({
+    ...p, revision:0, enabled:false, managed:true, schedule_type:"daily", config:{time:"17:00"},
+    summary:"每天 17:00", batch:[], batch_only:[],
+    configured: Object.fromEntries(p.datasets.filter(d => !["指数","盘口档位"].includes(d)).map(ds =>
+      [ds,{collection:{datasets:[ds],source:["行情快照","日线"].includes(ds)?"tencent":"auto",years:3}}])),
+  }));
   let nextJobId = 102;
   let workspaceReads = 0;
   let progressReads = 0;
@@ -520,8 +445,8 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
           },
           events: { 股东户数: [], 事件索引: [], 调研: [], 公司行动: [] },
           coverage: [
-            { dataset: "日线", group_code: "prices", count: bars.length, latest_date: bars[0]?.day ?? null, provider: "tencent" },
-            { dataset: "龙虎榜", group_code: "flows", count: 0, latest_date: null, provider: null },
+            { dataset: "日线", plan_code: "close", count: bars.length, latest_date: bars[0]?.day ?? null, provider: "tencent" },
+            { dataset: "龙虎榜", plan_code: "capital", count: 0, latest_date: null, provider: null },
           ],
         },
       });
@@ -547,20 +472,6 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
             csv: "本地 CSV",
             cninfo: "巨潮资讯",
             auto: "自动择源",
-          },
-          groups: {
-            realtime: ["行情快照", "盘口档位"],
-            prices: ["日线", "指数"],
-            boards: ["同花顺行业日线"],
-            flows: ["六类池"],
-            reference: ["证券", "股本", "历史成分", "日历"],
-          },
-          online_groups: {
-            realtime: ["行情快照"],
-            prices: ["日线", "指数"],
-            boards: ["同花顺行业日线"],
-            flows: ["六类池"],
-            reference: ["证券", "股本", "历史成分", "日历"],
           },
           tables: {
             日线: "daily_bar",
@@ -662,7 +573,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     }
     if (path === "plans/live/logs") {
       historyReads++;
-      return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "realtime").map(job => ({
+      return route.fulfill({ json: jobs.filter((job) => job.plan_codes?.includes("live")).map(job => ({
         ...job, plan_codes: ["live"], dataset_plans: { "实时行情": "live", "交易状态": "live" }
       })) });
     }
@@ -673,7 +584,6 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
       if (finishJob) {
         job.state = "succeeded";
         job.progress = 100;
-        schedules.find((s) => s.code === job.schedule_code).active_job = null;
       }
       return route.fulfill({ json: { ...job, dataset_progress: [
         { dataset: "利润表", phase: null, total: 1, success: 0, failed: 1, skipped: 0, seconds: 1, issues: [] },
@@ -696,30 +606,22 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
           watchlist_symbols: watchlistItems.map((i) => i.symbol),
           watchlist_markets: [...new Set(watchlistItems.map((i) => i.market))].sort(),
           jobs,
-          schedules,
           credentials: ["tushare_pro"],
           audit: [{ at: "2026-12-26T06:00:00Z", action: "login" }],
         },
       });
     }
     if(path==="plans"){
-      const plans=[
-        ["base","基础数据",{reference:["证券","日历","历史成分"]}],
-        ["close","收盘行情",{prices:["日线","指数"],boards:["同花顺行业日线"]}],
-        ["capital","资金流向与市场情绪",{flows:["六类池"]}],
-        ["live","实时行情",{realtime:["行情快照","盘口档位"]}]
-      ].map(([code,name,owners])=>{
-        const matching=schedules.filter(t=>Object.keys(owners).includes(t.code));
-        return {code,name,owners,revision:0,enabled:false,managed:true,schedule_type:"daily",config:{time:"17:00"},summary:"每天 17:00",
-          active:matching.filter(t=>t.active_job).map(t=>({...t.active_job,plan_code:code})),last:matching.find(t=>t.latest_job)?.latest_job}
-      })
-      return route.fulfill({json:plans})
+      return route.fulfill({json:plans.map(p=>({...p,
+        active:jobs.filter(j=>j.plan_codes?.includes(p.code)&&j.state==="running"),
+        last:jobs.find(j=>j.plan_codes?.includes(p.code)),
+      }))});
     }
     if(path.startsWith("plans/")&&req.method()==="PUT"){
-      for(const [code,part] of Object.entries(req.postDataJSON().parts??{})){
-        const target=schedules.find(t=>t.code===code)
-        if(target)target.collection=part
-      }
+      const plan=plans.find(p=>p.code===path.split("/")[1])!;
+      const {datasets, ...timing}=req.postDataJSON();
+      Object.assign(plan,timing);
+      if(datasets) plan.configured=Object.fromEntries(Object.entries(datasets).map(([ds,collection])=>[ds,{collection}]));
       return route.fulfill({json:{ok:true}})
     }
     if (path === "schedules/estimate") return route.fulfill({json:Object.fromEntries(req.postDataJSON().datasets.map((ds:string)=>[ds,{stocks:ds==="行情快照"?2:0,covered:0,requests:2,added:2}]))});
@@ -741,26 +643,12 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
         },
       });
     }
-    if (path.startsWith("schedules/") && req.method() === "PATCH") {
-      const code = path.slice("schedules/".length);
-      const body = req.postDataJSON();
-      const target = schedules.find((s) => s.code === code);
-      if (target) {
-        Object.assign(target, body);
-        if (body.schedule_type === "cron") {
-          target.schedule_summary = `Cron · ${body.schedule_config.expression}`;
-        }
-        target.next_run_at = target.enabled ? "2026-12-28T18:05:00+08:00" : null;
-      }
-      return route.fulfill({ json: target });
-    }
     if (path.endsWith("/run") && req.method() === "POST") {
-      const code = path==="plans/live/run"?"realtime":path.split("/")[1];
-      const target = schedules.find((s) => s.code === code);
+      const code = path.split("/")[1];
       const job = {
         id: nextJobId++,
         kind: "collection",
-        schedule_code: code,
+        dataset_key: code + "/行情快照", plan_codes: [code],
         trigger_type: "manual",
         created: "2026-12-26T07:10:00Z",
         finished_at: null,
@@ -770,20 +658,12 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
         error: null,
       };
       jobs.unshift(job);
-      if (target) {
-        target.active_job = job;
-        target.latest_job = job;
-      }
-      return route.fulfill({ status: 202, json: { id: job.id } });
+      return route.fulfill({ json: { ids: [job.id] } });
     }
     if (path.endsWith("/stop") && req.method() === "POST") {
       const code = path.split("/")[1];
-      const target = schedules.find((s) => s.code === code);
-      if (target?.active_job) {
-        target.active_job.state = "cancelled";
-        target.active_job = null;
-      }
-      return route.fulfill({ json: { cancelled: [102] } });
+      for(const job of jobs) if(job.plan_codes?.includes(code) && job.state==="running") job.state="cancelled";
+      return route.fulfill({ json: { ids: [102] } });
     }
     if (path === "market") {
       records.push(path);
@@ -1234,7 +1114,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await expect(study.locator(".stock-controls")).toContainText("3 条");
   await expect(study.locator(".ant-table-tbody tr[data-row-key]")).toHaveCount(3);
 
-  // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
+  // 4. 切换到计划任务：确认「实时行情」计划存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   if(stockOnly){expect(errors).toEqual([]);return}
   await page.locator(".ant-menu-submenu-title").getByText("采集管理",{exact:true}).click();
   await page.getByRole("link", { name: "任务中心" }).click();
@@ -1268,7 +1148,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await page.getByLabel("搜索行业").press("Enter");
   await page.getByRole("button",{name:"确定（2/20）"}).click();
   await page.getByRole("button",{name:/保存配置/}).click();
-  await expect.poll(()=>boards.collection.targets).toEqual({ths_industry:["半导体","银行"]});
+  await expect.poll(()=>plans[1].configured["同花顺行业日线"].collection.targets).toEqual({ths_industry:["半导体","银行"]});
   const publicRow=page.locator('tr[data-row-key="base"]');
   await publicRow.getByRole("button",{name:/配\s*置/}).click();
   await expect(page.getByText("公共数据 · 全量",{exact:true}).first()).toBeVisible();

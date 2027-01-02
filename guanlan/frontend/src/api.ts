@@ -166,7 +166,7 @@ export async function request<T = unknown>(
     throw new Error(ERROR_MESSAGES[detail] ?? (response.status < 500 && /[一-龥]/u.test(detail) ? detail : "服务暂不可用"));
   }
   if (readingPlans && (!Array.isArray(body) || !body.length || body.some(
-    (row) => !row?.owners || !Array.isArray(row.active)
+    (row) => !Array.isArray(row?.datasets) || !row.configured || !Array.isArray(row.batch) || !Array.isArray(row.batch_only) || !Array.isArray(row.active)
   ))) throw planReadError(response);
   return body;
 }

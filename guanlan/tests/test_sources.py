@@ -1,5 +1,6 @@
 """验证来源路由边界、候选协议和真实数据库中的来源记录。"""
 
+from plan_data import configure, run_dataset
 from datetime import date
 
 import httpx
@@ -97,13 +98,13 @@ def test_terminal(monkeypatch, symbol, error):
 @pytest.mark.parametrize("remove", [False, True])
 def test_fallback_job(cfg, monkeypatch, remove, daily_plan):
     with cfg.db() as db:
-        job = jobs.run_schedule_now(db, "prices", "case")
+        job = run_dataset(db, "close/日线", "case")
 
     def primary(*args):
         if remove:
             with cfg.db() as db:
                 db.execute(
-                    "UPDATE schedule_task SET schedule_config=schedule_config-'collection' WHERE code='prices'"
+                    "DELETE FROM collection_dataset WHERE code='close/日线'"
                 )
         raise httpx.ReadTimeout("private data")
 
@@ -132,7 +133,6 @@ def test_fallback_job(cfg, monkeypatch, remove, daily_plan):
 
 def test_persistent_vendor_limit(cfg, monkeypatch, daily_plan):
     """同源不同入口、不同任务共享 429，服务器要求的较长冷却优先。"""
-    from guanlan import schedules
     from guanlan.collection import engine
 
     slots = []
@@ -159,14 +159,11 @@ def test_persistent_vendor_limit(cfg, monkeypatch, daily_plan):
         tencent, "secondary", lambda *args: pytest.fail("同源备用入口不应被调用")
     )
     with cfg.db() as db:
-        schedules.update_task(
-            db,
-            "prices",
-            requests_per_minute=30,
+        configure(db, requests_per_minute=30,
         )
     for key in ["manual:test1", "manual:test2"]:
         with cfg.db() as db:
-            assert jobs.run_schedule_now(db, "prices", key)
+            assert run_dataset(db, "close/日线", key)
         assert jobs.run_one(cfg)
     assert slots == [("tencent", 30)]
     with cfg.db() as db:

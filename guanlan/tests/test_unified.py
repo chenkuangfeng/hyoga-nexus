@@ -5,13 +5,14 @@ from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 from guanlan import jobs
 from guanlan.api import create_app
-from guanlan.collection.catalog import GROUPS
-from guanlan.collection.plans import NAMES, members
+from guanlan.collection.catalog import PLAN_DATASETS
+from guanlan.collection.plans import NAMES
+from plan_data import configure
 from guanlan.market.windows import ZONE
 
 
 def test_directory():
-    assert set(members("base")["boards"]) >= {
+    assert set(PLAN_DATASETS["base"]) >= {
         "同花顺行业成员",
         "同花顺概念成员",
         "同花顺个股行业",
@@ -19,13 +20,11 @@ def test_directory():
     }
     assert not any(
         "同花顺" in ds and ds.endswith("快照")
-        for group in GROUPS.values()
-        for ds in group.split()
+        for group in PLAN_DATASETS.values()
+        for ds in group
     )
-    for owner, ds in GROUPS.items():
-        assert sorted(
-            d for group in NAMES for d in members(group).get(owner, [])
-        ) == sorted(ds.split())
+    assert set(PLAN_DATASETS) == set(NAMES)
+    assert len(set().union(*PLAN_DATASETS.values())) == 103
 
 
 def test_plan_api(cfg):
@@ -50,7 +49,7 @@ def test_plan_api(cfg):
                 json={
                     "enabled": enabled,
                     "revision": revision,
-                    "parts": parts,
+                    "datasets": parts,
                     "schedule_type": "daily",
                     "config": {"time": "17:00"},
                 },
@@ -61,15 +60,15 @@ def test_plan_api(cfg):
 
         assert (
             save(
-                "capital", {"flows": part("六类池"), "realtime": part("热榜")}
+                "capital", {"六类池": part("六类池"), "热榜": part("热榜")}
             ).status_code
             == 422
         )
         assert save(
             "capital",
             {
-                "flows": part("六类池"),
-                "media": {
+                "六类池": part("六类池"),
+                "个股投票": {
                     **part("个股投票"),
                     "rules": {"个股投票": {"scope": "stocks", "stocks": ["SH.600519"]}},
                 },
@@ -86,7 +85,7 @@ def test_plan_api(cfg):
             ).status_code
             == 422
         )
-        assert save("base", {"boards": part("同花顺行业成员")}, False).is_success
+        assert save("base", {"同花顺行业成员": part("同花顺行业成员")}, False).is_success
         current = c.get("plans").json()
         assert [x["code"] for x in current if x["enabled"]] == ["capital"]
         result = c.post("plans/capital/run", headers={"Idempotency-Key": "test-run"})
@@ -104,7 +103,7 @@ def test_plan_api(cfg):
                 ["六类池"],
                 ["个股投票"],
             ]
-            assert "同花顺行业成员" not in payloads[-1]["authorization"]["datasets"]
+            assert "同花顺行业成员" not in payloads[-1]["selection"]["datasets"]
         logs = c.get("plans/capital/logs").json()
         assert [r["id"] for r in logs] == sorted(result.json()["ids"], reverse=True)
         assert all(r["plan_codes"] == ["capital"] for r in logs)
@@ -146,26 +145,11 @@ def test_plan_api(cfg):
                 ]
                 db.execute("UPDATE job SET state='cancelled' WHERE state='queued'")
 
-        # 原板块任务同时采集成员与日线，归入两个计划，全部日志仅出现一次。
-        with cfg.db() as db:
-            db.execute(
-                """UPDATE job SET schedule_code='boards',payload=jsonb_set(payload-'plan_code',
-                '{selection,datasets}', '["同花顺行业成员","同花顺行业日线"]')
-                WHERE id=%s""",
-                (logs[0]["id"],),
-            )
-        records = c.get("plans/base/logs").json()
-        assert len(records) == 1
-        assert records[0]["plan_codes"] == ["base"]
-        assert records[0]["dataset_plans"] == {"同花顺行业成员": "base"}
-        workspace = c.get("workspace").json()["jobs"]
-        record, = [r for r in workspace if r["id"] == logs[0]["id"]]
-        assert record["plan_codes"] == ["base", "close"]
-        assert c.get("plans/close/logs").json()
+        assert c.get("schedules").status_code == 404
+        assert "schedules" not in c.get("workspace").json()
 
 
-def test_legacy_and_auction(cfg):
-    from guanlan import schedules
+def test_auction(cfg):
     from guanlan.collection.catalog import Selection
     from guanlan.collection.plans import schedule
 
@@ -174,13 +158,10 @@ def test_legacy_and_auction(cfg):
         scheduled = Selection(
             source="csv", datasets=["集合竞价", "市场汇总"], markets=["SH"], years=1
         )
-        schedules.update_task(db, "realtime", enabled=True, collection=scheduled)
+        configure(db, scheduled, enabled=True)
         db.execute(
             "UPDATE collection_plan SET enabled=true,managed=true,next_run_at=%s WHERE code='live'",
             (now,),
-        )
-        db.execute(
-            "UPDATE schedule_task SET next_run_at=%s WHERE code='realtime'", (now,)
         )
         jobs.schedule(db, now)
         rows = db.execute("SELECT payload FROM job WHERE state='queued'").fetchall()
@@ -211,17 +192,11 @@ def test_default_plan_selection(cfg):
             assert config.get("time", config.get("expression")) == times[plan["code"]]
             parts = {}
             wide = {"行情快照", "日线", "复权因子", "交易状态", "估值"}
-            for owner, names in plan["owners"].items():
-                dedicated = owner in ("quotes", "universe")
-                datasets = [
-                    d
-                    for d in names
-                    if available_markets("auto", d)
-                    and (owner, d) != ("prices", "分钟")
-                    and (d in wide) == dedicated
-                ]
-                if not datasets:
+            for ds in plan["datasets"]:
+                if not available_markets("auto", ds) or ds in plan["batch_only"]:
                     continue
+                dedicated = ds in wide
+                datasets = [ds]
                 part = {"source": "auto", "years": 3, "datasets": datasets}
                 if dedicated:
                     part["exchanges"] = ["SH", "SZ", "BJ"]
@@ -236,13 +211,13 @@ def test_default_plan_selection(cfg):
                         )
                         for d in datasets
                     }
-                parts[owner] = part
+                parts[ds] = part
             result = c.put(
                 "plans/" + plan["code"],
                 json={
                     "enabled": False,
                     "revision": 0,
-                    "parts": parts,
+                    "datasets": parts,
                     "schedule_type": plan["schedule_type"],
                     "config": config,
                 },
@@ -260,17 +235,13 @@ def test_watchlist_plan_selection(cfg):
         assert c.post("login", json={"password": "test-password"}).is_success
         assert c.get(path + "/plans").status_code == 404
         assert c.post("watchlist/items", json={"symbols": ["SH.600519"]}).is_success
-        assert c.patch(
-            "schedules/prices",
-            json={
-                "collection": {
-                    "source": "auto",
-                    "datasets": ["日线", "分钟"],
-                    "years": 1,
-                    "rules": {"日线": {"years": 4, "source": "eastmoney"}},
-                }
-            },
-        ).is_success
+        for code, ds in (("close", "日线"), ("live", "分钟")):
+            selection = {"source": "auto", "datasets": [ds], "years": 1}
+            if ds == "日线":
+                selection["rules"] = {ds: {"years": 4, "source": "eastmoney"}}
+            assert c.put("plans/" + code, json={"enabled": False, "revision": 0,
+                "schedule_type": "daily", "config": {"time":"17:00"},
+                "datasets": {ds: selection}}).is_success
         rows = c.get(path + "/plans").json()
         assert [p["name"] for p in rows] == list(NAMES.values())
         assert rows[1]["items"][0]["dataset"] == "分钟"
@@ -298,28 +269,18 @@ def test_watchlist_plan_selection(cfg):
 
 def test_directory_precedes_members(cfg):
     """同批目录未完成不能领取成员；失败时不能用旧目录或样例。"""
-    from guanlan import schedules
     from guanlan.collection import engine
     from guanlan.collection.catalog import Selection
     from guanlan.collection.plans import dispatch
 
     with cfg.db() as db:
-        for owner, dataset in (("reference", "同花顺板块目录"), ("boards", "同花顺行业成员")):
-            schedules.update_task(
-                db,
-                owner,
-                collection=Selection(
-                    source="auto",
-                    years=1,
-                    datasets=[dataset],
-                    all_boards=[dataset] if owner == "boards" else [],
-                ),
-            )
+        configure(db, Selection(source="auto", years=1, datasets=["同花顺板块目录","同花顺行业成员"],
+                                all_boards=["同花顺行业成员"]))
         now = datetime.now(ZONE)
         ids = dispatch(db, "base", "initial", now, manual=True)
         assert len(ids) == 2
         parent = jobs.claim(db)
-        assert parent["schedule_code"] == "reference"
+        assert parent["dataset_key"] == "base/同花顺板块目录"
         assert jobs.claim(db) is None
         db.execute(
             """INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_type,board_code)
@@ -345,35 +306,6 @@ def test_directory_precedes_members(cfg):
         ).fetchone()
         assert row["state"] == "failed"
         assert row["result"][0]["error"] == "directory_unavailable"
-
-
-def test_legacy_board_slots(cfg):
-    """旧资金计划仅补选中且缺失的榜单，停用或交给统一计划后不再派发。"""
-    from guanlan import schedules
-    from guanlan.collection.catalog import Selection
-    from guanlan.collection.plans import schedule
-
-    now = datetime(2026, 12, 30, 17, 30, tzinfo=ZONE)
-    with cfg.db() as db:
-        schedules.update_task(db, "flows", enabled=True, collection=Selection(
-            source="eastmoney", datasets=["龙虎榜", "席位", "资金分档"], years=1,
-        ))
-        db.execute("UPDATE collection_plan SET managed=false, enabled=false WHERE code='capital'")
-        schedule(db, now)
-        job = db.execute("SELECT payload FROM job WHERE schedule_code='flows'").fetchone()
-        assert job["payload"]["selection"]["datasets"] == ["龙虎榜", "席位"]
-        db.execute("UPDATE job SET state='cancelled'")
-        schedule(db, now)
-        later = now.replace(minute=50)
-        db.execute("UPDATE schedule_task SET enabled=false WHERE code='flows'")
-        schedule(db, later)
-        db.execute("UPDATE schedule_task SET enabled=true WHERE code='flows'")
-        db.execute("UPDATE collection_plan SET managed=true WHERE code='capital'")
-        schedule(db, later)
-        assert db.execute("SELECT count(*) n FROM job WHERE schedule_code='flows'").fetchone()["n"] == 1
-        db.execute("UPDATE collection_plan SET managed=false WHERE code='capital'")
-        schedule(db, later)
-        assert db.execute("SELECT count(*) n FROM job WHERE schedule_code='flows'").fetchone()["n"] == 2
 
 
 def test_remove_research_plans(cfg):

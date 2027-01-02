@@ -1,12 +1,13 @@
 """隔离库覆盖批量预检、日期缺口、状态小事务与派生依赖。"""
 
+from plan_data import configure
 from datetime import timedelta
 from time import monotonic
 
 import duckdb
-from guanlan import jobs, schedules
+from guanlan import jobs
 from guanlan.collection import engine, plans, preflight, status_history
-from guanlan.collection.catalog import OWNER, Selection
+from guanlan.collection.catalog import PRIMARY_PLAN, Selection
 from guanlan.collection.progress import DatasetProgress
 from guanlan.warehouse import WarehouseConnection
 from test_closing import DAY, NOW
@@ -16,9 +17,9 @@ def test_policies():
     """新增项必须有注册策略。快照、字典、盘中和正式复权因子不能凭通用水位跳过。"""
     from collections import Counter
 
-    counts = Counter(map(preflight.policy, OWNER))
+    counts = Counter(map(preflight.policy, PRIMARY_PLAN))
     print(counts)
-    assert sum(counts.values()) == len(OWNER)
+    assert sum(counts.values()) == len(PRIMARY_PLAN)
     assert counts["derived"] == counts["board"] == 2
     for ds in ("行情快照", "证券", "分钟", "复权因子", "交易状态", "指数"):
         assert preflight.policy(ds) == "specialized"
@@ -41,10 +42,7 @@ def test_missing_daily(cfg, monkeypatch):
             (DAY, DAY),
         )
         for owner, ds in [("flows", "筹码分布"), ("prices", "技术指标")]:
-            schedules.update_task(
-                db,
-                owner,
-                collection=Selection(
+            configure(db, collection=Selection(
                     source="auto",
                     years=3,
                     datasets=[ds],
@@ -158,16 +156,13 @@ def test_dependencies(cfg):
     """同批日线执行期间，另一个工作进程不能提前开始筹码。"""
     with cfg.db() as db:
         for owner, ds in [("flows", "筹码分布"), ("prices", "日线")]:
-            schedules.update_task(
-                db,
-                owner,
-                collection=Selection(
+            configure(db, collection=Selection(
                     source="auto", years=1, datasets=[ds], symbols=["SH.600001"]
                 ),
             )
         ids = plans.dispatch(db, "close", "deps", NOW, manual=True)
         assert len(ids) == 2
-        assert jobs.claim(db)["schedule_code"] == "prices"
+        assert jobs.claim(db)["dataset_key"] == "close/日线"
         assert not jobs.claim(db)
 
 
@@ -240,10 +235,7 @@ def test_derivative_revisions(cfg):
         )
         bars(db, symbol, start, 70, volume=100, turnover=0.1)
         for owner, ds in (("prices", "技术指标"), ("flows", "筹码分布")):
-            schedules.update_task(
-                db,
-                owner,
-                collection=Selection(
+            configure(db, collection=Selection(
                     source="auto",
                     years=1,
                     datasets=[ds],
@@ -255,7 +247,7 @@ def test_derivative_revisions(cfg):
                 VALUES ('SH',%s,%s,'csv','s',1,'样本',%s)""",
             (symbol, DAY, start),
         )
-    for owner in ("prices", "flows"):
+    for owner in ("close/技术指标", "close/筹码分布"):
         job = run(cfg, owner, owner, NOW)
         assert job["state"] == "succeeded" and job["result"][0]["written"], job[
             "result"

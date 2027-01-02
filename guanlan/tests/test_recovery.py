@@ -1,11 +1,13 @@
 """离线覆盖诊断、恢复授权、故障隔离、空间与过期日志。"""
 
+from plan_data import configure, run_dataset
 from datetime import datetime
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from guanlan import jobs, schedules
+from guanlan import jobs
+from guanlan.collection.catalog import PRIMARY_PLAN
 from guanlan.api import create_app
 from guanlan.collection import engine, feeds, reliability
 from guanlan.collection.catalog import Selection
@@ -55,10 +57,10 @@ def test_sina_quotes_and_daily():
     assert engine.normalize("日线", "SH", fact)[3]["volume"] == "100"
 
 
-@pytest.mark.parametrize("unified", [False, True, "metric"])
+@pytest.mark.parametrize("unified", [True, "metric"])
 def test_recovery(cfg, monkeypatch, unified):
     """同一市场只重试失败证券，拒绝陈旧基次、越界数据集和重复派发。"""
-    path = "schedules/realtime"
+    path = "plans/live"
     today = datetime.now(ZONE).date()
     calls = []
 
@@ -76,10 +78,7 @@ def test_recovery(cfg, monkeypatch, unified):
 
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     with cfg.db() as db:
-        schedules.update_task(
-            db,
-            "realtime",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="akshare",
                 datasets=["盘口快照"],
                 markets=["SH"],
@@ -87,7 +86,7 @@ def test_recovery(cfg, monkeypatch, unified):
                 years=1,
             ),
         )
-        jid = jobs.run_schedule_now(db, "realtime", "first")
+        jid = run_dataset(db, "live/盘口快照", "first")
     assert jobs.run_one(cfg)
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         assert c.get(path + "/diagnostics").status_code == 401
@@ -97,28 +96,22 @@ def test_recovery(cfg, monkeypatch, unified):
         assert report["retryable"] and report["rows"][0]["failed"] == 1, report
         assert report["rows"][0]["last_success"]
 
-        def post(query, key):
-            return c.post(path + "/run?" + query, headers={"Idempotency-Key": key})
+        def post(query, key, snapshot):
+            return c.post(path + "/diagnostics?" + query, headers={"Idempotency-Key": key}, json=snapshot)
 
-        query = f"retry_from={jid}"
-        assert post("fill=日线", "bad").status_code == 409
-        if unified:
-            diagnosis = "plans/live/diagnostics"
-            snapshot = c.get(diagnosis).json()["snapshot"]
-            url = diagnosis + "?retry=true"
-            if unified == "metric":
-                url += "&retry_dataset=盘口快照&retry_job="
-                assert c.post(url + str(jid+1), headers={"Idempotency-Key":"stale"}, json=snapshot).status_code == 409
-                url += str(jid)
-            response = c.post(url, headers={"Idempotency-Key":"retry"},json=snapshot)
-        else:
-            response = post(query, "retry")
-            assert post(query, "retry").json() == response.json()
+        snapshot = report["snapshot"]
+        query = "retry=true"
+        assert post("fill=日线", "bad", snapshot).status_code == 409
+        if unified == "metric":
+            query += "&retry_dataset=盘口快照&retry_job="
+            assert post(query + str(jid+1), "stale", snapshot).status_code == 409
+            query += str(jid)
+        response = post(query, "retry", snapshot)
         assert response.status_code == 202, response.text
         assert jobs.run_one(cfg)
         assert len(calls) == 3 and calls[-1] == ("SH.600519",)
-        assert post(query, "changed").status_code == 409
-        assert post("fill=盘口快照", "fill").status_code == 202
+        assert post(query, "changed", snapshot).status_code == 409
+        assert post("fill=盘口快照", "fill", c.get(path + "/diagnostics").json()["snapshot"]).status_code == 202
         assert jobs.run_one(cfg)
         assert len(calls) == 5
         assert c.get(path + "/diagnostics").json()["rows"][0]["received"] == 2
@@ -127,7 +120,7 @@ def test_recovery(cfg, monkeypatch, unified):
 def test_capacity_and_history(cfg, local_plan, monkeypatch):
     """空间不足不出站，明细过期保留任务身份。"""
     with cfg.db() as db:
-        first = jobs.run_schedule_now(db, "reference", "first")
+        first = run_dataset(db, "base/日历", "first")
     assert jobs.run_one(cfg)
     with cfg.db() as db:
         db.execute(
@@ -137,7 +130,7 @@ def test_capacity_and_history(cfg, local_plan, monkeypatch):
         assert db.execute("SELECT result FROM job WHERE id=%s", (first,)).fetchone()[
             "result"
         ] is None
-        second = jobs.run_schedule_now(db, "reference", "second")
+        second = run_dataset(db, "base/日历", "second")
     monkeypatch.setattr(reliability, "has_space", lambda cfg: False)
     assert jobs.run_one(cfg)
     with cfg.db() as db:
@@ -282,17 +275,16 @@ def test_plan_log_window(cfg):
 
     assert cfg.job_detail_days == 7
     with cfg.db() as db:
-        db.execute("""INSERT INTO job(kind,schedule_code,request_key,payload,state,created,finished_at,result)
+        db.execute("""INSERT INTO job(kind,dataset_key,request_key,payload,state,created,finished_at,result)
             SELECT 'collection',owner,'plan:close:'||batch||':'||owner,'{"plan_code":"close"}',
             CASE WHEN age IS NULL THEN 'queued' ELSE 'partial' END,now()-interval '10 days',
             now()-age*interval '1 day','[{"dataset":"日线","symbol":"SH.600519","market":"SH",
             "error":"incomplete","attempts":[{}]}]' FROM (VALUES
-            ('prices','old',8),('boards','a',6),('universe','a',6),('boards','b',NULL)) t(owner,batch,age)""")
+            ('close/日线','old',8),('close/估值','a',6),('close/股本','a',6),('close/估值','b',NULL)) t(owner,batch,age)""")
         rows = plans.recent_jobs(db, "close")
         assert len(rows) == 3 and rows[1]["batch_id"] == rows[2]["batch_id"] != rows[0]["batch_id"]
         reliability.compact(db, 7)
-        assert schedules.list_logs(db, "prices") == []
-        old = db.execute("SELECT result,payload FROM job WHERE schedule_code='prices'").fetchone()
+        old = db.execute("SELECT result,payload FROM job WHERE dataset_key='close/日线'").fetchone()
         assert old["result"] is None
         assert old["payload"]["retry_targets"] == [
             {"dataset": "日线", "market": "SH", "symbol": "SH.600519", "error": True}
@@ -308,7 +300,7 @@ def test_stock_log_plan_scope(cfg):
     groups = {"股本": "reference", "利润表": "reports", "估值": "reports"}
     payload = {"stock_plans": ["base", "finance", "close"], "stock_symbol": "SH.600519",
                "selection": {"datasets": list(groups)},
-               "stock_policies": {ds: {"group": group} for ds, group in groups.items()}}
+               "stock_policies": {ds: {"plan": PRIMARY_PLAN[ds]} for ds in groups}}
     items = [{"dataset": ds, "error": "no_data" if ds == "利润表" else None} for ds in groups]
     with cfg.db() as db:
         db.execute("""INSERT INTO job(kind,request_key,payload,state,dataset_progress,result)

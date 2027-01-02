@@ -4,9 +4,8 @@ from typing import NamedTuple
 
 
 class Dataset(NamedTuple):
-    """限定计划组、市场、目标类型、日期列、业务维度、SDK 入口及浏览列。"""
+    """限定市场、目标类型、日期列、业务维度、SDK 入口及浏览列。"""
 
-    group: str
     markets: str
     scope: str
     day: str
@@ -17,7 +16,6 @@ class Dataset(NamedTuple):
 
 THS_FLOWS = {
     f"同花顺{kind}资金首页": Dataset(
-        "flows",
         "SH",
         "public",
         "-",
@@ -46,7 +44,6 @@ THS_FLOWS = {
 THS_DATASETS = {
     **THS_FLOWS,
     "同花顺板块目录": Dataset(
-        "reference",
         "SH",
         "public",
         "-",
@@ -55,7 +52,6 @@ THS_DATASETS = {
         ("详情代码", "类别", "板块名称"),
     ),
     "同花顺个股行业": Dataset(
-        "boards",
         "SH SZ BJ",
         "stock",
         "-",
@@ -64,10 +60,9 @@ THS_DATASETS = {
         ("一级行业", "二级行业", "三级行业"),
     ),
     "同花顺个股概念": Dataset(
-        "boards", "SH SZ BJ", "stock", "-", "-", "ths_stock_concepts", ("涉及概念",)
+        "SH SZ BJ", "stock", "-", "-", "ths_stock_concepts", ("涉及概念",)
     ),
     "同花顺行业成员": Dataset(
-        "boards",
         "SH",
         "ths_industry",
         "-",
@@ -76,7 +71,6 @@ THS_DATASETS = {
         ("详情代码", "指数代码", "代码", "名称", "最新价", "涨跌幅"),
     ),
     "同花顺行业日线": Dataset(
-        "boards",
         "SH",
         "ths_industry",
         "日期",
@@ -85,7 +79,6 @@ THS_DATASETS = {
         ("详情代码", "指数代码", "开盘", "最高", "最低", "收盘", "成交量", "成交额"),
     ),
     "同花顺概念成员": Dataset(
-        "boards",
         "SH",
         "ths_concept",
         "-",
@@ -94,7 +87,6 @@ THS_DATASETS = {
         ("详情代码", "指数代码", "代码", "名称", "最新价", "涨跌幅"),
     ),
     "同花顺概念日线": Dataset(
-        "boards",
         "SH",
         "ths_concept",
         "日期",
@@ -107,7 +99,6 @@ THS_DATASETS = {
 DATASETS = {
     **THS_DATASETS,
     "中证指数估值": Dataset(
-        "boards",
         "SH",
         "index",
         "日期",
@@ -116,7 +107,6 @@ DATASETS = {
         ("市盈率1", "市盈率2", "股息率1", "股息率2"),
     ),
     "指数成分权重": Dataset(
-        "boards",
         "SH",
         "index",
         "日期",
@@ -125,10 +115,9 @@ DATASETS = {
         ("成分券名称", "权重"),
     ),
     "中证调样公告": Dataset(
-        "boards", "SH", "notice", "公告日期", "id", "get_changes", ("标题",)
+        "SH", "notice", "公告日期", "id", "get_changes", ("标题",)
     ),
     "AH配对比价": Dataset(
-        "cross",
         "HK",
         "public",
         "-",
@@ -137,7 +126,6 @@ DATASETS = {
         ("H股代码", "比价", "溢价", "最新价-HKD", "最新价-RMB"),
     ),
     "北交所两融汇总": Dataset(
-        "flows",
         "BJ",
         "daily",
         "-",
@@ -146,7 +134,6 @@ DATASETS = {
         ("融资买入额", "融资余额", "融券余额", "融资融券余额"),
     ),
     "北交所两融明细": Dataset(
-        "flows",
         "BJ",
         "daily",
         "-",
@@ -155,7 +142,6 @@ DATASETS = {
         ("证券简称", "融资余额", "融券余额", "融资融券余额"),
     ),
     "北交所两融标的": Dataset(
-        "reference",
         "BJ",
         "daily",
         "-",
@@ -164,7 +150,6 @@ DATASETS = {
         ("证券简称", "融资标的", "融券标的"),
     ),
     "深市互动问答": Dataset(
-        "media",
         "SZ",
         "stock",
         "提问时间",
@@ -173,7 +158,6 @@ DATASETS = {
         ("问题", "回答内容", "更新时间"),
     ),
     "沪市互动问答": Dataset(
-        "media",
         "SH",
         "stock",
         "问题时间",
@@ -182,7 +166,6 @@ DATASETS = {
         ("问题", "回答", "回答时间"),
     ),
     "个股新闻": Dataset(
-        "media",
         "SH SZ BJ",
         "stock",
         "发布时间",
@@ -191,7 +174,6 @@ DATASETS = {
         ("新闻标题", "文章来源", "新闻链接", "新闻内容"),
     ),
     "商誉减值专题": Dataset(
-        "reports",
         "SH",
         "quarter",
         "-",
@@ -200,7 +182,6 @@ DATASETS = {
         ("股票简称", "商誉", "商誉减值", "公告日期"),
     ),
     "商誉减值预期专题": Dataset(
-        "reports",
         "SH",
         "quarter",
         "-",
@@ -209,7 +190,6 @@ DATASETS = {
         ("业绩变动原因", "最新一期商誉", "公告日期"),
     ),
     "IPO审核进度": Dataset(
-        "events",
         "SH",
         "public",
         "上会日期",
@@ -218,7 +198,6 @@ DATASETS = {
         ("企业名称", "审核状态", "上市板块"),
     ),
     "沪市ETF份额": Dataset(
-        "funds",
         "SH",
         "daily",
         "统计日期",
@@ -227,7 +206,6 @@ DATASETS = {
         ("基金简称", "基金份额"),
     ),
     "深市ETF份额": Dataset(
-        "funds",
         "SZ",
         "public",
         "-",
@@ -236,7 +214,6 @@ DATASETS = {
         ("基金简称", "基金份额", "净值"),
     ),
     "基金股票组合": Dataset(
-        "funds",
         "SH",
         "fund",
         "季度",
@@ -245,7 +222,6 @@ DATASETS = {
         ("股票名称", "持股数", "占净值比例", "持仓市值"),
     ),
     "基金行业配置": Dataset(
-        "funds",
         "SH",
         "fund",
         "截止时间",
@@ -254,7 +230,6 @@ DATASETS = {
         ("行业类别", "市值", "占净值比例"),
     ),
     "转债正股比价": Dataset(
-        "cross",
         "SH",
         "public",
         "-",
@@ -263,7 +238,6 @@ DATASETS = {
         ("正股代码", "转债名称", "转股价值", "转股溢价率"),
     ),
     "转债价值序列": Dataset(
-        "cross",
         "SH",
         "bond",
         "日期",
@@ -272,7 +246,6 @@ DATASETS = {
         ("收盘价", "纯债价值", "转股价值", "转股溢价率"),
     ),
     "港股分钟": Dataset(
-        "prices",
         "HK",
         "stock",
         "时间",
@@ -281,7 +254,6 @@ DATASETS = {
         ("开盘", "最高", "最低", "收盘", "成交量"),
     ),
     "港股人气榜": Dataset(
-        "realtime",
         "HK",
         "public",
         "-",
@@ -290,7 +262,6 @@ DATASETS = {
         ("当前排名", "股票名称", "最新价"),
     ),
     "港股盈利预测": Dataset(
-        "reports",
         "HK",
         "stock",
         "-",
@@ -299,7 +270,6 @@ DATASETS = {
         ("纯利/亏损", "每股派息", "每股资产净值"),
     ),
     "社融": Dataset(
-        "macro",
         "SH",
         "public",
         "月份",
@@ -308,7 +278,6 @@ DATASETS = {
         ("社会融资规模增量", "其中-人民币贷款"),
     ),
     "M2同比": Dataset(
-        "macro",
         "SH",
         "public",
         "日期",
@@ -317,7 +286,6 @@ DATASETS = {
         ("今值", "前值", "预测值"),
     ),
     "PPI同比": Dataset(
-        "macro",
         "SH",
         "public",
         "日期",
@@ -326,7 +294,6 @@ DATASETS = {
         ("今值", "前值", "预测值"),
     ),
     "出口同比": Dataset(
-        "macro",
         "SH",
         "public",
         "日期",
@@ -335,7 +302,6 @@ DATASETS = {
         ("今值", "前值", "预测值"),
     ),
     "工业增加值同比": Dataset(
-        "macro",
         "SH",
         "public",
         "日期",
@@ -344,7 +310,6 @@ DATASETS = {
         ("今值", "前值", "预测值"),
     ),
     "非制造业PMI": Dataset(
-        "macro",
         "SH",
         "public",
         "日期",
@@ -353,7 +318,6 @@ DATASETS = {
         ("今值", "前值", "预测值"),
     ),
     "全市场资金流": Dataset(
-        "flows",
         "SH",
         "public",
         "日期",
@@ -362,10 +326,9 @@ DATASETS = {
         ("主力净流入-净额", "主力净流入-净占比", "大单净流入-净额"),
     ),
     "盘口快照": Dataset(
-        "realtime", "SH SZ", "stock", "-", "item", "stock_bid_ask_em", ("item", "value")
+        "SH SZ", "stock", "-", "item", "stock_bid_ask_em", ("item", "value")
     ),
     "分时成交明细": Dataset(
-        "realtime",
         "SH SZ",
         "stock",
         "-",
@@ -374,7 +337,6 @@ DATASETS = {
         ("时间", "成交价", "手数", "买卖盘性质"),
     ),
     "盘前分钟": Dataset(
-        "realtime",
         "SH SZ",
         "stock",
         "时间",
@@ -383,7 +345,6 @@ DATASETS = {
         ("开盘", "最高", "最低", "收盘", "成交量"),
     ),
     "北向历史汇总": Dataset(
-        "flows",
         "SH",
         "public",
         "日期",
@@ -392,7 +353,6 @@ DATASETS = {
         ("当日成交净买额", "买入成交额", "卖出成交额"),
     ),
     "互联互通机构统计": Dataset(
-        "funds",
         "SH",
         "public",
         "持股日期",
@@ -401,7 +361,6 @@ DATASETS = {
         ("机构名称", "持股只数", "持股市值"),
     ),
     "个股投票": Dataset(
-        "media",
         "SH SZ",
         "stock",
         "-",
@@ -410,7 +369,6 @@ DATASETS = {
         ("周期", "看涨", "看跌"),
     ),
     "指数PB": Dataset(
-        "boards",
         "SH",
         "pb",
         "日期",
@@ -419,7 +377,6 @@ DATASETS = {
         ("市净率", "等权市净率", "市净率中位数"),
     ),
     "机构参与度": Dataset(
-        "media",
         "SH SZ",
         "stock",
         "交易日",

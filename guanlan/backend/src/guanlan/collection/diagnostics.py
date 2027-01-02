@@ -4,7 +4,7 @@ from fastapi import Header, HTTPException
 
 from . import engine, pools, recovery, universe
 from .catalog import PUBLIC
-from .plans import NAMES, members
+from .plans import NAMES
 from .public_catalog import DATASETS, DEFAULTS
 
 
@@ -49,37 +49,30 @@ def scope_label(plan, name, settings):
 
 
 def report(db, code, *, lock=False):
-    """按计划过滤共享执行器，旧双范围沿用配置页的全市场优先规则。"""
+    """按当前计划的数据集授权核对最近任务和重试范围。"""
     if code not in NAMES:
         raise HTTPException(404, "not_found")
-    owners = members(code)
     settings = pools.settings(db)
     chosen = {}
     revisions = {}
     for row in db.execute(
-        """SELECT code,updated_at,schedule_config->'collection' plan FROM schedule_task
-           WHERE code=ANY(%s) ORDER BY code"""
-        + (" FOR UPDATE" if lock else ""),
-        (list(owners),),
+        """SELECT code,dataset,updated_at,settings->'collection' plan FROM collection_dataset
+           WHERE plan_code=%s ORDER BY dataset""" + (" FOR UPDATE" if lock else ""),
+        (code,),
     ):
-        owner, plan = row["code"], row["plan"] or {}
-        revisions[owner] = str(row["updated_at"])
-        for name in plan.get("datasets", []):
-            if name in owners[owner] and (
-                name not in chosen or owner in ("quotes", "universe", "realtime")
-            ):
-                chosen[name] = owner, plan
+        revisions[row["code"]] = str(row["updated_at"])
+        chosen[row["dataset"]] = row["code"], row["plan"]
     reports = {}
     rows = []
-    for name, (owner, plan) in chosen.items():
-        if owner not in reports:
-            reports[owner] = recovery.diagnose(db, owner)
-        info = reports[owner]
+    for name, (key, plan) in chosen.items():
+        if key not in reports:
+            reports[key] = recovery.diagnose(db, key)
+        info = reports[key]
         item = next(r for r in info["rows"] if r["dataset"] == name)
         rows.append(
             dict(
                 item,
-                owner=owner,
+                dataset_key=key,
                 base=info["base"],
                 retryable=info["retryable"] and bool(item["failed"] or item["empty"]),
                 wide=bool(plan.get("exchanges")),
@@ -87,14 +80,14 @@ def report(db, code, *, lock=False):
             )
         )
     active = db.execute(
-        "SELECT 1 FROM job WHERE schedule_code=ANY(%s) AND state IN ('queued','running') LIMIT 1",
+        "SELECT 1 FROM job WHERE dataset_key=ANY(%s) AND state IN ('queued','running') LIMIT 1",
         (list(reports),),
     ).fetchone()
     return {
         "snapshot": {
             "settings": settings,
             "updated": revisions,
-            "jobs": {owner: info["base"] for owner, info in reports.items()},
+            "jobs": {key: info["base"] for key, info in reports.items()},
         },
         "active": bool(active),
         "rows": rows,
@@ -118,17 +111,18 @@ def register(app, authenticated):
         code: str,
         snapshot: dict,
         fill: str | None = None,
-        owner: str | None = None,
+
         retry: bool = False,
         retry_dataset: str | None = None,
         retry_job: int | None = None,
         idempotency_key: str = Header(min_length=1, max_length=100),
         db=authenticated,
     ):
-        if retry == bool(fill) or (retry and owner):
+        if retry == bool(fill):
             raise HTTPException(409, "invalid_input")
         if (retry_dataset is not None or retry_job is not None) and not (retry and retry_dataset and retry_job):
             raise HTTPException(409, "invalid_input")
+        db.execute("SELECT code FROM collection_plan WHERE code=%s FOR UPDATE", (code,))
         data = report(db, code, lock=True)
         if snapshot != data["snapshot"]:
             raise HTTPException(409, "scope_changed")
@@ -137,9 +131,9 @@ def register(app, authenticated):
             if retry_dataset and (row["dataset"] != retry_dataset or row["base"] != retry_job):
                 continue
             if (retry and row["retryable"]) or (
-                fill == row["dataset"] and owner == row["owner"] and row["sources"]
+                fill == row["dataset"] and row["sources"]
             ):
-                selected.setdefault(row["owner"], []).append(row)
+                selected.setdefault(row["dataset_key"], []).append(row)
         if not selected:
             raise HTTPException(409, "scope_changed")
         ids = []
@@ -152,7 +146,6 @@ def register(app, authenticated):
                     "manual",
                     fill=fill,
                     retry_from=rows[0]["base"] if retry else None,
-                    only=[r["dataset"] for r in rows],
                     plan_code=code,
                 )
             except ValueError as exc:
@@ -160,7 +153,5 @@ def register(app, authenticated):
             if not job:
                 raise HTTPException(409, "busy_or_empty")
             ids.append(job)
-            db.execute(
-                "UPDATE schedule_task SET last_run_at=now() WHERE code=%s", (task,)
-            )
+        db.execute("UPDATE collection_plan SET last_run_at=now() WHERE code=%s", (code,))
         return {"ids": ids}

@@ -16,11 +16,10 @@ import {
   IndicatorLogs,
   ScheduleLogsDrawer,
 } from "../components/ScheduleLogsDrawer";
-import type { Job, JobBrief, ScheduleTask } from "../types";
+import type { Job, JobBrief } from "../types";
 
 interface JobsPageProps {
   logsOnly: boolean;
-  schedules: ScheduleTask[];
   jobs: Job[];
   busy: boolean;
   pendingPath?: string;
@@ -32,7 +31,6 @@ interface JobsPageProps {
 /** 计划任务与任务中心共用进度轮询，每个页签只呈现对应表格。 */
 export function JobsPage({
   logsOnly,
-  schedules,
   jobs,
   busy,
   pendingPath,
@@ -40,9 +38,7 @@ export function JobsPage({
   onRefresh,
   onCancelJob,
 }: JobsPageProps) {
-  const { data: catalog } = useCatalog(
-    schedules.some((s) => s.kind === "collection"),
-  );
+  const { data: catalog } = useCatalog(!logsOnly);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [inspecting, setInspecting] = useState<Clock>();
   const [logTask, setLogTask] = useState<Clock | null>(null);
@@ -50,17 +46,15 @@ export function JobsPage({
 
   // 最近日志只保留 30 次执行，长任务还可能仅出现在计划的 active_job 中。
   const active = new Map<number, JobBrief>();
-  for (const task of schedules) {
-    if (task.active_job) active.set(task.active_job.id, task.active_job);
-  }
   for (const job of jobs) {
     if (["queued", "running"].includes(job.state)) active.set(job.id, job);
   }
   const { data: clocks = [] } = useQuery({
     queryKey: ["collection", "plans"],
     queryFn: () => request<Clock[]>("plans"),
-    enabled: logsOnly,
+
   });
+  for (const c of clocks ?? []) for (const job of c.active) active.set(job.id, job);
   const options = (clocks ?? []).map((c) => ({ value: c.code, label: c.name }));
   const names = new Map(options.map((o) => [o.value, o.label]));
   // 按计划查库再截取最近记录，避免低频计划被其他计划的日志挤出。
@@ -100,7 +94,6 @@ export function JobsPage({
       </Drawer>
       {!logsOnly ? (
         <UnifiedPlans
-          tasks={schedules}
           catalog={catalog}
           refresh={onRefresh}
           inspect={setInspecting}

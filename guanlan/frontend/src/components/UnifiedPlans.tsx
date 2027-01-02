@@ -17,7 +17,6 @@ import {
 import { JobProgress } from "./JobProgress";
 import { request } from "../api";
 import { type Catalog, datasetLabel } from "../collection";
-import { type ScheduleTask } from "../types";
 import { Configure, type Item, type Clock } from "./ScheduleConfigDrawer";
 const labels: Record<string, string> = {
   queued: "排队中",
@@ -36,35 +35,24 @@ const time = (value?: string) =>
     : "";
 /** 六个采集计划共用配置、诊断和日志入口。 */
 export function UnifiedPlans({
-  tasks,
   catalog,
   refresh,
   inspect,
   history,
 }: {
-  tasks: ScheduleTask[];
   catalog?: Catalog | null;
   refresh: () => void;
   inspect: (clock: Clock) => void;
   history: (task: Clock) => void;
 }) {
   const { message } = App.useApp();
-  const { clocks, items } = useCollectionPlans(tasks);
+  const { clocks, items } = useCollectionPlans();
   const [pending, setPending] = useState("");
   const [view, show] = useState<{
     code: string;
     enable?: boolean;
   }>();
   const current = items.find((r) => r.code === view?.code);
-  function inherited(row: Item) {
-    return row.tasks.filter(
-      (t) =>
-        t.enabled &&
-        t.collection?.datasets.some((ds) =>
-          row.clock.owners[t.code].includes(ds),
-        ),
-    );
-  }
   async function act(row: Item, action: string, data?: unknown) {
     setPending(row.code);
     try {
@@ -246,22 +234,11 @@ export function UnifiedPlans({
             width: 200,
             render: (_, r) => (
               <>
-                {!r.clock.managed && inherited(r).length ? (
-                  <>
-                    <Tag color="gold">沿用原频率</Tag>
-                    {[
-                      ...new Set(inherited(r).map((t) => t.schedule_summary)),
-                    ].join("、")}
-                  </>
-                ) : (
-                  <>
                     <Tag color="cyan">{frequencyLabel(r.clock)}</Tag>
                     <div>
                       {r.clock.next_run_at &&
                         "下次 " + time(r.clock.next_run_at)}
                     </div>
-                  </>
-                )}
               </>
             ),
           },
@@ -269,9 +246,7 @@ export function UnifiedPlans({
             title: "自动调度",
             width: 105,
             render: (_, r) => {
-              const enabled = r.clock.managed
-                ? r.clock.enabled
-                : !!inherited(r).length;
+              const enabled = r.clock.enabled;
               return (
                 <Switch
                   aria-label={r.name + "自动调度"}
@@ -293,9 +268,7 @@ export function UnifiedPlans({
             render: (_, r) => {
               const active = r.clock.active ?? [];
               const recent = r.clock.last;
-              const job = r.tasks
-                .map((t) => t.active_job)
-                .find((j) => j && active.some((a) => a.id === j.id));
+              const job = active[0];
               if (active.length === 1 && job)
                 return (
                   <>

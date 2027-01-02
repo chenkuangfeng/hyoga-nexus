@@ -4,7 +4,6 @@ from fastapi import HTTPException
 
 from ..warehouse import TABLES
 from . import quality
-from .catalog import OWNER
 from .tables import DATASET_TABLES
 
 
@@ -176,7 +175,6 @@ def report(db):
     for row in tables:
         row["dataset"] = names[row["tab"]]
         row["storage"] = "Parquet" if row["tab"] in TABLES else "PostgreSQL"
-        row["group"] = OWNER[row["dataset"]]
         row.update(stats.get(row["dataset"], {}))
         stamps = [cursors.get(row["dataset"]), row["modified"]]
         row["last_sync"] = max((t for t in stamps if t), default=None)

@@ -279,7 +279,7 @@ def calculate(
         if not automatic
         else []
     )
-    # 计划执行器已核对配置快照，授权仅覆盖当前技术指标切片。
+    # 计划任务已核对配置快照，授权仅覆盖当前技术指标切片。
     if authorized is not None and symbols and not automatic:
         pool = sorted(set(symbols) & authorized)
     if symbols and set(symbols) - set(pool):

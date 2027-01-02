@@ -254,13 +254,13 @@ def follow_today(db, now, managed=None):
     import hashlib
 
     from .engine import enqueue
-    from .plans import category
 
     managed = managed or {}
-    plans = db.execute("""SELECT code,enabled,schedule_config->'collection' plan FROM schedule_task
-        WHERE schedule_config->'collection'->'rules' IS NOT NULL
-        AND NOT EXISTS(SELECT FROM job WHERE schedule_code=code AND state IN ('queued','running'))
-        ORDER BY code FOR UPDATE SKIP LOCKED""").fetchall()
+    plans = db.execute("""SELECT code,plan_code,settings->'collection' plan FROM collection_dataset
+        WHERE settings->'collection'->'rules' IS NOT NULL
+        AND plan_code=ANY(%s)
+        AND NOT EXISTS(SELECT FROM job WHERE dataset_key=code AND state IN ('queued','running'))
+        ORDER BY code FOR UPDATE SKIP LOCKED""", ([k for k,v in managed.items() if v],)).fetchall()
     if not plans:
         return
     # 只跟进今天新发布的名单，历史待结算标的由常规定时任务维护。
@@ -287,8 +287,6 @@ def follow_today(db, now, managed=None):
         plan = row["plan"]
         targets = {}
         for ds, rule in plan["rules"].items():
-            if not managed.get(category(row["code"], ds), row["enabled"]):
-                continue
             dragon_days, pick_days, pending, _ = pool_options(rule, config)
             if dragon_days or pick_days or pending:
                 targets[ds] = sorted(
@@ -305,30 +303,16 @@ def follow_today(db, now, managed=None):
         )
         for prev in db.execute(
             """SELECT payload->'resolved' targets FROM job
-            WHERE schedule_code=%s AND payload->>'end'=%s AND payload ? 'resolved'
+            WHERE dataset_key=%s AND payload->>'end'=%s AND payload ? 'resolved'
             AND state IN ('partial','succeeded','failed','cancelled')""",
             (code, str(now.date())),
         ):
             for ds, _, stocks in prev["targets"]:
                 if ds in targets:
                     targets[ds] = sorted(set(targets[ds]) - set(stocks))
-        for group in sorted({category(code, d) for d, v in targets.items() if v}):
-            narrowed = {
-                d: v for d, v in targets.items() if v and category(code, d) == group
-            }
-            if enqueue(
-                db,
-                code,
-                key + ":" + group,
-                "scheduled",
-                now=now,
-                follow=narrowed,
-                operation="history",
-                only=list(narrowed),
-                plan_code=group,
-            ):
-                # 同一执行器只允许一个在途任务。余下项目在下一轮扣除历史范围后继续。
-                break
+        if any(targets.values()):
+            enqueue(db, code, key, "scheduled", now=now, follow=targets,
+                    operation="history", plan_code=row["plan_code"])
 
 
 def estimate(db, plan, end):

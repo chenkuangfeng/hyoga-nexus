@@ -74,24 +74,16 @@ def _clean_jobs(db: Connection, symbol: str) -> list[int]:
 def _clean_legacy_scopes(db: Connection, symbol: str) -> None:
     """旧版显式清单清空时停用计划，避免空数组回退为全自选或全市场。"""
     db.execute("UPDATE pool SET symbols=symbols-%s::text WHERE symbols ? %s", (symbol, symbol))
-    for table, key in (("schedule_task", "collection"), ("retired_schedule", "scope")):
-        rows = db.execute(
-            sql.SQL("""SELECT code,schedule_config FROM {}
-                       WHERE schedule_config->%s::text->'symbols' ? %s FOR UPDATE""")
-            .format(sql.Identifier(table)), (key, symbol),
-        ).fetchall()
-        for row in rows:
-            config = row["schedule_config"]
-            remaining = [s for s in config[key]["symbols"] if s != symbol]
-            if remaining:
-                config[key]["symbols"] = remaining
-            else:
-                del config[key]
-            db.execute(
-                sql.SQL("""UPDATE {} SET schedule_config=%s,enabled=enabled AND %s
-                           WHERE code=%s""").format(sql.Identifier(table)),
-                (Jsonb(config), bool(remaining), row["code"]),
-            )
+    for row in db.execute("""SELECT code,settings FROM collection_dataset
+            WHERE settings #> '{collection,symbols}' ? %s FOR UPDATE""", (symbol,)):
+        settings = row["settings"]
+        selection = settings["collection"]
+        selection["symbols"].remove(symbol)
+        if selection["symbols"]:
+            db.execute("UPDATE collection_dataset SET settings=%s,updated_at=now() WHERE code=%s",
+                       (Jsonb(settings), row["code"]))
+        else:
+            db.execute("DELETE FROM collection_dataset WHERE code=%s", (row["code"],))
 
 
 def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:

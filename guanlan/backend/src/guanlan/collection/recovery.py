@@ -11,14 +11,14 @@ from .catalog import candidates
 def diagnose(db, code: str) -> dict | None:
     """统计最近三十次终态执行中的实收时间。覆盖率按本次配置的数据集统计。"""
     schedule = db.execute(
-        "SELECT schedule_config FROM schedule_task WHERE code=%s", (code,)
+        "SELECT settings FROM collection_dataset WHERE code=%s", (code,)
     ).fetchone()
     if not schedule:
         return None
-    plan = schedule["schedule_config"].get("collection") or {}
+    plan = schedule["settings"].get("collection") or {}
     names = plan.get("datasets", [])
     symbols = [r["symbol"] for r in db.execute("SELECT symbol FROM watchlist_item")]
-    if code in ("universe", "quotes"):
+    if plan.get("exchanges"):
         symbols = [
             r["symbol"]
             for r in db.execute(
@@ -42,9 +42,9 @@ def diagnose(db, code: str) -> dict | None:
             )
         )
     history = db.execute(
-        """SELECT id,state,finished_at,error,payload->>'end' AS run_day,coalesce(payload->'authorization',payload->'selection') AS plan,
+        """SELECT id,state,finished_at,error,payload->>'end' AS run_day,payload->'selection' AS plan,
            payload ?| ARRAY['repair','repairs','snapshot','member_day'] AS targeted
-           FROM job WHERE schedule_code=%s AND state NOT IN ('queued','running')
+           FROM job WHERE dataset_key=%s AND state NOT IN ('queued','running')
            ORDER BY id DESC LIMIT 30""",
         (code,),
     ).fetchall()
@@ -134,14 +134,14 @@ def diagnose(db, code: str) -> dict | None:
 def retry_scope(db, code, base, plan):
     """仅重放最近一次同配置任务中的失败项。历史定点修复仍走原有缺口校验。"""
     job = db.execute(
-        """SELECT id,payload,result,state,trigger_type FROM job WHERE schedule_code=%s
+        """SELECT id,payload,result,state,trigger_type FROM job WHERE dataset_key=%s
            ORDER BY id DESC LIMIT 1""",
         (code,),
     ).fetchone()
     if not job or job["id"] != base or job["state"] not in ("partial", "failed"):
         return None
     payload = job["payload"]
-    if plan != payload.get("authorization",payload["selection"]) or any(
+    if plan != payload["selection"] or any(
         k in payload for k in ("repair", "repairs", "snapshot", "member_day")
     ):
         return None
@@ -180,7 +180,7 @@ def retry_scope(db, code, base, plan):
         "daily_end": payload["daily_end"],
         "fill": payload.get("fill"),
         "initialize": bool(payload.get("initialize")),
-        "recurring": code == "universe"
+        "recurring": bool(plan.get("exchanges")) and code.startswith("close/")
         and (
             job["trigger_type"] == "scheduled" or payload.get("scheduled_resume", False)
             or payload.get("retry", {}).get("recurring", False)

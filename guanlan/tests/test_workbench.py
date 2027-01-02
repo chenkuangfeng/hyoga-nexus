@@ -1,5 +1,6 @@
 """隔离工作台任务、评分和推荐周期验证。"""
 
+from plan_data import configure
 from datetime import datetime
 
 from fastapi.testclient import TestClient
@@ -173,9 +174,8 @@ def test_seats(cfg):
         # 东财池中的涨停原因不能充当行业。仅授权同日同花顺名单后关联。
         assert data["stocks"][0]["industry"] is None
         with cfg.db() as db:
-            from guanlan import schedules
             from guanlan.collection.catalog import Selection
-            schedules.update_task(db, "boards", collection=Selection(
+            configure(db, collection=Selection(
                 source="ths", datasets=["同花顺行业成员"], years=1, targets={"ths_industry":["银行"]}
             ))
             db.execute("""INSERT INTO public_ths_industry_members

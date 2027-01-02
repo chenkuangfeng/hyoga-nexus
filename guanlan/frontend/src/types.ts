@@ -48,7 +48,7 @@ export type ScheduleConfig =
 export interface JobBrief {
   id: number;
   kind: string;
-  schedule_code?: string | null;
+  dataset_key?: string | null;
   trigger_type?: "manual" | "scheduled";
   created: string;
   finished_at?: string | null;
@@ -62,28 +62,6 @@ export interface TaskScope {
   years: number;
 }
 
-export interface ScheduleTask {
-  outcome?: {ok: number; pending: number; failed: number; empty: number};
-  requests_per_minute?: number | null;
-  code: string;
-  name: string;
-  description: string;
-  kind: "collection";
-  collection?: import("./collection").Selection | null;
-  network: boolean;
-  enabled: boolean;
-  schedule_type: ScheduleType;
-  schedule_config: ScheduleConfig;
-  schedule_summary: string;
-  timezone: string;
-  next_run_at: string | null;
-  last_run_at: string | null;
-  updated_at: string;
-  next_runs: string[];
-  active_job: JobBrief | null;
-  latest_job: JobBrief | null;
-}
-
 export interface SchedulePreviewResult {
   valid: boolean;
   schedule_type: ScheduleType;
@@ -93,6 +71,7 @@ export interface SchedulePreviewResult {
 }
 
 export interface Job {
+  wide?: boolean;
   datasets?: string[];
   unit_dataset?: string | null;
   selected_origin?: "watch" | "dragon" | null;
@@ -104,7 +83,7 @@ export interface Job {
   watchlist_refresh?: boolean;
   id: number;
   kind: string;
-  schedule_code?: string | null;
+  dataset_key?: string | null;
   trigger_type?: "manual" | "scheduled";
   created: string;
   finished_at?: string | null;
@@ -194,7 +173,7 @@ export interface CollectedFact {
 
 export interface StockCoverageItem {
   dataset: string;
-  group_code: string;
+  plan_code: string;
   count: number;
   latest_date: string | null;
   provider: string | null;
@@ -252,7 +231,6 @@ export interface WorkspaceData {
   watchlist_symbols?: string[];
   watchlist_markets?: string[];
   jobs: Job[];
-  schedules?: ScheduleTask[];
   credentials: string[];
   audit: AuditEntry[];
 }

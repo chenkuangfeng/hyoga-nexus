@@ -1,8 +1,8 @@
 """自选板块按证券过滤，最新整板移除优先于旧个股反查。"""
 
+from plan_data import configure
 from datetime import date, datetime, timedelta
 
-from guanlan import schedules
 from guanlan.collection.catalog import Selection
 from guanlan.collection.relations import relations
 from guanlan.market.windows import ZONE
@@ -15,10 +15,7 @@ def test_targeted_boards(cfg):
     old = day - timedelta(days=1)
     with cfg.db() as db:
         _setup(db, old)
-        schedules.update_task(
-            db,
-            "boards",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="auto",
                 datasets=[CONCEPT],
                 years=1,

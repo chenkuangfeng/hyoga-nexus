@@ -8,14 +8,13 @@ import pytest
 from fastapi.testclient import TestClient
 from guanlan import __main__, api
 from guanlan.bootstrap import BootstrapError, bootstrap
-from guanlan.collection.catalog import GROUPS
 from guanlan.collection.plans import NAMES
 
 
 def snapshot(db):
     """排除迁移时间戳，保留所有授权、启用位和下次运行时间。"""
     return db.execute("""
-        SELECT 'task' AS kind, to_jsonb(t)-'updated_at' AS data FROM schedule_task t
+        SELECT 'task' AS kind, to_jsonb(t)-'updated_at' AS data FROM collection_dataset t
         UNION ALL SELECT 'clock',to_jsonb(p) FROM collection_plan p WHERE code<>'quality'
         UNION ALL SELECT 'source',to_jsonb(s) FROM collection_sources s
         UNION ALL SELECT 'window',to_jsonb(w) FROM collection_settings w
@@ -30,14 +29,12 @@ def test_bootstrap_defaults(cfg):
         assert {
             r["code"] for r in db.execute("SELECT code FROM collection_plan")
         } == set(NAMES)
-        assert {r["code"] for r in db.execute("SELECT code FROM schedule_task")} == set(
-            GROUPS
-        )
-        db.execute("""DELETE FROM schedule_task; DELETE FROM collection_plan;
+        assert db.execute("SELECT to_regclass('schedule_task') AS t").fetchone()["t"] is None
+        db.execute("""DELETE FROM collection_dataset; DELETE FROM collection_plan;
             DELETE FROM collection_settings; DELETE FROM selection_settings;
             DELETE FROM collection_sources""")
     pending = bootstrap(cfg, check=True)
-    assert len(pending.items) == len(NAMES) + len(GROUPS) + 4
+    assert len(pending.items) == len(NAMES) + 4
     with cfg.db() as db:
         assert not snapshot(db)
     assert bootstrap(cfg).items == pending.items
@@ -59,8 +56,8 @@ def test_bootstrap_concurrent(cfg):
         db.execute("""UPDATE collection_plan SET config='{"time":"09:01"}',enabled=true,
                 managed=true,revision=11,next_run_at=now() WHERE code='base';
             UPDATE collection_sources SET options='{"disabled":["eastmoney"]}';
-            UPDATE schedule_task SET schedule_config=schedule_config||'{"collection":{"source":"csv","datasets":["日线"]}}'
-                WHERE code='prices';
+            INSERT INTO collection_dataset(plan_code,dataset,settings)
+            VALUES('base','日历','{"collection":{"source":"csv","datasets":["日历"]}}');
             INSERT INTO collection_plan(code,schedule_type,config) VALUES ('custom','daily','{"time":"12:00"}')""")
         original = snapshot(db)
         db.execute("DELETE FROM collection_plan WHERE code='close'")
@@ -138,7 +135,7 @@ def test_bootstrap_startup(cfg):
 def test_split_entry_before_threads(cfg, monkeypatch, role):
     """独立进程遇到不可修复的配置时不创建任何后台线程。"""
     with cfg.db() as db:
-        db.execute("ALTER TABLE collection_plan DROP CONSTRAINT collection_plan_pkey")
+        db.execute("ALTER TABLE collection_plan DROP CONSTRAINT collection_plan_pkey CASCADE")
     monkeypatch.setattr(sys, "argv", ["guanlan", role])
     monkeypatch.setattr(
         "threading.Thread.start", lambda self: pytest.fail("异常库启动了线程")

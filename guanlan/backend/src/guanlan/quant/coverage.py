@@ -172,18 +172,18 @@ def acquisition(db, data):
     choices = {ds: [] for ds in required}
     today = cutoff(datetime.now(ZONE))
     for task in db.execute(
-        "SELECT code,schedule_config->'collection' AS cfg FROM schedule_task"
+        "SELECT plan_code AS code,settings->'collection' AS cfg FROM collection_dataset"
     ):
         owner = task["code"]
         cfg = task["cfg"] or {}
-        if owner not in plans.DEFAULT:
+        if owner not in plans.NAMES:
             continue
         for ds in required.keys() & set(cfg.get("datasets", [])):
             rule = cfg.get("rules", {}).get(ds, {})
             years = rule.get("years") or cfg.get("years")
             choices[ds].append(
                 {
-                    "plan": plans.NAMES[plans.category(owner, ds)],
+                    "plan": plans.NAMES[owner],
                     "source": rule.get("source") or cfg.get("source"),
                     "markets": cfg.get("exchanges") or cfg.get("markets") or [],
                     "since": start_date(today, years) if years else None,

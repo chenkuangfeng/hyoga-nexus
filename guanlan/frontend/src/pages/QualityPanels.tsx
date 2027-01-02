@@ -418,7 +418,7 @@ export function Overview({
               </div>
             ))
           )}
-          <small>任务进度由执行器上报，完整度按实际入库数据独立计算。</small>
+          <small>任务进度由采集引擎上报，完整度按实际入库数据独立计算。</small>
         </Card>
       </div>
     </div>

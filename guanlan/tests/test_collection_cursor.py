@@ -1,12 +1,13 @@
 """进度迁移与名录刷新使用本地假数据，禁止调用市场接口。"""
 
+from plan_data import configure
 from datetime import datetime, timedelta
 
 from alembic import command
 from alembic.config import Config
-from guanlan import jobs, schedules
+from guanlan import jobs
 from guanlan.collection import cursors, engine
-from guanlan.collection.catalog import OWNER, Selection
+from guanlan.collection.catalog import PRIMARY_PLAN, Selection
 from guanlan.collection.tet import Fetcher
 from guanlan.market.windows import ZONE
 
@@ -37,7 +38,7 @@ def test_merge(cfg):
 
 
 def test_daily_master(cfg, monkeypatch):
-    assert set(cursors.POLICY) == set(OWNER)
+    assert set(cursors.POLICY) == set(PRIMARY_PLAN)
     calls = []
 
     def fetch(q, *_):
@@ -50,18 +51,14 @@ def test_daily_master(cfg, monkeypatch):
 
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     with cfg.db() as db:
-        schedules.update_task(
-            db,
-            "reference",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="baostock", markets=["SH"], datasets=["证券"], years=1
             ),
         )
 
     def run(key, now=NOW, operation="history"):
         with cfg.db() as db:
-            ident = engine.enqueue(
-                db, "reference", key, "manual", now=now, operation=operation
+            ident = engine.enqueue(db, "base/证券", key, "manual", now=now, operation=operation
             )
         assert jobs.run_one(cfg)
         with cfg.db() as db:
@@ -122,8 +119,7 @@ def test_refresh_interval(cfg):
 
     ds = "M2同比"
     with cfg.db() as db:
-        schedules.update_task(
-            db, "macro", collection=Selection(source="auto", years=1, datasets=[ds])
+        configure(db, collection=Selection(source="auto", years=1, datasets=[ds])
         )
     from fastapi.testclient import TestClient
     from guanlan.api import create_app

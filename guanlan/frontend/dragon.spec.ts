@@ -165,7 +165,7 @@ test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
     const { pathname, searchParams } = new URL(req.url());
     if (pathname.endsWith("/workspace"))
       return route.fulfill({
-        json: { jobs: [], schedules: [], credentials: [], audit: [] },
+        json: { jobs: [], credentials: [], audit: [] },
       });
     if (pathname.endsWith("/dragon/recognize")) {
       expect(req.method()).toBe("POST");
@@ -320,7 +320,7 @@ test("全榜观察、席位证据与个股追踪", async ({ page }) => {
     const result = rows.map((r) => ({ ...r, day: end }));
     return route.fulfill({
       json: path.endsWith("/workspace")
-        ? { jobs: [], schedules: [], credentials: [], audit: [] }
+        ? { jobs: [], credentials: [], audit: [] }
         : path.endsWith("/dragon/radar")
           ? {
               day: end,
@@ -388,7 +388,7 @@ test("龙虎榜总览与席位分析安全展示纯文本 500", async ({ page })
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname.endsWith("/workspace"))
       return route.fulfill({
-        json: { jobs: [], schedules: [], credentials: [], audit: [] },
+        json: { jobs: [], credentials: [], audit: [] },
       });
     if (
       pathname.endsWith("/dragon/radar") ||

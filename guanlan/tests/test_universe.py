@@ -1,5 +1,7 @@
 """隔离数据库校验全市场范围、行情复用和显式回填。"""
 
+from plan_data import save_plan
+from plan_data import configure, run_dataset
 from datetime import date, datetime
 
 import pytest
@@ -7,7 +9,7 @@ from fact_seed import bars, revise
 from fastapi.testclient import TestClient
 from guanlan import jobs, purge, watchlist
 from guanlan.api import create_app
-from guanlan.collection import engine, universe
+from guanlan.collection import engine, universe, plans
 from guanlan.market.windows import ZONE
 
 DAY = date(2026, 1, 8)
@@ -28,6 +30,7 @@ def seed_market(db):
 def test_universe(cfg, monkeypatch):
     with cfg.db() as db:
         seed_market(db)
+        engine._advance_cursors(db, "日线", "SH", ["SH.600004"], date(2026,1,2), DAY)
         assert not universe.missing(db, "SH.600004", DAY, 5, True)
         assert universe.status(db, ["SH"], DAY)[0]["received"] == 1
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
@@ -40,18 +43,18 @@ def test_universe(cfg, monkeypatch):
             "exchanges": ["SH"],
             "years": 5,
         }
-        assert c.patch("schedules/prices", json={"collection": plan}).status_code == 422
-        assert c.patch("schedules/universe", json={"collection": plan}).is_success
+        assert save_plan(c, "plans/base", plan).status_code == 422
+        assert save_plan(c, "plans/close", plan).is_success
         response = c.post(
-            "schedules/universe/run?initialize=true",
+            "plans/close/run?initialize=true",
             headers={"Idempotency-Key": "init"},
         )
-        assert response.status_code == 202, response.text
+        assert response.is_success, response.text
         with cfg.db() as db:
             assert db.execute("SELECT payload FROM job WHERE id=2").fetchone()[
                 "payload"
             ]["market_symbols"] == ["SH.600004", "SH.600005"]
-        assert c.post("schedules/universe/stop").is_success
+        assert c.post("plans/close/stop").is_success
         spec = {"blocks": [{"rules": [{"field": "ma5", "op": "gt", "value": 10}]}]}
         rows = c.post("screening/run", json=spec).json()["rows"]
         assert {r["symbol"]: r["status"] for r in rows} == {
@@ -72,16 +75,12 @@ def test_universe(cfg, monkeypatch):
             db.facts("daily_bar", "SELECT count(*) n FROM daily_bar").fetchone()["n"]
             == 7
         )
-        assert not engine.enqueue(
-            db,
-            "universe",
+        assert not engine.enqueue(db, "close/日线",
             "unknown",
             "scheduled",
             now=datetime(2026, 1, 9, 19, tzinfo=ZONE),
         )
-        assert engine.enqueue(
-            db,
-            "universe",
+        assert engine.enqueue(db, "close/日线",
             "open",
             "scheduled",
             now=datetime(2026, 1, 8, 19, tzinfo=ZONE),
@@ -97,8 +96,7 @@ def test_universe(cfg, monkeypatch):
 
 
 def test_overlap_and_browse(cfg):
-    """共享日线的两种浏览范围独立，并发 Worker 不能同时派发重复行情请求。"""
-    from guanlan import schedules
+    """切换日线范围替换旧授权，同一数据集只能有一个在途任务。"""
     from guanlan.collection import coverage, query
     from guanlan.collection.catalog import Selection
 
@@ -107,31 +105,25 @@ def test_overlap_and_browse(cfg):
         db.execute(
             "INSERT INTO watchlist_item(symbol,market,alias) VALUES ('SH.600005','SH','缺数')"
         )
-        for code in ("universe", "prices"):
-            plan = Selection(
-                source="tencent",
-                datasets=["日线"],
-                years=5,
-                exchanges=["SH"] if code == "universe" else [],
-            )
-            schedules.update_task(db, code, collection=plan)
+        configure(db, collection=Selection(source="tencent", datasets=["日线"], years=5))
         assert query.records(db, "日线", "", None, None, 1)["total"] == 0
+        configure(db, collection=Selection(source="tencent", datasets=["日线"], years=5, exchanges=["SH"]))
+        assert db.execute("SELECT count(*) n FROM collection_dataset WHERE dataset='日线'").fetchone()["n"] == 1
         assert query.records(db, "日线", "", None, None, 1, universe=True)["total"] == 7
         assert (
             coverage.report(db, "日线", "", None, None, 1, universe=True)["total"] == 2
         )
-        wide = jobs.run_schedule_now(db, "universe", "one", initialize=True)
-        prices = jobs.run_schedule_now(db, "prices", "two")
+        wide = run_dataset(db, "close/日线", "one", initialize=True)
+        assert not run_dataset(db, "close/日线", "two")
         task = jobs.claim(db)
         assert task["id"] == wide
         assert not jobs.claim(db)
         assert jobs.publish(db, task, 100, [])
-        assert jobs.claim(db)["id"] == prices
+        assert not jobs.claim(db)
 
 
 def test_extended_market_inputs(cfg, monkeypatch):
     """冻结沪市名录，用离线源检查状态优先、历史股本、估值、资金、财务及共享保护。"""
-    from guanlan import schedules
     from guanlan.collection.catalog import Selection
     from guanlan.collection.tet import Fetcher
     from guanlan.screening.catalog import Screen
@@ -169,8 +161,25 @@ def test_extended_market_inputs(cfg, monkeypatch):
             raise AssertionError(q)
 
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    # 模拟全市场交易状态截面，避免测试访问外部接口。
+    def statuses(call, ds, market, symbols, start, end, cache):
+        if ds == "日历":
+            from datetime import timedelta
+            for i in range((end-start).days+1):
+                day=start+timedelta(days=i)
+                yield {"calendar_date":str(day),"is_open":day==DAY}
+            return
+        assert ds == "全市场交易状态"
+        for symbol in ["SH.600004","SH.600005"]:
+            yield {"security_id":symbol,"trade_date":str(end),"risk_tag":"0","suspended":symbol.endswith("5")}
+    monkeypatch.setattr(engine.feeds,"baostock",statuses)
+    monkeypatch.setattr(engine.CollectionClient,"request",lambda *args,**kwargs: (_ for _ in ()).throw(ValueError("network_error")))
     with cfg.db() as db:
         seed_market(db)
+        engine._advance_cursors(db, "日线", "SH", ["SH.600004"], date(2026,1,2), DAY)
+        db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
+                     SELECT 'SH',d,d,'csv',d::text,1,false FROM generate_series(
+                       '2026-01-02'::date,'2026-01-07'::date,'1 day'::interval) d""")
         revise(db, "UPDATE daily_bar SET turnover=0.10")
         plan = Selection(
             source="auto",
@@ -178,38 +187,20 @@ def test_extended_market_inputs(cfg, monkeypatch):
             years=5,
             datasets=["日线", "股本", "估值", "交易状态", "资金分档", "指标"],
         )
-        schedules.update_task(db, "universe", collection=plan)
-        assert engine.enqueue(
-            db,
-            "universe",
-            "extra",
-            "scheduled",
-            now=datetime(2026, 1, 8, 19, tzinfo=ZONE),
-        )
-    assert jobs.run_one(cfg)
+        configure(db, collection=plan)
+    for key, hour in (("extra",19),("same-day",20)):
+        with cfg.db() as db:
+            ids = plans.dispatch(db,"close",key,datetime(2026,1,8,hour,tzinfo=ZONE))
+            assert len(ids) == len(plan.datasets)
+        for _ in ids:
+            assert jobs.run_one(cfg)
+        with cfg.db() as db:
+            rows = db.execute("SELECT state,result FROM job WHERE id=ANY(%s)",(ids,)).fetchall()
+            for row in rows:
+                assert row["state"]=="succeeded", str(row)
+            assert db.execute("SELECT count(*) n FROM share_capital").fetchone()["n"] == 4
+            assert len(periods) == 4
     with cfg.db() as db:
-        job = db.execute(
-            "SELECT result,state FROM job WHERE request_key='extra'"
-        ).fetchone()
-        assert job["state"] == "succeeded", job["result"]
-        assert db.execute("SELECT count(*) n FROM share_capital").fetchone()["n"] == 4
-        assert len(periods) == 4
-        assert engine.enqueue(
-            db,
-            "universe",
-            "same-day",
-            "scheduled",
-            now=datetime(2026, 1, 8, 20, tzinfo=ZONE),
-        )
-    assert jobs.run_one(cfg)
-    assert len(periods) == 4
-    with cfg.db() as db:
-        assert (
-            db.execute("SELECT state FROM job WHERE request_key='same-day'").fetchone()[
-                "state"
-            ]
-            == "succeeded"
-        )
         db.execute("""INSERT INTO share_capital(market,symbol,business_date,provider,identity_key,job_id,total_shares,tradable_shares)
              VALUES('SH','SH.600004','2026-01-09','csv','future',1,800,500)""")
         expected = {
@@ -251,7 +242,6 @@ def test_extended_market_inputs(cfg, monkeypatch):
 
 def test_board_directory(cfg, monkeypatch):
     """全目录成员突破手工 20 项限制，按批次写入，目录为空不能使用示例。"""
-    from guanlan import schedules
     from guanlan.collection import public, query
     from guanlan.collection.catalog import Selection
 
@@ -268,13 +258,20 @@ def test_board_directory(cfg, monkeypatch):
         plan = Selection(
             source="auto", years=1, datasets=["同花顺行业成员", "同花顺概念成员"], all_boards=["同花顺行业成员","同花顺概念成员"]
         )
-        schedules.update_task(db, "boards", collection=plan)
-        assert not engine.enqueue(db, "boards", "empty", "manual")
+        configure(db, collection=plan)
+        empty = engine.enqueue(db, "base/同花顺行业成员", "empty", "manual")
+    assert jobs.run_one(cfg)
+    assert not calls
+    with cfg.db() as db:
+        result = db.execute("SELECT result FROM job WHERE id=%s", (empty,)).fetchone()["result"]
+        assert result[0]["error"] == "directory_unavailable"
         db.execute("""INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_code,board_type)
         SELECT 'SH',current_date-1,'ths',i::text,1,'板块'||i,i::text,CASE WHEN i=22 THEN 'concept' ELSE 'industry' END
         FROM generate_series(1,22) i""")
-        assert engine.enqueue(db, "boards", "all", "manual")
-    assert jobs.run_one(cfg)
+        ids = plans.dispatch(db,"base","all",datetime.now(ZONE),manual=True)
+        assert len(ids)==2
+    for _ in ids:
+        assert jobs.run_one(cfg)
     assert calls == ["同花顺行业成员"]*21+["同花顺概念成员"]
     with cfg.db() as db:
         assert query.records(db, "同花顺行业成员", "", None, None, 1)["total"] == 21
@@ -316,8 +313,7 @@ def test_scheduled_gaps(cfg):
 
 
 def test_minute_overlap(cfg, monkeypatch):
-    """两个 Worker 不能同时领取重叠分钟计划，排队复用成功结果，下次刷新仍访问来源。"""
-    from guanlan import schedules
+    """两个 Worker 不能同时领取重叠分钟计划，重复派发不会入队，下次刷新仍访问来源。"""
     from guanlan.collection.catalog import Selection
     from guanlan.collection.tet import Fetcher
 
@@ -342,13 +338,9 @@ def test_minute_overlap(cfg, monkeypatch):
         db.execute(
             "INSERT INTO watchlist_item(symbol,market,alias) VALUES ('SH.600004','SH','样本')"
         )
-        for code in ("prices", "realtime"):
-            schedules.update_task(
-                db,
-                code,
-                collection=Selection(source="sina", datasets=["分钟"], years=1),
-            )
-            assert engine.enqueue(db, code, code, "scheduled", now=now, operation="history")
+        configure(db, collection=Selection(source="sina", datasets=["分钟"], years=1))
+        assert engine.enqueue(db, "live/分钟", "minute", "scheduled", now=now, operation="history")
+        assert not engine.enqueue(db, "live/分钟", "duplicate", "scheduled", now=now, operation="history")
     with cfg.db() as db:
         first = jobs.claim(db)
         with cfg.db() as other:
@@ -356,12 +348,10 @@ def test_minute_overlap(cfg, monkeypatch):
     with cfg.db() as db:
         assert jobs.claim(db) is None
     engine.run(cfg, first)
-    assert jobs.run_one(cfg)
     with cfg.db() as db:
         results = db.execute("SELECT state,result FROM job ORDER BY id").fetchall()
         assert all(r["state"] == "succeeded" for r in results), results
-        assert results[-1]["result"][0]["skipped"] == "covered"
-        assert engine.enqueue(db, "realtime", "refresh", "scheduled", now=now, operation="history")
+        assert engine.enqueue(db, "live/分钟", "refresh", "scheduled", now=now, operation="history")
     assert jobs.run_one(cfg)
     assert calls == ["分钟", "分钟"]
     with cfg.db() as db:
@@ -410,7 +400,6 @@ def test_latest_period_requests():
 
 def test_universe_history_priority(cfg, monkeypatch):
     """首次也补超过两周的历史，截止日停牌仅跳过当天，手动更新不补历史。"""
-    from guanlan import schedules
     from guanlan.collection.catalog import Selection
 
     old = date(2025, 11, 3)
@@ -425,7 +414,7 @@ def test_universe_history_priority(cfg, monkeypatch):
             "market": "SH", "symbol": "SH.600004", "business_date": DAY,
             "provider": "csv", "identity_key": "halt", "job_id": 1, "suspended": True,
         }])
-        schedules.update_task(db, "universe", collection=Selection(
+        configure(db, collection=Selection(
             source="tencent", exchanges=["SH"], years=1, datasets=["日线"],
         ))
         assert universe.scheduled_gaps(db, "交易状态", "SH.600005", old, DAY) == [
@@ -446,8 +435,7 @@ def test_universe_history_priority(cfg, monkeypatch):
     monkeypatch.setattr("guanlan.sync.collect", collect)
     for trigger in ("scheduled", "manual"):
         with cfg.db() as db:
-            assert engine.enqueue(
-                db, "universe", trigger, trigger, now=datetime(2026, 1, 8, 19, tzinfo=ZONE)
+            assert engine.enqueue(db, "close/日线", trigger, trigger, now=datetime(2026, 1, 8, 19, tzinfo=ZONE)
             )
         assert jobs.run_one(cfg)
         if trigger == "scheduled":
@@ -488,7 +476,6 @@ def test_single_stock_without_calendar_and_sparse_extension(cfg):
 
 def test_board_scope_per_dataset(cfg, monkeypatch):
     """同花顺行业日线全目录与同花顺概念日线手选共存，来源与日期范围独立核对。"""
-    from guanlan import schedules
     from guanlan.collection import public, ths_boards
     from guanlan.collection.catalog import THS_KINDS, Selection, candidates
     assert set(THS_KINDS) == {"同花顺行业日线", "同花顺概念日线", "同花顺行业成员", "同花顺概念成员"}
@@ -501,7 +488,7 @@ def test_board_scope_per_dataset(cfg, monkeypatch):
     monkeypatch.setattr(ths_boards,"extract",extract)
     with cfg.db() as db:
         seed_market(db)
-        schedules.update_task(db, "boards", collection=Selection(
+        configure(db, collection=Selection(
             source="auto", years=1, datasets=["同花顺行业日线", "同花顺概念日线"],
             all_boards=["同花顺行业日线"], targets={"ths_concept": ["人工智能"]},
         ))
@@ -509,11 +496,13 @@ def test_board_scope_per_dataset(cfg, monkeypatch):
             SELECT 'SH',current_date-1,'ths',i::text,1,'板块'||i,'industry',i::text FROM generate_series(1,11) i""")
         db.execute("""INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_type,board_code)
             VALUES ('SH',current_date,'csv','other',1,'不同分类','industry','123456')""")
-        job = engine.enqueue(db, "boards", "categories", "manual", operation="history")
-    assert jobs.run_one(cfg)
-    with cfg.db() as db:
-        row = db.execute("SELECT state,result FROM job WHERE id=%s", (job,)).fetchone()
-        assert row["state"] == "succeeded", row["result"]
+        ids = plans.dispatch(db,"close","categories",datetime.now(ZONE),manual=True)
+        assert len(ids)==2
+    for job in ids:
+        assert jobs.run_one(cfg)
+        with cfg.db() as db:
+            row = db.execute("SELECT state,result FROM job WHERE id=%s", (job,)).fetchone()
+            assert row["state"] == "succeeded", row["result"]
     assert calls[-1] == ("同花顺概念日线", "人工智能")
     assert {name for _,name in calls[:-1]} == {f"板块{i}" for i in range(1,12)}
 
@@ -525,16 +514,16 @@ def test_board_plans_keep_independent_directory_scopes(cfg):
     def update(code, names, full):
         data = plans.Change(
             revision=0, enabled=False, schedule_type="daily", config={"time": "16:00"},
-            parts={"boards": {"source": "auto", "years": 1, "datasets": names,
-                              "all_boards": full, "targets": {"ths_concept": ["人工智能"]}}},
-        )
-        plans.apply_parts(db, code, data)
+            datasets={ds: {"source":"auto", "years":1, "datasets":[ds],
+                      "all_boards":[ds] if ds in full else [],"targets":{"ths_concept":["人工智能"]}}
+                      for ds in names})
+        plans.save_datasets(db,code,data.datasets)
 
     with cfg.db() as db:
         update("base", ["同花顺行业成员", "同花顺概念成员"], ["同花顺行业成员"])
         update("close", ["同花顺概念日线"], ["同花顺概念日线"])
         update("close", ["同花顺概念日线"], [])
-        saved = db.execute("SELECT schedule_config FROM schedule_task WHERE code='boards'").fetchone()
-        plan = saved["schedule_config"]["collection"]
+        saved = db.execute("SELECT settings FROM collection_dataset WHERE code='base/同花顺行业成员'").fetchone()
+        plan = saved["settings"]["collection"]
         assert universe.full_boards(plan) == {"同花顺行业成员"}
         assert plan["targets"]["ths_concept"] == ["人工智能"]

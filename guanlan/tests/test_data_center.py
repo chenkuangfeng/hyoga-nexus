@@ -1,8 +1,9 @@
 """隔离测试日线可见范围、监控和批量补缺。"""
 
+from plan_data import configure
 from fact_seed import revise
 from fastapi.testclient import TestClient
-from guanlan import jobs, schedules
+from guanlan import jobs
 from guanlan.api import create_app
 from guanlan.collection.catalog import Selection
 from test_universe import DAY, seed_market
@@ -14,17 +15,7 @@ def test_data_center(cfg, monkeypatch):
         db.execute("""INSERT INTO watchlist_item(symbol,market,alias) VALUES ('SH.600006','SH','仅自选');
             INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
             VALUES ('SH','2026-01-07','2026-01-07','csv','b',1,true)""")
-        for code in ("universe", "prices"):
-            schedules.update_task(
-                db,
-                code,
-                collection=Selection(
-                    source="tencent",
-                    datasets=["日线"],
-                    years=5,
-                    exchanges=["SH"] if code == "universe" else [],
-                ),
-            )
+        configure(db, collection=Selection(source="tencent",datasets=["日线"],years=5,exchanges=["SH"]))
     calls = []
 
     def collect(cfg, task, client, symbol, *args):
@@ -80,14 +71,9 @@ def test_batch_rechecks_watchlist(cfg, monkeypatch):
         db.execute("""
              INSERT INTO watchlist_item(symbol,market,alias)
              VALUES ('SH.600004','SH','甲'),('SH.600005','SH','乙')""")
-        schedules.update_task(
-            db,
-            "prices",
-            collection=Selection(source="tencent", datasets=["日线"], years=5),
+        configure(db, collection=Selection(source="tencent", datasets=["日线"], years=5),
         )
-        assert engine.enqueue(
-            db,
-            "prices",
+        assert engine.enqueue(db, "close/日线",
             "multi",
             "manual",
             repairs=[("SH.600004", DAY), ("SH.600005", DAY)],
@@ -114,10 +100,7 @@ def test_quality_drilldown(cfg):
     command.upgrade(config, "head")
     with cfg.db() as db:
         seed_market(db)
-        schedules.update_task(
-            db,
-            "universe",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="auto",
                 datasets=["日线", "估值", "股本", "复权因子", "资金分档", "指标"],
                 years=5,
@@ -126,11 +109,6 @@ def test_quality_drilldown(cfg):
         )
         db.execute(
             "INSERT INTO watchlist_item(symbol,market) VALUES ('SH.600004','SH')"
-        )
-        schedules.update_task(
-            db,
-            "prices",
-            collection=Selection(source="auto", datasets=["日线"], years=5),
         )
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers["X-Guanlan"] = "1"

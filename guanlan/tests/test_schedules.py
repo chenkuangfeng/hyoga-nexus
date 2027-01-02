@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
-from guanlan import jobs, schedules
+from guanlan import schedules
 from guanlan.api import create_app
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -107,14 +107,12 @@ def test_cron_schedule_validation_and_next_runs():
 
 def test_schedules_api_lifecycle(cfg, tmp_path):
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
-        assert c.get("schedules").status_code == 401
+        assert c.get("plans").status_code == 401
         c.headers["X-Guanlan"] = "1"
         assert c.post("login", json={"password": "test-password"}).is_success
 
-        items = c.get("schedules").json()
-        assert len(items) == 13 and all(
-            not t["enabled"] and t["kind"] == "collection" for t in items
-        )
+        items = c.get("plans").json()
+        assert len(items) == 6 and not any(t["enabled"] for t in items)
         assert (
             c.patch("schedules/daily_sync", json={"enabled": True}).status_code == 404
         )
@@ -146,114 +144,59 @@ def test_schedules_api_lifecycle(cfg, tmp_path):
             == 422
         )
 
-        updated = c.patch(
-            "schedules/prices",
-            json={
-                "enabled": True,
-                "collection": {
-                    "source": "tencent",
-                    "markets": ["HK"],
-                    "symbols": ["HK.00700"],
-                    "years": 3,
-                    "datasets": ["日线"],
-                },
-                "schedule_type": "interval",
-                "schedule_config": {"every": 2, "unit": "hours"},
-            },
-        )
-        assert updated.is_success
-        assert updated.json()["enabled"] is True
-        assert updated.json()["schedule_summary"] == "每 2 小时"
-        assert c.get("market").json()["automatic"] is True
-
-        # 空清单时立即执行返回 409
-        assert (
-            c.post(
-                "schedules/reference/run",
-                headers={"Idempotency-Key": "empty-run"},
-            ).status_code
-            == 409
-        )
-
-        cfg.inbox = str(tmp_path)
-        (tmp_path / "日历-SH.csv").write_text(
-            f"exchange,calendar_date,is_open\nSH,{datetime.now(SHANGHAI).date()},1\n"
-        )
-        assert c.patch(
-            "schedules/reference",
-            json={
-                "collection": {
-                    "source": "csv",
-                    "markets": ["SH"],
-                    "symbols": [],
-                    "years": 1,
-                    "datasets": ["日历"],
-                }
-            },
-        ).is_success
-        run_resp = c.post(
-            "schedules/reference/run",
-            headers={"Idempotency-Key": "run-1"},
-        )
-        assert run_resp.status_code == 202
-        job_id = run_resp.json()["id"]
-
-        stop_resp = c.post("schedules/reference/stop")
-        assert stop_resp.is_success
-        assert stop_resp.json()["cancelled"] == [job_id]
-        assert c.post("schedules/reference/stop").status_code == 409
-
-        # 再次立即执行并运行完成，按计划编码查询历史日志
-        run2 = c.post(
-            "schedules/reference/run",
-            headers={"Idempotency-Key": "run-2"},
-        )
-        assert run2.status_code == 202
-        assert jobs.run_one(cfg)
-        logs = c.get("schedules/reference/logs").json()
-        assert len(logs) == 2
-        assert logs[0]["state"] == "succeeded"
-        assert logs[0]["trigger_type"] == "manual"
-        summary = logs[0]["dataset_progress"]
-        assert summary[0]["dataset"] == "日历" and summary[0]["success"] == 1
-        assert c.get(f"jobs/{logs[0]['id']}").json()["dataset_progress"] == summary
-        assert c.get("workspace").json()["jobs"][0]["dataset_progress"] == summary
-        assert logs[1]["state"] == "cancelled"
-        assert c.get("schedules/prices/logs").json() == []
+        data = {"schedule_type":"interval","config":{"every":2,"unit":"hours"},
+                "enabled":True,"revision":0,"datasets":{"日历":{"source":"csv","markets":["SH"],"years":1,"datasets":["日历"]}}}
+        assert c.put("plans/base", json=data).is_success
+        assert c.put("plans/base", json=data).status_code == 409
+        clock = next(p for p in c.get("plans").json() if p["code"] == "base")
+        assert clock["next_run_at"] and clock["config"] == data["config"]
+        result = c.post("plans/base/run", headers={"Idempotency-Key":"one"}).json()
+        assert len(result["ids"]) == 1
+        assert c.post("plans/base/stop").json() == result
+        assert c.post("plans/base/stop").status_code == 409
+        assert c.get("plans/base/logs").json()[0]["state"] == "cancelled"
+        assert c.get("plans/close/logs").json() == []
 
 
 def test_independent_scope(cfg):
-    """独立配置不派发，移除日线后不再授权图表。"""
-    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
-        c.headers["X-Guanlan"] = "1"
-        c.post("login", json={"password": "test-password"})
-        plan = {
-            "source": "tencent",
-            "markets": ["HK"],
-            "symbols": ["HK.00700"],
-            "years": 5,
-            "datasets": ["日线"],
-        }
-        for symbols, years in [(["600519"], 3), (["HK.00700"], 0), ([], 11)]:
-            assert (
-                c.patch(
-                    "schedules/prices",
-                    json={"collection": dict(plan, symbols=symbols, years=years)},
-                ).status_code
-                == 422
-            )
-        assert c.patch("schedules/prices", json={"collection": plan}).is_success
-        assert (
-            c.patch(
-                "schedules/prices", json={"schedule_config": {"time": "19:00"}}
-            ).json()["collection"]
-            == plan
-        )
-        assert c.get("market").json()["rows"][0]["symbol"] == "HK.00700"
-        with cfg.db() as db:
-            jobs.schedule(db, datetime(2090, 1, 1, tzinfo=UTC))
-            assert not jobs.claim(db)
-        assert c.patch(
-            "schedules/prices", json={"collection": dict(plan, source="eastmoney", datasets=["指数"])}
-        ).is_success
-        assert c.get("market/HK.00700").status_code == 404
+    """共享的数据集在不同计划保留独立范围。"""
+    from guanlan.collection import plans
+    from guanlan.collection.catalog import Selection
+    with cfg.db() as db:
+        plans.save_datasets(db, "base", {"股本":Selection(source="auto",datasets=["股本"],years=1)})
+        batch = {d:Selection(source="auto",datasets=[d],years=3,exchanges=["SH"]) for d in ("日线","股本")}
+        plans.save_datasets(db, "close", batch)
+        assert len(plans.selected(db,"close")) == 2
+        plans.save_datasets(db,"close",{})
+        assert not plans.selected(db,"close")
+        assert plans.selected(db,"base") == {"base/股本":"股本"}
+        with pytest.raises(ValueError):
+            plans.save_datasets(db,"close",{"股本":batch["股本"]})
+
+
+def test_split_upgrade(cfg):
+    """存在在途任务时拒绝升级，结束后保留选择、频率、授权与历史日志。"""
+    from alembic import command
+    from alembic.config import Config
+    config = Config("alembic.ini")
+    command.downgrade(config, "060")
+    with cfg.db() as db:
+        db.execute("""UPDATE schedule_task SET schedule_config='{"collection":{"datasets":["日线","分钟"],
+            "source":"auto","years":3,"rules":{"分钟":{"years":1}}},"requests_per_minute":42}' WHERE code='prices';
+            UPDATE collection_plan SET managed=true,enabled=true,config='{"time":"15:17"}' WHERE code='close';
+            INSERT INTO job(kind,schedule_code,request_key,payload,state)
+            VALUES('collection','prices','one','{"plan_code":"close","unit_dataset":"日线"}','queued')""")
+    with pytest.raises(RuntimeError,match="采集任务"):
+        command.upgrade(config,"head")
+    with cfg.db() as db:
+        db.execute("UPDATE job SET state='cancelled'")
+    command.upgrade(config,"head")
+    command.upgrade(config,"head")
+    with cfg.db() as db:
+        items = {r["code"]:r["settings"] for r in db.execute("SELECT * FROM collection_dataset")}
+        assert set(items)=={"live/分钟","close/日线"}
+        assert items["live/分钟"]["collection"]["rules"] == {"分钟":{"years":1}}
+        assert not items["close/日线"]["collection"]["rules"]
+        assert items["close/日线"]["requests_per_minute"] == 42
+        assert db.execute("SELECT dataset_key FROM job").fetchone()["dataset_key"] == "close/日线"
+        assert db.execute("SELECT config FROM collection_plan WHERE code='close' AND enabled").fetchone()["config"]["time"] == "15:17"

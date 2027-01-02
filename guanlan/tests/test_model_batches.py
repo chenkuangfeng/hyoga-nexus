@@ -1,5 +1,6 @@
 """模型定义、范围冻结、分组预测及补训的隔离数据库回归。"""
 
+from plan_data import save_plan
 import pytest
 from fastapi.testclient import TestClient
 from guanlan.api import create_app
@@ -367,17 +368,12 @@ def test_local_input_chain(cfg):
                 "learning": {"features": ["ROC5", "MA20"], "target": "return"},
             },
         ).json()["id"]
-        assert c.patch(
-            "schedules/prices",
-            json={
-                "collection": {
+        assert save_plan(c, "plans/close", {
                     "source": "eastmoney",
                     "datasets": ["日线"],
                     "symbols": ["SH.600001"],
                     "years": 5,
-                }
-            },
-        ).is_success
+                }).is_success
         plan = c.get(f"quant/datasets/{dataset}/coverage").json()["plan"]
         assert plan["start"] == opened[-141]
         assert any(

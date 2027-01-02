@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from ..market.windows import ZONE, cutoff
 from ..service import audit
 from ..stock_tracking import STOCK
-from .catalog import DERIVED, OWNER, available_markets, is_market_wide
+from .catalog import DERIVED, PRIMARY_PLAN, available_markets, is_market_wide
 
 
 class StockBatch(BaseModel, extra="forbid"):
@@ -39,7 +39,6 @@ def members(db, origin, symbols):
 
 def enqueue(db, data: StockBatch, key: str):
     """按数据集建独立任务，去重相同请求，拒绝不在当前列表的股票。"""
-    from .plans import category
 
     symbols = sorted(set(data.symbols))
     if not all(STOCK.fullmatch(s) for s in symbols):
@@ -60,7 +59,7 @@ def enqueue(db, data: StockBatch, key: str):
     now = datetime.now(ZONE)
     ids = []
     ordered = sorted(
-        OWNER, key=lambda ds: -1 if ds == "交易状态" else int(ds in DERIVED)
+        PRIMARY_PLAN, key=lambda ds: -1 if ds == "交易状态" else int(ds in DERIVED)
     )
     for ds in ordered:
         if (data.dataset and ds != data.dataset) or is_market_wide("auto", ds):
@@ -75,7 +74,7 @@ def enqueue(db, data: StockBatch, key: str):
             (ds, group),
         ).fetchone():
             raise HTTPException(409, "stock_sync_conflict")
-        plan = category(OWNER[ds], ds)
+        plan = PRIMARY_PLAN[ds]
         payload = {
             "selected_batch": batch,
             "selected_origin": data.origin,

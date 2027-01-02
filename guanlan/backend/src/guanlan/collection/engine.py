@@ -47,8 +47,7 @@ from . import cursors as progress_store
 from .catalog import (
     DERIVED,
     EASTMONEY_ROUTES,
-    OWNER,
-    OWNERS,
+    PRIMARY_PLAN,
     SCHEMA,
     STATEMENTS,
     available_markets,
@@ -88,7 +87,6 @@ def enqueue(
     fill=None,
     now=None,
     follow=None,
-    only=None,
     plan_code=None,
     directory_job=None,
     operation=None,
@@ -98,16 +96,17 @@ def enqueue(
 ):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
     row = db.execute(
-        "SELECT schedule_config FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
+        "SELECT settings,plan_code,dataset FROM collection_dataset WHERE code=%s FOR UPDATE", (code,)
     ).fetchone()
-    config = row["schedule_config"]
-    selection = config.get("collection")
-    authorization=selection
-    if selection and only is not None:
-        subset=[ds for ds in selection["datasets"] if ds in only]
-        if not subset:
-            return None
-        selection={**selection,"datasets":subset}
+    if not row or (plan_code and row["plan_code"] != plan_code):
+        return None
+    plan_code = row["plan_code"]
+    config = row["settings"]
+    selection = config["collection"]
+    quotes = bool(selection.get("exchanges")) and row["dataset"] == "行情快照"
+    wide = bool(selection.get("exchanges")) and not quotes
+    if operation == "force" and wide:
+        initialize = True
     if not selection or not supported(selection):
         return None
     if fill is not None:
@@ -119,20 +118,16 @@ def enqueue(
     if retry_from is not None:
         if initialize or trigger != "manual" or repair or repairs or snapshot:
             return None
-        existing = db.execute("SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)).fetchone()
+        existing = db.execute("SELECT id FROM job WHERE dataset_key=%s AND request_key=%s", (code, key)).fetchone()
         if existing:
             return existing["id"]
-        retry = recovery.retry_scope(db, code, retry_from, authorization)
+        retry = recovery.retry_scope(db, code, retry_from, selection)
         if not retry:
             raise ValueError("retry_unavailable")
-        if only is not None:
-            retry["scope"] = {ds: targets for ds, targets in retry["scope"].items() if ds in only}
-            if not retry["scope"]:
-                raise ValueError("retry_unavailable")
         initialize = retry["initialize"]
         operation, revisions = retry["operation"], retry["revisions"]
     now = now or datetime.now(ZONE)
-    if initialize and (code != "universe" or trigger != "manual"):
+    if initialize and (not wide or trigger != "manual"):
         return None
     # 收盘后允许已授权计划在研究发布前取得当天行情。
     close_day = now.date() if now.hour >= 16 else cutoff(now)
@@ -145,20 +140,20 @@ def enqueue(
         if selection["source"] == "csv" or "日线" not in selection["datasets"]:
             return None
         previous = db.execute(
-            "SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
+            "SELECT id FROM job WHERE dataset_key=%s AND request_key=%s", (code, key)
         ).fetchone()
         if previous:
             return previous["id"]
         watch_symbols = sorted({stock for stock, _ in repairs})
         frozen = []
-        scope = query.browse_scope(db, "日线", "", None, None, 1, code == "universe")
+        scope = query.browse_scope(db, "日线", "", None, None, 1, wide)
         if not scope:
             return None
         for stock in watch_symbols:
             if stock not in scope["symbols"] or stock[:2] not in scope["markets"]:
                 return None
             member = None
-            if code != "universe":
+            if not wide:
                 member = db.execute(
                     "SELECT added_at FROM watchlist_item WHERE symbol=%s FOR SHARE", (stock,)
                 ).fetchone()
@@ -171,9 +166,9 @@ def enqueue(
             for day in days:
                 frozen.append({"symbol": stock, "day": str(day),
                                "added_at": member["added_at"].isoformat() if member else None})
-    elif code == "quotes":
+    elif quotes:
         watch_symbols = universe.quote_targets(db, selection["exchanges"], now, trigger == "scheduled")
-    elif code == "universe":
+    elif wide:
         watch_symbols = universe.targets(
             db, selection, close_day, initialize or operation == "history", scheduled=trigger == "scheduled"
         )
@@ -213,21 +208,17 @@ def enqueue(
     }
     if refresh_minutes:
         payload["refresh_minutes"] = refresh_minutes
-    if only is not None:
-        payload["authorization"]=authorization
     if retry and (operation or revisions):
         payload["end"] = retry["end"]
     if operation or revisions:
         payload.update(operation=operation, revisions=revisions or {}, force=operation == "force")
-    if plan_code:
-        payload["plan_code"]=plan_code
-        if len(selection["datasets"]) == 1:
-            payload["unit_dataset"] = selection["datasets"][0]
+    payload["plan_code"] = plan_code
+    payload["unit_dataset"] = row["dataset"]
     if selection.get("rules"):
         payload["resolved"] = [t for t in targets if not fill or t[0] == fill]
-    if code == "quotes":
+    if quotes:
         payload["market_symbols"] = payload.pop("watchlist_symbols")
-    if code == "universe":
+    if wide:
         payload["market_symbols"] = payload.pop("watchlist_symbols")
         payload["initialize"] = initialize
         payload["unified_window"] = True
@@ -239,7 +230,7 @@ def enqueue(
         if "交易状态" in selection["datasets"] and not initialize and trigger == "manual":
             previous = db.execute(
                 """SELECT state,payload->>'end' AS cutoff FROM job
-                   WHERE schedule_code='universe' AND payload->'selection'->'datasets' ? '交易状态'
+                   WHERE dataset_key='close/交易状态' AND payload->'selection'->'datasets' ? '交易状态'
                    ORDER BY id DESC LIMIT 1"""
             ).fetchone()
             if previous and previous["state"] == "cancelled" and previous["cutoff"] == payload["end"]:
@@ -265,8 +256,6 @@ def enqueue(
         payload["member_targets"] = {
             ds: universe.directory(db, {"datasets": [ds]}, now.date()).get(ds, []) for ds in members
         }
-        if not plan_code and not any(payload["member_targets"].values()) and len(targets) == len(members):
-            return None
     if retry:
         payload["retry"] = retry
         for ds, names in payload.get("member_targets", {}).items():
@@ -277,7 +266,7 @@ def enqueue(
                     raise ValueError("retry_unavailable")
     if snapshot:
         dataset, requested = snapshot
-        if (OWNER.get(dataset) != code or dataset not in ("历史成分", "六类池")
+        if (PRIMARY_PLAN.get(dataset) != plan_code or dataset not in ("历史成分", "六类池")
                 or dataset not in selection["datasets"] or selection["source"] == "csv"
                 or not start_date(now.date(), selection["years"]) <= requested <= now.date()):
             return None
@@ -290,7 +279,7 @@ def enqueue(
         if not scope or symbol != scope["filter"] or symbol not in scope["symbols"]:
             return None
         previous = db.execute(
-            "SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
+            "SELECT id FROM job WHERE dataset_key=%s AND request_key=%s", (code, key)
         ).fetchone()
         if previous:
             return previous["id"]
@@ -305,21 +294,19 @@ def enqueue(
             if not member:
                 return None
             payload["repair"]["added_at"] = member["added_at"].isoformat()
-    # schedule_task 已加行锁，旧整组任务与新数据集任务不能交叠。
+    # 数据集行锁与活动任务唯一索引共同阻止并发派发。
     if db.execute(
-        """SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')
-           AND request_key<>%s AND (%s::text IS NULL OR NOT payload ? 'unit_dataset'
-           OR payload->>'unit_dataset'=%s)""",
-        (code, key, payload.get("unit_dataset"), payload.get("unit_dataset")),
+        """SELECT 1 FROM job WHERE dataset_key=%s AND state IN ('queued','running')
+           AND request_key<>%s""", (code, key)
     ).fetchone():
         return None
     initial, percent = modes.interrupted(db, code, payload)
     job = db.execute(
-        """INSERT INTO job(kind,schedule_code,request_key,payload,trigger_type,dataset_progress,progress)
+        """INSERT INTO job(kind,dataset_key,request_key,payload,trigger_type,dataset_progress,progress)
         VALUES('collection',%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
         (code, key, Jsonb(payload), trigger, Jsonb(initial) if initial else None, percent),
     ).fetchone()
-    if job and code in ("universe", "quotes"):
+    if job and (wide or quotes):
         universe.register_shared(db, selection, watch_symbols)
     if job and payload.get("resolved"):
         for ds, _, group in targets:
@@ -335,7 +322,7 @@ def enqueue(
                 )
     if not job:
         job = db.execute(
-            "SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
+            "SELECT id FROM job WHERE dataset_key=%s AND request_key=%s", (code, key)
         ).fetchone()
     if job:
         audit(db, "collection_submitted:" + code)
@@ -347,15 +334,15 @@ class StockSyncConflict(Exception):
     """同一自选股已有不同范围的在途任务。"""
 
 
-def _stock_groups(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
+def _stock_plans(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
     """逐组核对已保存的个股项目。定时开关不改变手动范围，公共和 CSV 项不外推。"""
     result = {}
     market = symbol.split(".")[0]
     for row in db.execute(
-        """SELECT code,schedule_config->'collection' AS plan,
-                  schedule_config->'requests_per_minute' AS rate FROM schedule_task
-           WHERE kind='collection' AND code NOT IN ('universe','quotes')
-           AND (%s::text[] IS NULL OR code=ANY(%s)) ORDER BY code FOR SHARE""",
+        """SELECT plan_code AS code,settings->'collection' AS plan,
+                  settings->'requests_per_minute' AS rate FROM collection_dataset
+           WHERE coalesce(jsonb_array_length(settings #> '{collection,exchanges}'),0)=0
+           AND (%s::text[] IS NULL OR plan_code=ANY(%s)) ORDER BY code FOR SHARE""",
         (sorted(groups) if groups is not None else None,) * 2,
     ):
         plan = row["plan"]
@@ -368,7 +355,7 @@ def _stock_groups(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
         selected = {
             ds
             for ds in plan["datasets"]
-            if row["code"] in OWNERS.get(ds, ())
+            if row["code"] == PRIMARY_PLAN.get(ds)
             and not is_market_wide("auto", ds)
             and market
             in available_markets(
@@ -378,7 +365,7 @@ def _stock_groups(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
         }
         if selected:
             policy = {
-                "group": row["code"], "source": plan["source"], "years": plan["years"],
+                "plan": row["code"], "source": plan["source"], "years": plan["years"],
                 "rate": row["rate"] or 60, "retries": plan.get("retries", 1),
                 "retry_delay": plan.get("retry_delay", 2),
             }
@@ -391,7 +378,7 @@ def _stock_groups(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
                     if symbol in group
                 }
             if selected:
-                result[row["code"]] = {
+                result.setdefault(row["code"], {}).update({
                     ds: {
                         **policy,
                         **{
@@ -401,22 +388,22 @@ def _stock_groups(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
                         },
                     }
                     for ds in selected
-                }
+                })
     return result
 
 
 def stock_plans(db, symbol: str, configured: dict | None = None) -> dict:
     """把已授权单股项目映射到统一计划，预览和提交使用同一份逐项规则。"""
-    from .plans import NAMES, category
+    from .plans import NAMES
 
     if configured is None:
-        configured = _stock_groups(db, symbol, None)
+        configured = _stock_plans(db, symbol, None)
     plans = {code: {"code": code, "name": name, "items": []} for code, name in NAMES.items()}
     policies = _stock_policies(configured)
-    for ds in OWNER:
+    for ds in PRIMARY_PLAN:
         if ds in policies:
             policy = policies[ds]
-            code = category(policy["group"], ds)
+            code = policy["plan"]
             plans[code]["items"].append({
                 "dataset": ds, "source": policy["source"], "years": policy["years"],
                 "rate": policy["rate"], "retries": policy["retries"],
@@ -425,20 +412,16 @@ def stock_plans(db, symbol: str, configured: dict | None = None) -> dict:
 
 
 def _stock_policies(groups: dict[str, dict]) -> dict[str, dict]:
-    """跨组仅执行一次。优先目录所属组，再按稳定的组代码顺序选取。"""
-    policies = {}
-    for code in sorted(groups):
-        for ds, policy in groups[code].items():
-            if ds not in policies or OWNER[ds] == code:
-                policies[ds] = policy
-    return policies
+    """单股授权按计划保存，执行前按数据集逐项复核。"""
+    return {ds: policy for items in groups.values() for ds, policy in items.items()}
 
 
 def _quote_options(db) -> dict:
-    """自选即时快照独立授权，使用实时计划的请求节奏和重试设置。"""
-    config = db.execute(
-        "SELECT schedule_config FROM schedule_task WHERE code='realtime' FOR SHARE"
-    ).fetchone()["schedule_config"]
+    """自选即时快照采用已保存的快照请求参数。"""
+    row = db.execute(
+        "SELECT settings FROM collection_dataset WHERE code='live/行情快照' FOR SHARE"
+    ).fetchone()
+    config = row["settings"] if row else {}
     plan = config.get("collection") or {}
     return {
         "rate": config.get("requests_per_minute", 60), "retries": plan.get("retries", 1),
@@ -467,7 +450,7 @@ def enqueue_quotes(db, symbols: list[str] | None, key: str) -> dict:
         },
     }
     active = db.execute(
-        """SELECT id FROM job WHERE kind='collection' AND schedule_code IS NULL
+        """SELECT id FROM job WHERE kind='collection' AND dataset_key IS NULL
            AND state IN ('queued','running') AND payload=%s""", (Jsonb(payload),)
     ).fetchone()
     if active:
@@ -484,7 +467,6 @@ def enqueue_stock(
     db: Connection,
     symbol: str,
     key: str,
-    groups: set[str] | None = None,
     *,
     dataset: str | None = None,
     plan_codes: set[str] | None = None,
@@ -500,36 +482,21 @@ def enqueue_stock(
     policies = {}
     if dataset is not None:
         # 监控修复的授权由质量检查范围单独核验，仅允许指定项。
-        if (groups is not None or dataset not in OWNER or is_market_wide("auto", dataset)
+        if (plan_codes is not None or dataset not in PRIMARY_PLAN or is_market_wide("auto", dataset)
                 or row["market"] not in available_markets("auto", dataset)):
             raise ValueError("invalid_input")
         datasets = [dataset]
         force = True
     else:
-        configured = _stock_groups(db, symbol, groups)
-        if plan_codes is not None:
-            options = stock_plans(db, symbol, configured)
-            if groups is not None or not plan_codes or any(
-                code not in options or not options[code]["items"] for code in plan_codes
-            ):
-                raise ValueError("invalid_stock_groups")
-            # 一个执行器可能服务不同时间的计划，只冻结本次勾选的数据集。
-            selected = {
-                item["dataset"] for code in plan_codes for item in options[code]["items"]
-            }
-            configured = {
-                owner: {ds: policy for ds, policy in items.items() if ds in selected}
-                for owner, items in configured.items() if selected.intersection(items)
-            }
-        if not configured or (groups is not None and set(configured) != groups):
-            raise ValueError("invalid_stock_groups")
-        # 在各组内过滤之后再取并集，按目录顺序冻结，避免分钟等共享项目重复派发。
+        configured = _stock_plans(db, symbol, plan_codes)
+        if not configured or (plan_codes is not None and set(configured) != plan_codes):
+            raise ValueError("invalid_stock_plans")
         policies = _stock_policies(configured)
-        datasets = [ds for ds in OWNER if ds in policies]
+        datasets = [ds for ds in PRIMARY_PLAN if ds in policies]
     active = db.execute(
         """SELECT id, payload->'selection'->'datasets' AS datasets, payload->'stock_policies' AS policies,
            COALESCE((payload->>'force')::boolean,false) AS force
-           FROM job WHERE kind='collection' AND schedule_code IS NULL
+           FROM job WHERE kind='collection' AND dataset_key IS NULL
            AND state IN ('queued','running') AND payload->>'stock_symbol'=%s
            AND payload->>'added_at'=%s""", (symbol, added)
     ).fetchone()
@@ -549,9 +516,7 @@ def enqueue_stock(
         },
     }
     if dataset is None:
-        if plan_codes:
-            payload["stock_plans"] = sorted(plan_codes)
-        payload["stock_groups"] = sorted(configured)
+        payload["stock_plans"] = sorted(configured)
         payload["stock_policies"] = policies
         # 总选择供目标解析和队列互斥。执行时每个数据集都使用自己冻结的参数。
         first = policies[datasets[0]]
@@ -575,9 +540,9 @@ def enqueue_stock(
 
 
 def authorized(config, payload):
-    """共享执行器按冻结数据集核对等效配置，其他计划的选择不影响当前任务。"""
+    """按冻结的数据集复核授权，其他计划配置变化不影响当前任务。"""
     current = config.get("collection") or {}
-    original = payload.get("authorization", payload["selection"])
+    original = payload["selection"]
     ds = payload.get("unit_dataset")
     if not ds or current == original:
         return current == original
@@ -643,8 +608,8 @@ def guard(db, task, progress):
     if "stock_symbol" in payload:
         # 只允许继续执行冻结范围。计划新增项目不追加入队任务，撤销后停止出站及写入。
         if not payload.get("quality_repair"):
-            codes = payload.get("stock_groups")
-            allowed = _stock_groups(db, payload["stock_symbol"], set(codes) if codes else None)
+            codes = payload.get("stock_plans")
+            allowed = _stock_plans(db, payload["stock_symbol"], set(codes) if codes else None)
             current = _stock_policies(allowed)
             frozen = payload.get("stock_policies", {})
             if any(ds not in current or (frozen and current[ds] != frozen.get(ds))
@@ -658,10 +623,12 @@ def guard(db, task, progress):
             raise Stopped
         return
     row = db.execute(
-        "SELECT schedule_config FROM schedule_task WHERE code=%s FOR SHARE",
-        (task["schedule_code"],),
+        "SELECT settings FROM collection_dataset WHERE code=%s FOR SHARE",
+        (task["dataset_key"],),
     ).fetchone()
-    config = row["schedule_config"]
+    if not row:
+        raise Stopped
+    config = row["settings"]
     repair = payload.get("repair")
     if repair and repair.get("added_at") and not db.execute(
         "SELECT 1 FROM watchlist_item WHERE symbol=%s AND added_at=%s FOR SHARE",
@@ -1397,8 +1364,15 @@ def _status_days(cfg, task, market, members, start, end):
             calendar.setdefault(date.fromisoformat(row["calendar_date"]), row["is_open"])
         if len(calendar) < (end - first).days + 1:
             raise ValueError("incomplete")
-    # 同一任务的日线也使用刚核实的开休市日，不给休市日另发空窗口。
-    task.setdefault("status_calendars", {})[market] = calendar
+        # 补查的日历仅供本批日线使用，不改变日历数据集的授权、水位和事实。
+        with cfg.db() as db:
+            guard(db, task, 0)
+            db.execute(
+                """UPDATE job SET payload=payload || %s WHERE state='queued'
+                   AND dataset_key='close/日线' AND payload->>'status_job'=%s""",
+                (Jsonb({f"calendar_{market}": {str(day): value for day, value in calendar.items()}}),
+                 str(task["id"])),
+            )
     return listings, sorted(day for day, opened in calendar.items() if opened)
 
 
@@ -1630,8 +1604,14 @@ def run(cfg, task):
                 tracker.log("返回", source, received=len(data["items"]))
         return response
 
-    wide = task.get("schedule_code") == "universe"
-    quotes = task.get("schedule_code") == "quotes"
+    if task["payload"].get("status_job"):
+        task["status_calendars"] = {
+            market: {date.fromisoformat(day): opened for day, opened in calendar.items()}
+            for market in plan.get("exchanges", [])
+            if (calendar := task["payload"].get(f"calendar_{market}"))
+        }
+    quotes = bool(plan.get("exchanges")) and plan["datasets"] == ["行情快照"]
+    wide = bool(plan.get("exchanges")) and not quotes
     single = bool(task["payload"].get("stock_symbol") or task["payload"].get("selected_members"))
     mode = task["payload"].get("operation")
     force = (single or mode == "force") and task["payload"].get("force", False)

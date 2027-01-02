@@ -1,10 +1,10 @@
 """隔离数据库验证同花顺反查、正查与分批轮换，不访问外部站点。"""
 
+from plan_data import configure
 from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from guanlan import schedules
 from guanlan.api import create_app
 from guanlan.collection import pools
 from guanlan.collection.catalog import Selection, candidates
@@ -44,10 +44,7 @@ def test_bidirectional(cfg):
     old = day - timedelta(days=1)
     with cfg.db() as db:
         _setup(db, old)
-        schedules.update_task(
-            db,
-            "boards",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="auto",
                 datasets=[CONCEPT, INDUSTRY, "同花顺概念成员"],
                 years=1,
@@ -116,10 +113,7 @@ def test_bidirectional(cfg):
         ]
         assert client.get(path + "&code=123456").json()["members"] == []
         with cfg.db() as db:
-            schedules.update_task(
-                db,
-                "boards",
-                collection=Selection(source="auto", years=1, datasets=[CONCEPT]),
+            configure(db, collection=Selection(source="auto", years=1, datasets=[CONCEPT]),
             )
         assert client.get(path).json()["members"] == []
 

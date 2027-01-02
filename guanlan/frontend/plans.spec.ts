@@ -100,11 +100,11 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
   test.skip(!url || !password, "需独立研究测试库");
   test.setTimeout(60000);
   await page.route("**/api/v1/watchlist/refresh", (r) => r.abort());
-  await page.route("**/api/v1/workspace", async (route) => {
+  await page.route("**/api/v1/plans", async (route) => {
     const response = await route.fetch();
     if (!response.ok()) return route.fulfill({ response });
     const json = await response.json();
-    for (const task of json.schedules) task.collection = null;
+    for (const plan of json) { plan.configured = {}; plan.managed = false; }
     await route.fulfill({ json });
   });
   await page.route("**/api/v1/plans/base", (r) =>
@@ -181,14 +181,14 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
     schedule_type: "cron",
     config: { expression: "15 8 * * 1,3" },
   });
-  const parts = body.parts;
-  expect(parts.boards.targets.index).toContain("000852");
-  expect(parts.boards.datasets).toEqual(expect.arrayContaining([
+  const parts = body.datasets;
+  expect(parts["指数成分权重"].targets.index).toContain("000852");
+  expect(Object.keys(parts)).toEqual(expect.arrayContaining([
     "同花顺行业成员", "同花顺概念成员", "同花顺个股行业", "同花顺个股概念",
   ]));
-  expect(parts.boards.all_boards).toEqual(["同花顺行业成员"]);
-  expect(parts.boards.targets.ths_concept).toContain("人工智能");
-  expect(parts.reference.datasets).toContain("同花顺板块目录");
+  expect(parts["同花顺行业成员"].all_boards).toEqual(["同花顺行业成员"]);
+  expect(parts["同花顺概念成员"].targets.ths_concept).toContain("人工智能");
+  expect(parts["同花顺板块目录"].datasets).toContain("同花顺板块目录");
   await page.unrouteAll({ behavior: "wait" });
 });
 
@@ -198,11 +198,11 @@ test("六个计划的指标逐项唯一，全市场与个股只提交一种范�
   test.skip(!url || !password, "需独立研究测试库");
   test.setTimeout(120000);
   await page.route("**/api/v1/watchlist/refresh", (r) => r.abort());
-  await page.route("**/api/v1/workspace", async (route) => {
+  await page.route("**/api/v1/plans", async (route) => {
     const response = await route.fetch();
     if (!response.ok()) return route.fulfill({ response });
     const json = await response.json();
-    for (const t of json.schedules) t.collection = null;
+    for (const plan of json) { plan.configured = {}; plan.managed = false; }
     await route.fulfill({ json });
   });
   await page.route("**/api/v1/plans/*", (r) =>
@@ -251,14 +251,14 @@ test("六个计划的指标逐项唯一，全市场与个股只提交一种范�
       (r) => r.url().endsWith("/plans/" + code) && r.method() === "PUT",
     );
     await drawer.getByRole("button", { name: "保存配置" }).click();
-    const parts = (await post).postDataJSON().parts;
+    const parts = (await post).postDataJSON().datasets;
     if (code === "live") {
-      expect(parts.quotes.datasets).toEqual(["行情快照"]);
-      expect(parts.realtime.rules["分钟"].scope).toBe("inherit");
+      expect(parts["行情快照"].datasets).toEqual(["行情快照"]);
+      expect(parts["分钟"].rules["分钟"].scope).toBe("inherit");
     }
-    if (code === "close") expect(parts.universe.datasets).toContain("日线");
-    if (code === "finance") expect(parts.reports.rules["利润表"].scope).toBe("market");
-    if (code === "base") expect(parts.boards.rules["同花顺个股行业"].scope).toBe("market");
+    if (code === "close") expect(parts["日线"].datasets).toContain("日线");
+    if (code === "finance") expect(parts["利润表"].rules["利润表"].scope).toBe("market");
+    if (code === "base") expect(parts["同花顺个股行业"].rules["同花顺个股行业"].scope).toBe("market");
     const ds = Object.values(parts).flatMap((p: any) => p.datasets);
     expect(new Set(ds).size).toBe(ds.length);
     await expect(drawer).toHaveCount(0);
@@ -271,26 +271,15 @@ test("组合独立设置上榜窗口，重复范围行内多选后统一保存",
   test.skip(!url || !password, "需独立研究测试库");
   test.setTimeout(60000);
   await page.route("**/api/v1/watchlist/refresh", (r) => r.abort());
-  await page.route("**/api/v1/workspace", async (route) => {
+  await page.route("**/api/v1/plans", async (route) => {
     const response = await route.fetch();
     if (!response.ok()) return route.fulfill({ response });
     const json = await response.json();
-    for (const t of json.schedules) {
-      if (t.code === "realtime")
-        t.collection = {
-          datasets: ["行情快照", "分钟"],
-          source: "auto",
-          years: 3,
-          rules: { 分钟: { scope: "union" } },
-        };
-      if (t.code === "quotes")
-        t.collection = {
-          datasets: ["行情快照"],
-          source: "auto",
-          years: 1,
-          exchanges: ["SH", "SZ"],
-        };
-    }
+    const live = json.find((p: any) => p.code === "live");
+    live.configured = {
+      分钟: {collection: {datasets:["分钟"],source:"auto",years:3,rules:{分钟:{scope:"union"}}}},
+      行情快照: {collection: {datasets:["行情快照"],source:"auto",years:1,exchanges:["SH","SZ"]}},
+    };
     await route.fulfill({ json });
   });
   await page.route("**/api/v1/plans/live", (r) =>
@@ -326,14 +315,14 @@ test("组合独立设置上榜窗口，重复范围行内多选后统一保存",
     (r) => r.url().endsWith("/plans/live") && r.method() === "PUT",
   );
   await dialog.getByRole("button", { name: "保存配置" }).click();
-  const parts = (await req).postDataJSON().parts;
-  expect(parts.quotes).toBeUndefined();
-  expect(parts.realtime.rules["行情快照"]).toMatchObject({
+  const parts = (await req).postDataJSON().datasets;
+  expect(parts["行情快照"].exchanges).toBeUndefined();
+  expect(parts["行情快照"].rules["行情快照"]).toMatchObject({
     scope: "mix",
     pools: ["watch", "dragon", "picks"],
   });
-  expect(parts.realtime.rules["分钟"].dragon_days).toBe(8);
-  expect(parts.realtime.rules["分钟"].pools).toEqual([
+  expect(parts["分钟"].rules["分钟"].dragon_days).toBe(8);
+  expect(parts["分钟"].rules["分钟"].pools).toEqual([
     "watch",
     "dragon",
     "picks",

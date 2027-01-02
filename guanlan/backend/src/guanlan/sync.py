@@ -26,7 +26,7 @@ def heartbeat(db: Connection, task: dict, progress: int) -> bool:
 
 
 def collect(settings, task, client, symbol, result, check, authorize):
-    """腾讯按页增量采集，分组执行器负责租约、范围复核、限速和最终状态。"""
+    """腾讯按页增量采集，采集引擎负责租约、范围复核、限速和最终状态。"""
     to = datetime.fromisoformat(task["payload"]["daily_end"]).date()
 
     def cool_down(vendor, seconds):
@@ -73,7 +73,7 @@ def collect(settings, task, client, symbol, result, check, authorize):
             page = router.fetch(client, symbol, lo, hi, authorize, result["attempts"])
         except market.SourceError as exc:
             # 两个入口均无可用记录时，其他日期仍可独立入库。不能把缺页当作完成。
-            if (str(exc) != "no_data" or task.get("schedule_code") != "universe"
+            if (str(exc) != "no_data" or not task["payload"]["selection"].get("exchanges")
                     or not task["payload"].get("initialize")):
                 raise
             # 连续两页无实收时保留剩余区间给其他来源。

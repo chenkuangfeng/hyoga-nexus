@@ -10,7 +10,6 @@ test("计划读取失败与刷新重试", async ({ page }) => {
       return route.fulfill({
         json: {
           jobs: [],
-          schedules: [],
           watchlist_markets: [],
           watchlist_symbols: [],
           audit: [],
@@ -31,7 +30,7 @@ test("计划读取失败与刷新重试", async ({ page }) => {
         {
           code: "base",
           name: "基础数据",
-          owners: {},
+          datasets: [], configured: {}, batch: [], batch_only: [],
           active: [],
           enabled: false,
           managed: true,

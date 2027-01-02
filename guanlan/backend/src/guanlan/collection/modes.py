@@ -32,7 +32,7 @@ def replayable(ds):
 
 def scope(db, code, parts, op):
     """只恢复最近一次计划派发中尚未完成的子任务，禁止回退到更早的取消记录。"""
-    allowed = {d for group in parts.values() for d in group}
+    allowed = set(parts.values())
     selected = set(op.datasets) or allowed
     if (
         selected - allowed
@@ -51,27 +51,24 @@ def scope(db, code, parts, op):
             """WITH latest AS (
                 SELECT regexp_replace(request_key, ':[^:]+$', '') AS batch FROM job
                 WHERE payload->>'plan_code'=%s ORDER BY id DESC LIMIT 1)
-            SELECT j.id,j.schedule_code,j.payload,j.completed_units,j.trigger_type
+            SELECT j.id,j.dataset_key,j.payload,j.completed_units,j.trigger_type
             FROM job j,latest WHERE j.payload->>'plan_code'=%s
             AND regexp_replace(j.request_key, ':[^:]+$', '')=latest.batch
             AND (j.state='cancelled' OR j.error='lease_exhausted')""",
             (code, code),
         ).fetchall()
-        previous = {r["id"]: r for r in rows}
+        previous = {r["dataset_key"]: r for r in rows}
         if not previous:
             raise HTTPException(409, "no_checkpoint")
-        parts = {}
-        for r in rows:
-            parts.setdefault(r["schedule_code"], []).extend(r["payload"]["selection"]["datasets"])
-        if any(d not in allowed for group in parts.values() for d in group):
-            raise HTTPException(409, "scope_changed")
+        for key, row in previous.items():
+            if key not in parts or row["payload"]["selection"]["datasets"] != [parts[key]]:
+                raise HTTPException(409, "scope_changed")
+        parts = {key: parts[key] for key in previous}
     elif op.mode == "history":
         selected = {d for d in selected if replayable(d)}
         if not selected:
             raise HTTPException(409, "no_history")
-    return {
-        k: group for k, v in parts.items() if (group := [d for d in v if d in selected])
-    }, previous
+    return {key: ds for key, ds in parts.items() if ds in selected}, previous
 
 
 def restore(db, job, old):
@@ -83,7 +80,6 @@ def restore(db, job, old):
     for key in (
         "rate",
         "selection",
-        "authorization",
         "resolved",
         "market_symbols",
         "watchlist_symbols",
@@ -130,13 +126,13 @@ def reusable(dataset):
 
 
 def interrupted(db, code, payload):
-    """仅继承同一执行器最近一次中断的已完成项，授权、日期和冻结顺序必须一致。"""
+    """仅继承同一计划数据集最近一次中断的已完成项，授权、日期和冻结顺序必须一致。"""
     if (payload.get("operation") != "history" or payload.get("selection", {}).get("source") == "csv"
             or any(k in payload for k in ("directory_job", "repair", "repairs", "retry", "snapshot"))):
         return None, 0
     old = db.execute(
         """SELECT id,payload,state,error,completed_units,dataset_progress FROM job
-           WHERE schedule_code=%s AND payload->>'plan_code' IS NOT DISTINCT FROM %s::text
+           WHERE dataset_key=%s AND payload->>'plan_code' IS NOT DISTINCT FROM %s::text
            AND payload->>'unit_dataset' IS NOT DISTINCT FROM %s::text
            ORDER BY id DESC LIMIT 1""",
         (code, payload.get("plan_code"), payload.get("unit_dataset")),

@@ -1,13 +1,14 @@
 """统一计划操作。全部使用隔离库和模拟来源。"""
 
+from plan_data import configure as set_data, stop_plan
 from datetime import timedelta
 
 import httpx
 import pytest
 from fastapi import HTTPException
-from guanlan import jobs, schedules
+from guanlan import jobs
 from guanlan.collection import engine, modes, plans
-from guanlan.collection.catalog import OWNER, Selection
+from guanlan.collection.catalog import PRIMARY_PLAN, Selection
 from guanlan.collection.tet import Fetcher
 from test_closing import CODES, DAY, NOW, prepare
 from test_tushare import configure
@@ -26,7 +27,7 @@ def submit(db, key, mode, datasets=None, now=NOW):
 
 
 def test_all_modes():
-    assert all(isinstance(modes.replayable(ds), bool) for ds in OWNER)
+    assert all(isinstance(modes.replayable(ds), bool) for ds in PRIMARY_PLAN)
     assert not modes.replayable("行情快照")
     start, first = DAY - timedelta(days=30), DAY - timedelta(days=10)
     assert modes.windows("incremental", start, DAY, first, DAY) == []
@@ -85,7 +86,7 @@ def test_force_resume(cfg, monkeypatch):
         calls.append(symbol)
         if len(calls) == 2:
             with cfg.db() as db:
-                assert schedules.stop_active(db, "reports")
+                assert stop_plan(db, "close")
         yield {
             "security_id": symbol,
             "trade_date": str(q.end),
@@ -96,10 +97,7 @@ def test_force_resume(cfg, monkeypatch):
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     a, b = "SH.600001", "SH.600002"
     with cfg.db() as db:
-        schedules.update_task(
-            db,
-            "reports",
-            collection=Selection(
+        set_data(db, collection=Selection(
                 source="eastmoney", datasets=["估值"], symbols=[a, b], years=1
             ),
         )
@@ -172,11 +170,8 @@ def test_resume_scope_changed(cfg):
     with cfg.db() as db:
         prepare(db, "auto", ["日线"])
         assert submit(db, "prior", "history")
-        assert schedules.stop_active(db, "universe")
-        schedules.update_task(
-            db,
-            "universe",
-            collection=Selection(
+        assert stop_plan(db, "close")
+        set_data(db, collection=Selection(
                 source="auto", exchanges=["SH"], datasets=["日线"], years=2
             ),
         )
@@ -284,15 +279,14 @@ def test_every_plan_default_scope(cfg):
     assert examples.keys() == plans.NAMES.keys()
     with cfg.db() as db:
         for code, (owner, datasets) in examples.items():
-            schedules.update_task(
-                db, owner, collection=Selection(source="auto", datasets=datasets, years=2)
+            set_data(db, collection=Selection(source="auto", datasets=datasets, years=2)
             )
             for manual in (True, False):
                 ids = plans.dispatch(db, code, str(manual), NOW, manual=manual)
                 assert ids, code
                 payloads = [r["payload"] for r in db.execute(
-                    "SELECT payload FROM job WHERE id=ANY(%s) AND schedule_code=%s ORDER BY id",
-                    (ids, owner),
+                    "SELECT payload FROM job WHERE id=ANY(%s) AND payload->>'plan_code'=%s ORDER BY id",
+                    (ids, code),
                 )]
                 assert [p["unit_dataset"] for p in payloads] == datasets
                 for payload in payloads:
@@ -312,12 +306,12 @@ def test_default_resume(cfg, monkeypatch):
         calls.append(symbol)
         if len(calls) == 2:
             with cfg.db() as db:
-                assert schedules.stop_active(db, "reports")
+                assert stop_plan(db, "close")
         yield {"security_id": symbol, "trade_date": str(q.end), "basis": "TTM/MRQ", "pe": 10}
 
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     with cfg.db() as db:
-        schedules.update_task(db, "reports", collection=Selection(
+        set_data(db, collection=Selection(
             source="eastmoney", datasets=["估值"], symbols=[a, b], years=1
         ))
         assert plans.dispatch(db, "close", "first", NOW, manual=True)
@@ -362,18 +356,18 @@ def test_resume_catalog(cfg):
 
     payload = {"operation": "history", "plan_code": "close", "resolved": ["SH.600001"]}
     rows = [{"dataset": ds, "total": 3, "unit": "只", "completed_spans": [[0, 1], [2, 3]]}
-            for ds in OWNER]
+            for ds in PRIMARY_PLAN]
     with cfg.db() as db:
-        db.execute("""INSERT INTO job(kind,schedule_code,request_key,payload,state,dataset_progress)
-                      VALUES('collection','universe','catalog',%s,'cancelled',%s)""",
+        db.execute("""INSERT INTO job(kind,dataset_key,request_key,payload,state,dataset_progress)
+                      VALUES('collection','close/日线','catalog',%s,'cancelled',%s)""",
                    (Jsonb(payload), Jsonb(rows)))
-        seeds, _ = modes.interrupted(db, "universe", payload.copy())
-        assert len(seeds) == len(OWNER)
+        seeds, _ = modes.interrupted(db, "close/日线", payload.copy())
+        assert len(seeds) == len(PRIMARY_PLAN)
         for row in seeds:
             ds = row["dataset"]
             retain = modes.replayable(ds) and ds not in {"分钟", "港股分钟", "逐笔成交", "技术指标", "筹码分布"}
             assert row["completed_spans"] == ([[0, 1], [2, 3]] if retain else []), ds
-        assert modes.interrupted(db, "universe", dict(payload, resolved=["SH.600002"])) == (None, 0)
+        assert modes.interrupted(db, "close/日线", dict(payload, resolved=["SH.600002"])) == (None, 0)
 
 
 @pytest.mark.parametrize("source", ["auto", "eastmoney"])

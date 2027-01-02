@@ -1,10 +1,11 @@
 """本地样本验证动态授权、调度、补齐与研究设置。"""
 
+from plan_data import configure
 from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from guanlan import jobs, schedules
+from guanlan import jobs
 from guanlan.api import create_app
 from guanlan.collection import engine, pools, query
 from guanlan.collection.catalog import Selection
@@ -48,27 +49,30 @@ def test_dynamic(cfg, monkeypatch):
                 "技术指标": {"scope": "dragon"},
             },
         )
-        schedules.update_task(db, "prices", collection=plan, enabled=True)
+        configure(db, collection=plan, enabled=True)
         assert query.browse_scope(db, "日线", "", None, None, 1)["symbols"] == [
             "SH.600001"
         ]
         assert pools.estimate(db, plan.model_dump(), day)["日线"]["stocks"] == 1
-        pools.follow_today(db, now)
-        task = db.execute("SELECT * FROM job WHERE schedule_code='prices'").fetchone()
+        pools.follow_today(db, now, {"close": True})
+        task = db.execute("SELECT * FROM job WHERE dataset_key='close/日线'").fetchone()
         assert task["payload"]["daily_end"] == str(day)
         assert task["payload"]["resolved"] == [
-            ["技术指标", "SH", ["SH.600001"]],
             ["日线", "SH", ["SH.600001"]],
         ]
-        db.execute("UPDATE job SET state='cancelled' WHERE id=%s", (task["id"],))
-        pools.follow_today(db, now)
+        tech = db.execute("SELECT payload FROM job WHERE dataset_key='close/技术指标'").fetchone()
+        assert tech["payload"]["resolved"] == [
+            ["技术指标", "SH", ["SH.600001"]],
+        ]
+        db.execute("UPDATE job SET state='cancelled' WHERE state='queued'")
+        pools.follow_today(db, now, {"close": True})
         assert (
             db.execute(
-                "SELECT count(*) n FROM job WHERE schedule_code='prices'"
+                "SELECT count(*) n FROM job WHERE dataset_key='close/日线'"
             ).fetchone()["n"]
             == 1
         )
-        job = engine.enqueue(db, "prices", "test-day", "manual", fill="日线", now=now)
+        job = engine.enqueue(db, "close/日线", "test-day", "manual", fill="日线", now=now)
         payload = db.execute("SELECT payload FROM job WHERE id=%s", (job,)).fetchone()[
             "payload"
         ]
@@ -80,8 +84,7 @@ def test_dynamic(cfg, monkeypatch):
             "result"
         ]
         assert len(result) == 1 and result[0]["skipped"] == "covered"
-        job = engine.enqueue(
-            db, "prices", "test-tech", "manual", fill="技术指标", now=now
+        job = engine.enqueue(db, "close/技术指标", "test-tech", "manual", fill="技术指标", now=now
         )
     assert jobs.run_one(cfg)
     with cfg.db() as db:
@@ -165,13 +168,16 @@ def test_independent_pool_windows(cfg):
         legacy["rules"]["技术指标"]["pick_days"] = 10
         assert pools.estimate(db, legacy, day)["技术指标"]["stocks"] == 1
         assert pools.estimate(db, legacy, day)["日线"]["stocks"] == 2
-        schedules.update_task(db, "prices", collection=plan, enabled=True)
-        pools.follow_today(db, now)
+        configure(db, collection=plan, enabled=True)
+        pools.follow_today(db, now, {"close": True})
         job = db.execute(
-            "SELECT payload FROM job WHERE schedule_code='prices'"
+            "SELECT payload FROM job WHERE dataset_key='close/日线'"
         ).fetchone()
         assert job["payload"]["resolved"] == [
             ["日线", "SH", ["SH.600001", "SH.600010"]],
+        ]
+        tech = db.execute("SELECT payload FROM job WHERE dataset_key='close/技术指标'").fetchone()
+        assert tech["payload"]["resolved"] == [
             ["技术指标", "SH", ["SH.600010"]],
         ]
 
@@ -204,10 +210,7 @@ def test_plan_diagnostics_fill(cfg):
                     Jsonb({"selected": [{"symbol": f"SH.{600010 + age}"}]}),
                 ),
             )
-        schedules.update_task(
-            db,
-            "prices",
-            collection=Selection(
+        configure(db, collection=Selection(
                 source="auto",
                 years=3,
                 datasets=["日线", "分钟"],
@@ -229,13 +232,13 @@ def test_plan_diagnostics_fill(cfg):
         daily = next(r for r in rows if r["dataset"] == "日线")
         assert daily["scope"] == "龙虎榜近 5 个交易日 + 每日精选近 5 个交易日 · 1 年"
         assert (
-            c.post(path + "?fill=分钟&owner=prices", json=snapshot).status_code == 409
+            c.post(path + "?fill=分钟", json=snapshot).status_code == 409
         )
         assert (
-            c.post(path + "?fill=日线&owner=universe", json=snapshot).status_code == 409
+            c.post(path + "?fill=港股分钟", json=snapshot).status_code == 409
         )
-        assert c.post(path + "?fill=日线&owner=prices", json={}).status_code == 409
-        result = c.post(path + "?fill=日线&owner=prices", json=snapshot)
+        assert c.post(path + "?fill=日线", json={}).status_code == 409
+        result = c.post(path + "?fill=日线", json=snapshot)
         assert result.status_code == 202, result.text
         with cfg.db() as db:
             payload = db.execute(
@@ -284,15 +287,11 @@ def test_market_scope(cfg):
             )
         assert scope_label(data, "分钟", {}) == "全市场 · 1 年"
         assert pools.estimate(db, data, day)["港股分钟"]["stocks"] == 1
-        schedules.update_task(db, "prices", collection=plan)
+        configure(db, collection=plan)
         assert query.browse_scope(db, "港股分钟", "", None, None, 1)["symbols"] == [
             "HK.00700"
         ]
-        job = engine.enqueue(db, "prices", "market-test", "manual", now=now)
-        payload = db.execute("SELECT payload FROM job WHERE id=%s", (job,)).fetchone()[
-            "payload"
-        ]
-        assert payload["resolved"] == [
-            ["分钟", "SH", ["SH.600002"]],
-            ["港股分钟", "HK", ["HK.00700"]],
-        ]
+        for ds, market, symbol in (("分钟","SH","SH.600002"), ("港股分钟","HK","HK.00700")):
+            job = engine.enqueue(db, f"live/{ds}", f"market-test-{ds}", "manual", now=now)
+            payload = db.execute("SELECT payload FROM job WHERE id=%s", (job,)).fetchone()["payload"]
+            assert payload["resolved"] == [[ds,market,[symbol]]]

@@ -12,7 +12,7 @@ from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, Field, StringConstraints
 
 from .collection import hongkong
-from .collection.catalog import FEEDS, OWNER
+from .collection.catalog import FEEDS, PRIMARY_PLAN
 from .collection.tables import table_columns, table_name
 from .market.names import security_names as _latest_collected_names
 from .market.windows import ZONE
@@ -698,7 +698,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
             coverage.append(
                 {
                     "dataset": "日线",
-                    "group_code": OWNER["日线"],
+                    "plan_code": PRIMARY_PLAN["日线"],
                     "count": bar_stats["total_bars"] or 0,
                     "latest_date": bar_stats["latest_day"],
                     "provider": providers[0] if providers else None,
@@ -722,7 +722,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         coverage.append(
             {
                 "dataset": ds,
-                "group_code": OWNER[ds],
+                "plan_code": PRIMARY_PLAN[ds],
                 "count": cnt,
                 "latest_date": rec["latest_date"] if cnt else None,
                 "provider": rec["provider"] if cnt else None,

@@ -330,7 +330,7 @@ def test_technical_upgrade(cfg):
                 "UPDATE schedule_task SET enabled=true,schedule_config=%s WHERE code='prices'",
                 (Jsonb({"collection": {"source": "auto", "datasets": datasets}}),),
             )
-        command.upgrade(config, "head")
+        command.upgrade(config, "060")
         with cfg.db() as db:
             row = db.execute(
                 "SELECT enabled,schedule_config FROM schedule_task WHERE code='prices'"

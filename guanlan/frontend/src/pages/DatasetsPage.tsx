@@ -17,11 +17,10 @@ import {
   Typography,
 } from "antd";
 import { request } from "../api";
-import { datasetLabel, onlineDatasetsForGroup, useCatalog } from "../collection";
+import { datasetLabel, useCatalog } from "../collection";
 import { useCollectionPlans } from "../components/useCollectionPlans";
 import { CoverageDrawer } from "../components/CoverageDrawer";
 import { FieldDictionary } from "../components/FieldDictionary";
-import type { ScheduleTask } from "../types";
 
 interface Fact {
   id: number;
@@ -104,12 +103,11 @@ function SnapshotRequest({ day, dataset }: { day: string; dataset: string }) {
 }
 
 /** 日志入口只读展示选定数据集。查询不使用任务编号或任务中的股票、日期。 */
-export function DatasetsPage({ tasks = [], preview }: {
-  tasks?: ScheduleTask[];
+export function DatasetsPage({ preview }: {
   preview?: { dataset: string; universe: boolean };
 }) {
   const { data: catalog, isError } = useCatalog();
-  const { clocks, items: groups } = useCollectionPlans(tasks, !preview);
+  const { clocks, items: groups } = useCollectionPlans(!preview);
   const [group, setGroup] = useState("");
   const [dataset, setDataset] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -123,23 +121,11 @@ export function DatasetsPage({ tasks = [], preview }: {
     groups.find((t) => t.code === group) ??
     groups.find((t) => t.code === "close") ??
     groups[0];
-  const owners = active?.clock.owners ?? {};
-  const datasets = [...new Set(Object.values(owners).flat())];
-  const online = new Set(Object.entries(owners).flatMap(([code, names]) => {
-    const available = onlineDatasetsForGroup(code, catalog);
-    return names.filter(d => available.includes(d));
-  }));
+  const datasets = active?.clock.datasets ?? [];
   const ds = preview?.dataset ?? dataset;
-  // 全市场附加项可能也属于其他计划，查找范围时必须同时匹配计划与数据集。
-  function scopeFor(name: string) {
-    const matches = active?.tasks.filter(t =>
-      owners[t.code].includes(name) && t.collection?.datasets.includes(name)
-    ) ?? [];
-    return matches.find(t => ["universe", "quotes"].includes(t.code)) ??
-      matches.find(t => t.code === "realtime") ?? matches[0];
-  }
-  const scope = scopeFor(ds) ?? (ds === "技术指标" ? scopeFor("日线") : undefined);
-  const universe = preview?.universe ?? (scope?.code === "universe" || scope?.code === "quotes");
+  const configuredItems = active?.clock.configured;
+  const scope = configuredItems?.[ds] ?? (ds === "技术指标" ? configuredItems?.["日线"] : undefined);
+  const universe = preview?.universe ?? Boolean(scope?.collection.exchanges?.length);
   const fields = catalog?.fields[ds] ?? {};
   const query = new URLSearchParams({
     ...(universe ? { universe: "true" } : {}),
@@ -197,7 +183,7 @@ export function DatasetsPage({ tasks = [], preview }: {
               placeholder="请选择数据集"
               value={ds || undefined}
               options={datasets.map((d) => ({
-                label: d === "技术指标" ? "技术指标（本地计算）" : online.has(d) ? datasetLabel(d) : `${datasetLabel(d)} · 暂不支持联网`,
+                label: d === "技术指标" ? "技术指标（本地计算）" : catalog?.options[d]?.auto?.length ? datasetLabel(d) : `${datasetLabel(d)} · 暂不支持联网`,
                 value: d,
               }))}
               onChange={(v) => {

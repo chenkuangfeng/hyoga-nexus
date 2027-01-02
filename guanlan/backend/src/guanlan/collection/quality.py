@@ -341,7 +341,7 @@ def overview(db, market="", watch=False, sector=""):
         if scope and not market and not watch and not sector
         else []
     )
-    tasks = db.execute("""SELECT id,coalesce(schedule_code,'单股') AS code,state,progress
+    tasks = db.execute("""SELECT id,coalesce(dataset_key,'单股') AS code,state,progress
          FROM job WHERE kind='collection' AND state IN ('queued','running') ORDER BY id DESC LIMIT 12""").fetchall()
     active = db.execute("""SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
         AND classid=7323 AND objid=25 AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) AS running""").fetchone()
