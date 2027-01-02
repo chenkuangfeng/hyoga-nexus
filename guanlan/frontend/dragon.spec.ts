@@ -355,3 +355,33 @@ test("全榜观察、席位证据与个股追踪", async ({ page }) => {
   await page.getByRole("tab", { name: "推荐复盘" }).click();
   await expect(page.getByText(/暂无已发布记录/)).toBeVisible();
 });
+
+test("龙虎榜总览与席位分析安全展示纯文本 500", async ({ page }) => {
+  const url = process.env.GUANLAN_PREVIEW_URL;
+  test.skip(!url, "需本地前端预览服务");
+  await page.route("**/api/v1/**", (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname.endsWith("/workspace"))
+      return route.fulfill({
+        json: { jobs: [], schedules: [], credentials: [], audit: [] },
+      });
+    if (
+      pathname.endsWith("/dragon/radar") ||
+      (pathname.endsWith("/overview") && searchParams.get("section") === "profiles")
+    )
+      return route.fulfill({
+        status: 500,
+        contentType: "text/plain",
+        body: "Internal Server Error",
+      });
+    return route.fulfill({ json: [] });
+  });
+  for (const [path, endpoint] of [
+    ["dragon/overview", "dragon"],
+    ["hot-money/profiles", "overview"],
+  ]) {
+    await page.goto(url + "/#/" + path);
+    await expect(page.getByText("GET /api/v1/" + endpoint + " · HTTP 500")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(/Unexpected token|Internal Server/);
+  }
+});

@@ -1,5 +1,12 @@
 ## ADDED Requirements
 
+### Requirement: 文件仓库标识缺失修复
+系统 SHALL 在打开行情仓库时保护文件清单与库标识的一致性。
+
+#### Scenario: 仓库标识为空
+- **WHEN** 首次读写发现仓库缺少标识
+- **THEN** 空清单可初始化，有清单须唯一匹配并校验文件，无法确定时停止且不删除文件。
+
 ### Requirement: 工作台接口错误诊断
 工作台 SHALL 安全报告 API 异常。
 

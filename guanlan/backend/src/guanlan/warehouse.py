@@ -247,6 +247,67 @@ def write_file(con, directory, data, count):
     return key, final.stat().st_size, checksum
 
 
+def _recover_store(db: Connection, warehouse: Path) -> str:
+    """清单为空时分配独立目录。有清单时只认唯一完整、校验一致的仓库。"""
+    files = db.execute(
+        "SELECT dataset,file_id,bytes,checksum FROM parquet_file"
+    ).fetchall()
+    if not files:
+        return uuid4().hex
+    candidates = []
+    for root in warehouse.iterdir() if warehouse.is_dir() else ():
+        if (
+            not re.fullmatch("[a-f0-9]{32}", root.name)
+            or root.is_symlink()
+            or not root.is_dir()
+        ):
+            continue
+        for row in files:
+            if row["dataset"] not in TABLES:
+                raise RuntimeError("unknown_parquet_dataset")
+            path = root / row["dataset"] / (row["file_id"] + ".parquet")
+            if (
+                path.parent.is_symlink()
+                or path.is_symlink()
+                or not path.is_file()
+                or path.stat().st_size != row["bytes"]
+            ):
+                break
+            with path.open("rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != row["checksum"]:
+                    break
+        else:
+            candidates.append(root.name)
+    if len(candidates) != 1:
+        raise RuntimeError("parquet_store_unresolved")
+    return candidates[0]
+
+
+def _store_root(db: "WarehouseConnection", *, cleaning: bool = False) -> Path:
+    """先锁再查，避免空表漏锁。清理不能创建标识或猜测文件所属目录。"""
+    lock = "pg_advisory_xact_lock" if cleaning else "pg_advisory_xact_lock_shared"
+    db.execute(f"SELECT {lock}(7020,'parquet_store'::regclass::int)")
+    query = "SELECT id FROM parquet_store LIMIT 2"
+    rows = db.execute(query).fetchall()
+    if not rows and not cleaning:
+        # READ COMMITTED 下等待前一个修复事务提交后重新取快照。
+        # 固定快照无法看见并发插入，不能据此分配第二个仓库。
+        if (
+            db.execute("SHOW transaction_isolation").fetchone()["transaction_isolation"]
+            != "read committed"
+        ):
+            raise RuntimeError("parquet_store_unresolved")
+        db.execute("LOCK TABLE parquet_store IN SHARE ROW EXCLUSIVE MODE")
+        rows = db.execute(query).fetchall()
+        if not rows:
+            key = _recover_store(db, db.warehouse)
+            db.execute("INSERT INTO parquet_store(id) VALUES (%s)", (key,))
+            return db.warehouse / key
+    if len(rows) != 1:
+        raise RuntimeError("parquet_store_unresolved")
+    return db.warehouse / rows[0]["id"]
+
+
 class WarehouseConnection(Connection):
     """普通 execute 只通 PostgreSQL。显式 facts 与 merge 使用事务私有 DuckDB。"""
 
@@ -264,10 +325,7 @@ class WarehouseConnection(Connection):
 
     def _open(self) -> duckdb.DuckDBPyConnection:
         if self._duck is None:
-            row = self.execute(
-                "SELECT id,pg_advisory_xact_lock_shared(7020,'parquet_store'::regclass::int) FROM parquet_store"
-            ).fetchone()
-            self._root = self.warehouse / row["id"]
+            self._root = _store_root(self)
             self._context = engine()
             self._duck = self._context.__enter__()
             self._duck.create_function("supplement", _supplement)
@@ -628,10 +686,7 @@ def page(
 
 def vacuum(db: WarehouseConnection) -> int:
     """排他锁等待所有仓库读写结束，只删除本库无清单引用的历史文件。"""
-    row = db.execute(
-        "SELECT id,pg_advisory_xact_lock(7020,'parquet_store'::regclass::int) FROM parquet_store"
-    ).fetchone()
-    root = db.warehouse / row["id"]
+    root = _store_root(db, cleaning=True)
     live = {r["file_id"] for r in db.execute("SELECT file_id FROM parquet_file")}
     removed = 0
     for table in TABLES:
