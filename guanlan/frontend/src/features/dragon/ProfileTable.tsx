@@ -68,11 +68,11 @@ export function ProfileTable({
           render: (_, r) => seatType(r.label, r.name) || "—",
         },
         {
-          title: "席位别名",
+          title: "游资名 / 机构简称",
           key: "label",
           fixed: "left",
-          width: 124,
-          tooltip: "网名来自人工标注，营业部不等同于个人。",
+          width: 166,
+          tooltip: "游资名来自人工标注，营业部不等同于个人。",
           render: (_, r) => (
             <Button
               type="link"

@@ -306,7 +306,7 @@ export function ProfilesPage() {
             allowClear
             aria-label={institutions ? "搜索股票或席位" : "搜索席位"}
             placeholder={
-              institutions ? "搜索股票或机构席位" : "搜索网名、营业部或席位代码"
+              institutions ? "搜索股票或机构席位" : "搜索游资名、营业部或席位代码"
             }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -394,7 +394,7 @@ export function ProfilesPage() {
         <Alert
           type="info"
           showIcon
-          message="仅列有效期内标注为游资的席位。可在全部席位打开营业部，选择类型并填写网名、来源和有效期。同名不同代码独立排名，标注不证明交易人身份。"
+          message="仅列有效期内标注为游资的席位。可在全部席位打开营业部，选择类型并填写游资名、来源和有效期。同名不同代码独立排名，标注不证明交易人身份。"
           action={
             <Button
               size="small"
@@ -483,7 +483,7 @@ export function ProfilesPage() {
               {aliases.data && (
                 <details>
                   <summary>
-                    网名与标注依据 · {aliases.data[code]?.label || "添加标注"}
+                    {seatType(active?.label, active?.name) === "机构" ? "机构简称" : "游资名"}与标注依据 · {aliases.data[code]?.label || "添加标注"}
                   </summary>
                   <Annotation
                     key={code + stamp}

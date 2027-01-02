@@ -60,7 +60,7 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
   await group("龙虎榜研究");
   await menu("席位分析");
   await expect(
-    page.getByPlaceholder("搜索网名、营业部或席位代码"),
+    page.getByPlaceholder("搜索游资名、营业部或席位代码"),
   ).toBeVisible();
   await menu("每日精选");
   await page.getByText("历史推荐", { exact: true }).click();

@@ -59,7 +59,7 @@ export function Annotation({
       </Form.Item>
       <Form.Item
         name="label"
-        label="研究别名"
+        label="游资名或机构简称"
         dependencies={["kind"]}
         rules={[
           { required: true, whitespace: true },
@@ -74,7 +74,7 @@ export function Annotation({
           }),
         ]}
       >
-        <Input placeholder="网名或机构简称" maxLength={60} />
+        <Input placeholder="请输入名称" maxLength={60} />
       </Form.Item>
       <Form.Item name="evidence" label="依据" rules={[{ required: true }]}>
         <Input maxLength={300} />

@@ -65,7 +65,7 @@ test("席位分析单入口与席位看板", async ({ page }) => {
   for (const name of ["龙虎榜总览", "龙虎榜跟踪"])
     await expect(menu.getByRole("link", { name }).first()).toBeVisible();
   await menu.getByRole("link", { name: "席位分析" }).first().click();
-  await page.getByPlaceholder("搜索网名、营业部或席位代码").fill("样本A");
+  await page.getByPlaceholder("搜索游资名、营业部或席位代码").fill("样本A");
   const row = page.locator('tr[data-row-key="A"]');
   await expect(row).toContainText("15 个样本");
   await row.click();
@@ -73,11 +73,11 @@ test("席位分析单入口与席位看板", async ({ page }) => {
   await expect(panel.getByText("净买后表现", { exact: true })).toBeVisible();
   await expect(panel.getByText("T+10", { exact: true })).toBeVisible();
   await expect(panel.getByText("最近参与记录", { exact: true })).toBeVisible();
-  await panel.getByText(/网名与标注依据/).click();
-  await panel.getByLabel("研究别名").fill("示例网名");
+  await panel.getByText(/游资名与标注依据/).click();
+  await panel.getByLabel("游资名或机构简称").fill("示例游资");
   await panel.getByLabel("依据", { exact: true }).fill("隔离测试");
   await panel.getByRole("button", { name: "保存标注" }).click();
-  await expect(row).toContainText("示例网名");
+  await expect(row).toContainText("示例游资");
   await panel
     .getByRole("button", { name: /SH\.600001/ })
     .first()
