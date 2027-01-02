@@ -246,7 +246,7 @@ def register_shared(db, selection, symbols):
 
 
 def scheduled_gaps(
-    db, dataset: str, symbol: str, start: date, end: date, *, single=False, force=False, incremental=False, revision=0, calendar=None
+    db, dataset: str, symbol: str, start: date, end: date, *, single=False, force=False, incremental=False, revision=0, calendar=None, tracked=False
 ):
     """按上市日、日历、实收和停牌切分区间。单股无日历可扩展边界，强制时忽略实收。"""
     from .tables import table_name
@@ -281,6 +281,10 @@ def scheduled_gaps(
         start = history_start(symbol, start)
     if start > end:
         return []
+    if tracked and not force and not revision:
+        from .. import stock_tracking
+        return stock_tracking.windows(db, dataset, symbol, start, end, single=single,
+                                      incremental=incremental, calendar=calendar)
     days = set() if force else {
         row["day"]
         for row in db.facts(

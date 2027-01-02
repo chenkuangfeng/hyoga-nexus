@@ -10,6 +10,7 @@ import {
   Popconfirm,
   Space,
   Switch,
+  Table,
   Tag,
   Typography,
 } from "antd";
@@ -89,6 +90,13 @@ export function UnifiedPlans({
     setPending(row.code);
     try {
       const path = "plans/" + row.code;
+      if (action.startsWith("jobs/")) {
+        await request(action, "POST");
+        message.success("已停止当前数据集");
+        refresh();
+        await clocks.refetch();
+        return;
+      }
       const res = await request(
         action ? path + "/" + action : path,
         action ? "POST" : "PUT",
@@ -144,6 +152,62 @@ export function UnifiedPlans({
         headerTitle="计划调度管理"
         tooltip="手动和定时执行都会按计划年限自动查缺，快照和名录更新到最新状态。"
         rowKey="code"
+        expandable={{
+          rowExpandable: (r) => r.selected.length > 0,
+          expandedRowRender: (r) => (
+            <Table
+              size="small"
+              pagination={false}
+              rowKey="dataset"
+              dataSource={r.selected.map((dataset) => ({
+                dataset,
+                active: r.clock.active.find((a) =>
+                  a.datasets?.includes(dataset),
+                ),
+              }))}
+              columns={[
+                { title: "数据集", render: (_, v) => datasetLabel(v.dataset) },
+                {
+                  title: "状态",
+                  render: (_, v) =>
+                    v.active ? labels[v.active.state] : "未运行",
+                },
+                {
+                  title: "进度",
+                  render: (_, v) => (v.active ? v.active.progress + "%" : "—"),
+                },
+                {
+                  title: "操作",
+                  render: (_, v) =>
+                    v.active ? (
+                      <Button
+                        size="small"
+                        danger
+                        disabled={
+                          v.active.datasets?.length !== 1 || pending === r.code
+                        }
+                        onClick={() =>
+                          act(r, "jobs/" + v.active!.id + "/cancel")
+                        }
+                      >
+                        停止采集
+                      </Button>
+                    ) : (
+                      <Button
+                        size="small"
+                        disabled={pending === r.code}
+                        onClick={() =>
+                          act(r, "run?dataset=" + encodeURIComponent(v.dataset))
+                        }
+                      >
+                        启动采集
+                      </Button>
+                    ),
+                },
+              ]}
+            />
+          ),
+        }}
         search={false}
         pagination={false}
         dataSource={items}

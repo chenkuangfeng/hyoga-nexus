@@ -258,12 +258,14 @@ def test_status_by_day(cfg, monkeypatch):
     for key in ("first", "repeat"):
         with cfg.db() as db:
             ids = plans.dispatch(db, "close", key, NOW, manual=key == "first")
-        assert jobs.run_one(cfg)
-        with cfg.db() as db:
-            job = db.execute("select * from job where id=%s", (ids[0],)).fetchone()
-            assert job["state"] == "succeeded", job["result"]
-            assert [(r["dataset"], r["total"]) for r in job["dataset_progress"]] == [("交易状态", 3), ("日线", 3)]
-            assert len(job["result"]) == 6
+        assert len(ids) == 2
+        for jid, ds in zip(ids, ("交易状态", "日线"), strict=True):
+            assert jobs.run_one(cfg)
+            with cfg.db() as db:
+                job = db.execute("select * from job where id=%s", (jid,)).fetchone()
+                assert job["state"] == "succeeded", job["result"]
+                assert [(r["dataset"], r["total"]) for r in job["dataset_progress"]] == [(ds, 3)]
+                assert len(job["result"]) == 3
     assert calls == [prior, DAY]
 
 
@@ -286,13 +288,15 @@ def test_every_plan_default_scope(cfg):
             for manual in (True, False):
                 ids = plans.dispatch(db, code, str(manual), NOW, manual=manual)
                 assert ids, code
-                payload = db.execute(
-                    "SELECT payload FROM job WHERE id=ANY(%s) AND schedule_code=%s",
+                payloads = [r["payload"] for r in db.execute(
+                    "SELECT payload FROM job WHERE id=ANY(%s) AND schedule_code=%s ORDER BY id",
                     (ids, owner),
-                ).fetchone()["payload"]
-                assert payload["operation"] == "history"
-                assert payload["selection"]["datasets"] == datasets
-                assert payload["selection"]["years"] == 2
+                )]
+                assert [p["unit_dataset"] for p in payloads] == datasets
+                for payload in payloads:
+                    assert payload["operation"] == "history"
+                    assert payload["selection"]["datasets"] == [payload["unit_dataset"]]
+                    assert payload["selection"]["years"] == 2
                 db.execute("UPDATE job SET state='cancelled',finished_at=now() WHERE id=ANY(%s)", (ids,))
 
 

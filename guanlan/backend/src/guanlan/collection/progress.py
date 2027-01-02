@@ -1,6 +1,9 @@
 """按已冻结的执行项增量汇总，不在心跳中扫描逐股结果。"""
 
+from datetime import datetime
 from time import monotonic
+
+from ..market.windows import ZONE
 
 
 class DatasetProgress:
@@ -38,6 +41,42 @@ class DatasetProgress:
             row["total"] += 1
             self.pending.setdefault(key, [])
 
+    def log(self, action, provider=None, **details):
+        """过程记录仅含结构化的业务字段，不保存请求体、URL、令牌或上游报错正文。"""
+        if self.item is None:
+            return
+        history = self.row.setdefault("messages", [])
+        history.append(
+            dict(
+                at=datetime.now(ZONE).isoformat(timespec="seconds"),
+                action=action,
+                provider=provider,
+                **details,
+            )
+        )
+        del history[:-10]
+
+    def request(self, provider, params):
+        """白名单过滤业务参数，限制多股代码长度。"""
+        safe = {
+            k: str(params[k])[:96]
+            for k in (
+                "symbol",
+                "ts_code",
+                "trade_date",
+                "start_date",
+                "end_date",
+                "beg",
+                "end",
+                "exchange",
+                "secid",
+            )
+            if params.get(k)
+        }
+        if not safe and self.item:
+            safe["symbol"] = self.item["symbol"][:96]
+        self.log("请求", provider, params=safe)
+
     def restore(self, rows):
         """按指标内部序号复用完成区间，执行形状变化时退回实收查缺。"""
         if not rows:
@@ -58,7 +97,9 @@ class DatasetProgress:
                     skip_reasons={"resumed": len(positions[key])},
                     completed_spans=spans,
                 )
-        self.carried = {i for i, k in enumerate(self.keys) if self.offsets[i] in positions[k]}
+        self.carried = {
+            i for i, k in enumerate(self.keys) if self.offsets[i] in positions[k]
+        }
 
     def _completed(self, row):
         """把本轮顺序提交的区间与续跑前已完成区间合并，失败位置留空。"""
@@ -85,6 +126,14 @@ class DatasetProgress:
         if self.item is None:
             return
         item, row = self.item, self.row
+        if item.get("error") or (item.get("attempts") and not item.get("skipped")):
+            self.log(
+                "更新失败" if item.get("error") else "处理完成",
+                (item.get("attempts") or [{}])[-1].get("provider"),
+                params={"symbol": item["symbol"][:96]},
+                received=item.get("received", 0),
+                written=item.get("written", 0),
+            )
         self.item = None
         row["written"] += item.get("written") or 0
         row["seconds"] += monotonic() - self.started
@@ -145,8 +194,10 @@ class DatasetProgress:
         if not daily or "daily_covered" not in daily:
             return progress
         done = sum(
-            max(r["success"] + r["skipped"] + r["failed"],
-                r.get("daily_covered", 0) + r.get("daily_filled", 0))
+            max(
+                r["success"] + r["skipped"] + r["failed"],
+                r.get("daily_covered", 0) + r.get("daily_filled", 0),
+            )
             for r in self.rows.values()
         )
         return max(progress, min(95, 10 + done * 85 // len(self.keys)))
@@ -164,18 +215,32 @@ class DatasetProgress:
             data["completed_spans"] = self._completed(row)
             if self.item is not None and self.row is row:
                 attempts = self.item.get("attempts", [])
-                fallback = any(a.get("error") and a.get("provider") != vendor for a in attempts)
+                fallback = any(
+                    a.get("error") and a.get("provider") != vendor for a in attempts
+                )
                 # 只上报实际经过的步骤，短步骤可能在两次心跳之间完成。
                 retries = self.item.get("retries", 0)
                 step = (
-                    "write" if self.writing else
-                    "calculate" if vendor == "local" else
-                    "read" if vendor == "csv" else
-                    "fallback" if vendor and fallback else
-                    "retry" if vendor and retries else
-                    "fetch" if vendor else "check"
+                    "write"
+                    if self.writing
+                    else "calculate"
+                    if vendor == "local"
+                    else "read"
+                    if vendor == "csv"
+                    else "fallback"
+                    if vendor and fallback
+                    else "retry"
+                    if vendor and retries
+                    else "fetch"
+                    if vendor
+                    else "check"
                 )
-                data.update(current=self.item["symbol"], provider=vendor, step=step, retries=retries)
+                data.update(
+                    current=self.item["symbol"],
+                    provider=vendor,
+                    step=step,
+                    retries=retries,
+                )
                 data["seconds"] += now - self.started
             data["seconds"] = round(data["seconds"], 2)
             result.append(data)

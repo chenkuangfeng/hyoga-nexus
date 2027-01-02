@@ -8,6 +8,7 @@ from .feeds_ext import CORE_INDICES
 
 APIS = {
     "日线": "daily",
+    "资金分档": "moneyflow",
     "证券": "stock_basic",
     "日历": "trade_cal",
     "估值": "daily_basic",
@@ -17,7 +18,7 @@ APIS = {
 }
 MARKETS = {ds: "SH SZ" if ds in {"日历", "指数"} else "SH SZ BJ" for ds in APIS}
 MARKETS["日线"] += " HK"
-BULK = {"日线", "估值", "复权因子"}
+BULK = {"资金分档", "日线", "估值", "复权因子"}
 PROVIDER = "tushare_pro"
 
 
@@ -40,6 +41,7 @@ def interface(dataset, market):
 
 
 FIELDS = {
+    "资金分档": "ts_code,trade_date,buy_sm_amount,sell_sm_amount,buy_md_amount,sell_md_amount,buy_lg_amount,sell_lg_amount,buy_elg_amount,sell_elg_amount",
     "日线": "ts_code,trade_date,open,high,low,close,vol,amount",
     "证券": "ts_code,symbol,name,market,exchange,list_date,list_status",
     "日历": "exchange,cal_date,is_open,pretrade_date",
@@ -120,6 +122,26 @@ def _stock(ds, symbol, row, end):
             "filing_date": _day(row["ann_date"]),
         }
     base = {"security_id": symbol, "trade_date": _day(row["trade_date"])}
+    if ds == "资金分档":
+        # 主力只合并大单和超大单。net_mf_amount 不是这两档的和，不能替代。
+        amounts = {}
+        for key, label in (
+            ("sm", "小单"),
+            ("md", "中单"),
+            ("lg", "大单"),
+            ("elg", "超大单"),
+        ):
+            value = Decimal(str(row[f"buy_{key}_amount"])) - Decimal(
+                str(row[f"sell_{key}_amount"])
+            )
+            if not value.is_finite():
+                raise ValueError("invalid_response")
+            amounts[label] = value * 10000
+        amounts["主力"] = amounts["大单"] + amounts["超大单"]
+        return [
+            dict(**base, bucket=k, net=str(v), rule="Tushare 主动买卖按成交额分档")
+            for k, v in amounts.items()
+        ]
     if ds == "估值":
         return dict(
             **base,
@@ -155,8 +177,10 @@ def _stock(ds, symbol, row, end):
 
 def daily_range(call, token, symbols, start, end):
     """一次读取多只 A 股日线。整批验证后返回按日期分组的行情，缺行交给原补缺流程。"""
-    if not symbols or start > end or any(
-        not re.fullmatch(r"(SH|SZ|BJ)\.[0-9]{6}", s) for s in symbols
+    if (
+        not symbols
+        or start > end
+        or any(not re.fullmatch(r"(SH|SZ|BJ)\.[0-9]{6}", s) for s in symbols)
     ):
         raise ValueError("identity")
     params = {
@@ -221,8 +245,10 @@ def extract(call, ds, market, symbols, start, end, cache):
                 code = row["symbol"]
                 suffix = row["ts_code"][-2:]
                 if (
-                    suffix not in EXCHANGES or row["exchange"] != EXCHANGES[suffix]
-                    or row["ts_code"] != f"{code}.{suffix}" or row["list_status"] != "L"
+                    suffix not in EXCHANGES
+                    or row["exchange"] != EXCHANGES[suffix]
+                    or row["ts_code"] != f"{code}.{suffix}"
+                    or row["list_status"] != "L"
                     or row["ts_code"] in rows
                 ):
                     raise ValueError("identity")
@@ -330,7 +356,11 @@ def extract(call, ds, market, symbols, start, end, cache):
                             "amount": _scaled(row["amount"], 1000),
                         }
                     else:
-                        yield _stock(ds, symbol, row, end)
+                        projected = _stock(ds, symbol, row, end)
+                        if ds == "资金分档":
+                            yield from projected
+                        else:
+                            yield projected
                 if ds == "指数" and not seen:
                     raise ValueError("incomplete")
         first = last + timedelta(days=1)

@@ -27,6 +27,10 @@ function datasetRows(rows?: DatasetProgress[] | null): DatasetProgress[] {
       current.days_done = row.days_done;
       current.days_total = row.days_total;
     }
+    current.messages = [
+      ...(current.messages ?? []),
+      ...(row.messages ?? []),
+    ].slice(-10);
     current.unit = "项";
     current.total += row.total;
     if (current.written != null || row.written != null)
@@ -103,16 +107,31 @@ function legacyMetrics(job: Job) {
 export function useLogRows(jobs: Job[]) {
   const active = jobs.filter((j) => ["queued", "running"].includes(j.state));
   const snapshots = useQueries({
-    queries: active.map((j) => progressOptions(j.id, false)),
+    queries: active.map((j) => progressOptions(j.id, true)),
   });
   const live = new Map(active.map((j, i) => [j.id, snapshots[i].data]));
   return jobs.flatMap((source) => {
     const update = live.get(source.id);
-    const job = update ? { ...source, state: update.state } : source;
+    const job = update
+      ? { ...source, state: update.state, progress: update.progress }
+      : source;
     const progress = update?.dataset_progress ?? job.dataset_progress;
     const metrics = progress?.length
       ? datasetRows(progress)
       : legacyMetrics(job);
+    if (!metrics.length && job.datasets?.length)
+      for (const dataset of job.datasets)
+        metrics.push({
+          dataset,
+          phase: null,
+          unit: "项",
+          total: 0,
+          success: 0,
+          skipped: 0,
+          failed: 0,
+          seconds: 0,
+          issues: [],
+        });
     // 单任务轮询返回全部指标，仍须沿用列表接口给出的计划范围。
     const visible =
       job.dataset_plans && job.plan_codes?.length === 1

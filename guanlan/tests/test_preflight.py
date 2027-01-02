@@ -78,14 +78,13 @@ def test_missing_daily(cfg, monkeypatch):
 
 
 def test_cursor_gaps(cfg):
-    """首尾相同但内部缺一天必须继续采集。"""
+    """股票仅看新跟踪表的两个边界，旧水位不参与新计划判断。"""
+    from guanlan import stock_tracking
+
     with cfg.db() as db:
         for day in (DAY - timedelta(days=2), DAY):
-            engine._advance_cursors(
-                db, "利润表", "SH", ["SH.600001", "SH.600002"], day, day
-            )
-        middle = DAY - timedelta(days=1)
-        engine._advance_cursors(db, "利润表", "SH", ["SH.600001"], middle, middle)
+            stock_tracking.record(db, "利润表", "csv", [("SH.600001", day)])
+        engine._advance_cursors(db, "利润表", "SH", ["SH.600002"], DAY-timedelta(days=2), DAY)
     parts = [("利润表", "SH", [s], s) for s in ("SH.600001", "SH.600002")]
     check = preflight.Preflight(parts, {})
     assert [

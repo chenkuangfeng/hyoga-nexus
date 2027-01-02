@@ -98,10 +98,15 @@ def apply_parts(db, code, data):
         if incoming and not set(incoming.datasets) <= set(allowed[owner]):
             raise ValueError("invalid_input")
         if db.execute(
-            "SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')",
-            (owner,),
+            """SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')
+               AND (NOT payload ? 'unit_dataset' OR payload->>'plan_code'=%s)""",
+            (owner, code),
         ).fetchone():
             raise HTTPException(409, "busy_or_empty")
+        other_active = db.execute(
+            """SELECT payload FROM job WHERE schedule_code=%s AND state IN ('queued','running')
+               AND payload ? 'unit_dataset'""", (owner,),
+        ).fetchall()
         if not incoming and not keep:
             db.execute(
                 """UPDATE schedule_task SET enabled=false,next_run_at=NULL,
@@ -148,6 +153,11 @@ def apply_parts(db, code, data):
             db, owner, collection=incoming, requests_per_minute=data.rate
         )
 
+        if other_active:
+            current = db.execute("SELECT schedule_config FROM schedule_task WHERE code=%s", (owner,)).fetchone()["schedule_config"]
+            if any(not engine.authorized(current, j["payload"]) for j in other_active):
+                raise HTTPException(409, "scope_changed")
+
 
 def selected(db, code):
     """以当前授权为上界；空数据集不会形成全量请求。"""
@@ -186,8 +196,8 @@ def dispatch(
         }
     token = f"plan:{code}:{key}"
     previous = db.execute(
-        "SELECT id FROM job WHERE payload->>'plan_code'=%s AND request_key=ANY(%s) ORDER BY id",
-        (code, [token + ":" + o for o in parts]),
+        """SELECT id FROM job WHERE payload->>'plan_code'=%s
+        AND regexp_replace(request_key, ':[^:]+$', '')=%s ORDER BY id""", (code, token),
     ).fetchall()
     if previous:
         return [r["id"] for r in previous]
@@ -202,20 +212,28 @@ def dispatch(
         "SELECT code FROM schedule_task WHERE code=ANY(%s) ORDER BY code FOR UPDATE",
         (list(parts),),
     ).fetchall()
-    if db.execute(
-        """SELECT 1 FROM job WHERE schedule_code=ANY(%s)
-        AND state IN ('queued','running')""",
-        (list(parts),),
-    ).fetchone():
-        return None
+    for owner, datasets in parts.items():
+        if db.execute(
+            """SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')
+            AND (NOT payload ? 'unit_dataset' OR payload->>'unit_dataset'=ANY(%s))""",
+            (owner, datasets),
+        ).fetchone():
+            return None
     ids = []
     directory_job = None
-    for o in sorted(
-        parts, key=lambda o: (
-            0 if "日线" in parts[o] else 1 if o in ("flows", "reference") else 2, o
-        )
-    ):
-        old = previous_jobs.get(o)
+    units = [(owner, [ds], None) for owner, group in parts.items() for ds in group]
+    if previous_jobs:
+        units = [(r["schedule_code"], r["payload"]["selection"]["datasets"], r)
+                 for r in previous_jobs.values()]
+    # 依赖任务先入队；同批的独立指标可由不同 Worker 领取。
+    def priority(unit):
+        owner, group, _ = unit
+        for rank, ds in enumerate(("同花顺板块目录", "交易状态", "日线")):
+            if ds in group:
+                return rank
+        return 3 if owner in ("reference", "flows") else 4
+
+    for i, (o, group, old) in enumerate(sorted(units, key=priority)):
         mode = None if initialize else "history"
         if old:
             mode = old["payload"].get("operation")
@@ -224,10 +242,10 @@ def dispatch(
         job = engine.enqueue(
             db,
             o,
-            token + ":" + o,
+            token + ":" + o + "-" + str(i),
             "manual" if manual else "scheduled",
             now=now,
-            only=parts[o],
+            only=group,
             plan_code=code,
             initialize=(
                 old["payload"].get("initialize", False)
@@ -243,7 +261,7 @@ def dispatch(
             if not job:
                 raise HTTPException(409, "scope_changed")
             modes.restore(db, job, old)
-        if o == "reference" and "同花顺板块目录" in parts[o]:
+        if o == "reference" and "同花顺板块目录" in group:
             directory_job = job
         if job:
             ids.append(job)
@@ -383,7 +401,7 @@ def recent_jobs(db, code=None, days=7):
         args.append(days)
     rows = db.execute(
         """WITH matched AS (
-        SELECT id, max(id) OVER (PARTITION BY CASE WHEN payload->>'plan_code' IS NOT NULL
+        SELECT id, max(id) OVER (PARTITION BY CASE WHEN payload ? 'selected_batch' THEN (payload->>'selected_batch')||':'||(payload->'stock_plans'->>0) WHEN payload->>'plan_code' IS NOT NULL
             AND request_key LIKE 'plan:%%' THEN regexp_replace(request_key, ':[^:]+$', '')
             ELSE id::text END) AS batch_id FROM job"""
         + where
@@ -392,7 +410,7 @@ def recent_jobs(db, code=None, days=7):
         payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
         state,generation,progress,dataset_progress,result,error,
         payload->'stock_plans' AS stock_plans,payload->'stock_policies' AS stock_policies,
-        payload->>'plan_code' AS plan_code,payload->'selection'->'datasets' AS datasets
+        payload->>'plan_code' AS plan_code,payload->>'unit_dataset' AS unit_dataset, payload->>'selected_origin' AS selected_origin,payload->'selection'->'datasets' AS datasets
         FROM job JOIN recent USING(id) WHERE pos<=30 ORDER BY id DESC""",
         args,
     ).fetchall()
@@ -400,6 +418,7 @@ def recent_jobs(db, code=None, days=7):
         owner = row["schedule_code"]
         plan = row.pop("plan_code")
         datasets = row.pop("datasets") or []
+        row["datasets"] = datasets
         stock = row.pop("stock_plans")
         policies = row.pop("stock_policies") or {}
         if stock:
@@ -582,6 +601,7 @@ def register(app, authenticated, days=7):
     def run(
         code: str,
         initialize: bool = False,
+        dataset: str | None = None,
         operation: modes.Operation | None = None,
         idempotency_key: str = Header(min_length=1, max_length=100),
         db=authenticated,
@@ -590,6 +610,10 @@ def register(app, authenticated, days=7):
             "SELECT 1 FROM collection_plan WHERE code=%s FOR UPDATE", (code,)
         ).fetchone():
             raise HTTPException(404, "not_found")
+        if dataset is not None and (operation or initialize or not any(
+            dataset in group for group in selected(db, code).values()
+        )):
+            raise HTTPException(422, "invalid_input")
         if operation and initialize:
             raise HTTPException(422, "invalid_input")
         ids = dispatch(
@@ -599,6 +623,7 @@ def register(app, authenticated, days=7):
             datetime.now(ZONE),
             manual=True,
             initialize=initialize,
+            special=[dataset] if dataset else None,
             operation=operation,
         )
         if not ids:

@@ -196,7 +196,7 @@ def extract(q, call):
             yield from records
 
 
-def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=None, cutoff_only=None):
+def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=None, cutoff_only=None, tracked=False):
     """批查完整覆盖的证券，并将仅缺截止日的证券加入 cutoff_only。"""
     market = symbols[0][:2]
     trading = {
@@ -211,6 +211,20 @@ def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=
         trading.update(day for day, opened in calendar.items() if opened and start <= day <= end)
     if not trading:
         return set(symbols)
+    if tracked:
+        from .. import stock_tracking
+        limits = stock_tracking.bounds(db,ds,symbols)
+        covered = set()
+        for r in db.execute("SELECT symbol,list_date FROM a_share WHERE symbol=ANY(%s)",(symbols,)):
+            sym = r["symbol"]
+            lo = max(start,r["list_date"] or start)
+            span = limits.get(sym)
+            missing = {d for d in trading if d>=lo and (not span or d>span[1] or (not incremental and d<span[0]))}
+            if not missing:
+                covered.add(sym)
+            elif cutoff_only is not None and missing == {end}:
+                cutoff_only.add(sym)
+        return covered
     table = table_name(ds)
     column = "day" if ds == "日线" else "business_date"
     condition = " AND adjust='none'" if ds == "日线" else ""

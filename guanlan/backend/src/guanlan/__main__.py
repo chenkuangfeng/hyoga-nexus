@@ -53,16 +53,17 @@ def main() -> None:
 
         for role in (("quality","selection") if cmd=="scheduler" else ("quant",)):
             Thread(target=quality_loop, args=(cfg,role), daemon=True).start()
-    if cmd in ("worker", "scheduler"):
+        if cmd == "worker":
+            for _ in range(cfg.worker_concurrency - 1):
+                Thread(target=quality_loop, args=(cfg, "worker"), daemon=True).start()
+            quality_loop(cfg, "worker")
+            return
+    if cmd == "scheduler":
         while True:
-            if cmd == "worker":
-                if not jobs.run_one(cfg):
-                    time.sleep(1)
-            else:
-                with cfg.db() as db:
-                    jobs.schedule(db)
-                jobs.score_after_close(cfg)
-                time.sleep(60)
+            with cfg.db() as db:
+                jobs.schedule(db)
+            jobs.score_after_close(cfg)
+            time.sleep(60)
     with cfg.db() as db:
         if cmd == "init":
             password = getpass("设置工作台密码（12～256 字符）：")

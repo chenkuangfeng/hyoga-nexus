@@ -3,12 +3,12 @@ import { test, expect, type Page } from "@playwright/test";
 /** 核对行情列顺序、股票代码位置和行内操作。 */
 async function expectWatchlistLayout(page: Page) {
   await expect(page.getByRole("columnheader")).toHaveText([
-    "股票", "评分", "最新价格", "涨幅", "成交量", "成交额", "量比", "换手",
+    "", "股票", "评分", "最新价格", "涨幅", "成交量", "成交额", "量比", "换手",
     "总市值", "流通市值", "市盈率", "市净率", "营收", "净利润",
     "行业板块", "概念板块", "操作",
   ]);
   const row = page.getByRole("row").filter({ hasText: "腾讯控股" });
-  const stock = row.getByRole("cell").first();
+  const stock = row.getByRole("cell").nth(1);
   await expect(stock).toContainText("HK.00700");
   await expect(stock).toHaveCSS("white-space", "nowrap");
   await expect(row.getByRole("button", { name: /总览|同步数据/ })).toHaveCount(0);
@@ -81,7 +81,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
 });
 
 test("工作台自选分组、个股总览与去范围计划任务回归", ({ page }) => workspaceScenario(page));
-test("任务中心和历史日志平铺指标", ({ page }) => workspaceScenario(page, true));
+test("任务中心和历史日志按计划展开数据集", ({ page }) => workspaceScenario(page, true));
 
 /** 复用同一套来源和任务模拟数据，日志回归独立于工作台菜单状态。 */
 test("个股总览与研究抽屉回归", ({page})=>workspaceScenario(page,false,true));
@@ -820,6 +820,8 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     await page.goto(previewUrl! + "/#/tasks");
     await expect(page.getByText("最近执行日志")).toBeVisible();
     await expect(page.getByText("收盘行情",{exact:true}).first()).toBeVisible();
+    await expect(page.getByRole("button",{name:"日线",exact:true})).toHaveCount(0);
+    await page.locator('tr[data-row-key="101"] .ant-table-row-expand-icon').click();
     for (const metric of ["日线", "复权因子", "分钟"]) {
       await expect(page.getByRole("cell", {name: metric, exact: true})).toHaveCount(1);
     }
@@ -828,35 +830,37 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     await expect(dailyData.getByText("2 条", {exact:true})).toBeVisible();
     await expect(dailyData.getByText("SH.600001", {exact:true})).toBeVisible();
     await expect(dailyData.getByText("SH.600002", {exact:true})).toBeVisible();
-    await dailyData.getByRole("button", {name:"关闭"}).click();
-    await expect(page.getByText("执行 #101", {exact:true})).toHaveCount(1);
-    await expect(page.getByText("执行 #100", {exact:true})).toHaveCount(0);
-    await expect(page.getByRole("cell", {name:"同花顺行业日线",exact:true})).toBeVisible();
+    await dailyData.getByRole("button", {name:/关闭|Close/}).click();
+    await expect(page.getByText("#101", {exact:true})).toHaveCount(1);
+    await expect(page.getByText("#100", {exact:true})).toHaveCount(0);
+    await expect(page.getByRole("cell", {name:"行业日线",exact:true})).toBeVisible();
     await expect(page.getByRole("cell", {name:"股本",exact:true})).toHaveCount(0);
-    await page.getByText("执行 #99", {exact:true}).click();
-    const capitalRow = page.getByRole("row").filter({hasText: "股本"});
+    await page.locator('tr[data-row-key="99"] .ant-table-row-expand-icon').click();
+    const capitalRow = page.getByRole("button",{name:"股本",exact:true}).locator("xpath=ancestor::tr[1]");
     await expect(capitalRow).toContainText("基础数据");
     await expect(capitalRow).not.toContainText("finance");
-    await expect(page.getByRole("row").filter({hasText: "利润表"})).not.toContainText("基础数据");
-    await expect(page.locator(".ant-table-row-expand-icon")).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"利润表",exact:true}).locator("xpath=ancestor::tr[1]")).not.toContainText("基础数据");
+
     await page.goto(previewUrl! + "/#/jobs");
     const pricesRow = page.locator('tr[data-row-key="close"]');
     await pricesRow.getByRole("button",{name:"历史日志"}).click();
     await expect(page.getByText("历史执行日志 · 收盘行情")).toBeVisible();
     const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
-    await expect(priceLogs.getByRole("cell", {name:"日线", exact:true})).toHaveCount(1);
+    await expect(priceLogs.getByRole("button",{name:"日线",exact:true})).toHaveCount(0);
+    await priceLogs.locator('tr[data-row-key="101"] .ant-table-row-expand-icon').click();
+    await priceLogs.getByRole("button",{name:"日线",exact:true}).locator("xpath=ancestor::tr[1]").locator(".ant-table-row-expand-icon").click();
     await expect(priceLogs.getByText(/网络异常 × 1/)).toBeVisible();
     await expect(priceLogs.getByTitle("已有覆盖 1")).toBeVisible();
-    await expect(priceLogs.getByRole("cell", {name:"同花顺行业日线",exact:true})).toBeVisible();
+    await expect(priceLogs.getByRole("cell", {name:"行业日线",exact:true})).toBeVisible();
     const oldMetric = priceLogs.getByRole("cell", {name:"指数", exact:true});
     await expect(oldMetric).toHaveCount(0);
-    const older = priceLogs.getByText("执行 #98", {exact:true});
+    const older = priceLogs.locator('tr[data-row-key="98"] .ant-table-row-expand-icon');
     await older.click();
     await expect(oldMetric).toBeVisible();
     await expect(priceLogs.getByRole("cell", {name:"日线",exact:true})).toBeVisible();
     await older.click();
     await expect(oldMetric).toBeHidden();
-    await expect(priceLogs.locator(".ant-table-row-expand-icon")).toHaveCount(0);
+
     await page.setViewportSize({width: 1800, height: 900});
     await expect.poll(async () => (await priceLogs.boundingBox())?.width).toBe(1600);
     await priceLogs.getByText("异常", {exact:true}).click();
@@ -864,28 +868,29 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
     await priceLogs.getByRole("button", {name:"复权因子", exact:true}).click();
     const emptyData = page.getByRole("dialog", {name:"复权因子 · 全部本地数据"});
     await expect(emptyData.getByText("当前条件没有已入库的记录")).toBeVisible();
-    await emptyData.getByRole("button", {name:"关闭"}).click();
+    await emptyData.getByRole("button", {name:/关闭|Close/}).click();
     await expect(priceLogs.getByRole("radio", {name:"异常"})).toBeChecked();
-    await priceLogs.getByRole("row").filter({hasText:"复权因子"}).getByRole("button", {name:"重试失败"}).click();
+    await priceLogs.getByRole("button",{name:"复权因子",exact:true}).locator("xpath=ancestor::tr[1]").getByRole("button", {name:"重试失败"}).click();
     await expect.poll(() => retryMetric).toBe("复权因子");
     await page.setViewportSize({width:390,height:844});
     await expect.poll(async () => (await priceLogs.boundingBox())?.width).toBe(390);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.setViewportSize({width: 1500, height: 900});
-    await priceLogs.getByRole("button", {name:"关闭"}).click();
+    await priceLogs.getByRole("button", {name:/关闭|Close/}).click();
     const rtRow = page.locator('tr[data-row-key="live"]');
     await rtRow.getByRole("button", { name: "立即执行" }).click();
     await expect(rtRow).toContainText("运行中");
     await rtRow.getByRole("button", { name: "历史日志" }).click();
     const history = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
-    await expect(history.getByRole("cell", {name:"实时行情", exact:true})).toBeVisible();
-    await expect(history.getByRole("row").filter({hasText:"交易状态"})).toContainText("42");
+    await history.locator(".ant-table-row-expand-icon").first().click();
+    await history.getByRole("button",{name:"实时行情",exact:true}).locator("xpath=ancestor::tr[1]").locator(".ant-table-row-expand-icon").click();
+    await expect(history.getByRole("button",{name:"交易状态",exact:true}).locator("xpath=ancestor::tr[1]")).toContainText("42");
     await expect(history.getByText(/写入数据.*本批 32\/4301 只.*已写入 448 条/)).toBeVisible();
     await expect(history.getByText("14 / 1211 交易日")).toBeVisible();
     await expect(history.getByText(/请求重试 × 2/)).toBeVisible();
     await expect(history.getByText(/获取数据.*SH.600519/)).toBeVisible();
     await expect(history.getByText("1 / 3 批")).toBeVisible();
-    await expect(history.locator('[role="progressbar"], .ant-table-row-expand-icon')).toHaveCount(0);
+
     await expect(history.getByText(/全市场行情|板块数据|指标进度|采集明细|利润表/)).toHaveCount(0);
     const historyStart = progressReads;
     await expect.poll(() => progressReads, { timeout: 8000 }).toBeGreaterThan(historyStart + 1);

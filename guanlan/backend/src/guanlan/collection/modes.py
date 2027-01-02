@@ -49,18 +49,20 @@ def scope(db, code, parts, op):
             raise HTTPException(422, "invalid_input")
         rows = db.execute(
             """WITH latest AS (
-                SELECT left(request_key,-length(schedule_code)-1) AS batch FROM job
+                SELECT regexp_replace(request_key, ':[^:]+$', '') AS batch FROM job
                 WHERE payload->>'plan_code'=%s ORDER BY id DESC LIMIT 1)
             SELECT j.id,j.schedule_code,j.payload,j.completed_units,j.trigger_type
             FROM job j,latest WHERE j.payload->>'plan_code'=%s
-            AND j.request_key=latest.batch||':'||j.schedule_code
+            AND regexp_replace(j.request_key, ':[^:]+$', '')=latest.batch
             AND (j.state='cancelled' OR j.error='lease_exhausted')""",
             (code, code),
         ).fetchall()
-        previous = {r["schedule_code"]: r for r in rows}
+        previous = {r["id"]: r for r in rows}
         if not previous:
             raise HTTPException(409, "no_checkpoint")
-        parts = {k: r["payload"]["selection"]["datasets"] for k, r in previous.items()}
+        parts = {}
+        for r in rows:
+            parts.setdefault(r["schedule_code"], []).extend(r["payload"]["selection"]["datasets"])
         if any(d not in allowed for group in parts.values() for d in group):
             raise HTTPException(409, "scope_changed")
     elif op.mode == "history":
@@ -144,8 +146,9 @@ def interrupted(db, code, payload):
     old = db.execute(
         """SELECT id,payload,state,error,completed_units,dataset_progress FROM job
            WHERE schedule_code=%s AND payload->>'plan_code' IS NOT DISTINCT FROM %s::text
+           AND payload->>'unit_dataset' IS NOT DISTINCT FROM %s::text
            ORDER BY id DESC LIMIT 1""",
-        (code, payload.get("plan_code")),
+        (code, payload.get("plan_code"), payload.get("unit_dataset")),
     ).fetchone()
     if not old or (old["state"] != "cancelled" and old["error"] != "lease_exhausted"):
         return None, 0

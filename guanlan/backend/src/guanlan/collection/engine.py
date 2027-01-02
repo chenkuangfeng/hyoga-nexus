@@ -14,7 +14,7 @@ import httpx
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from .. import sync
+from .. import stock_tracking, sync
 from ..market.pacing import SourceError, cooldown, reserve
 from ..market.repository import record_request
 from ..market.routing import retry_seconds
@@ -38,6 +38,7 @@ from . import (
     recovery,
     reliability,
     status_history,
+    stock_dates,
     tushare,
     universe,
 )
@@ -214,6 +215,8 @@ def enqueue(
         payload.update(operation=operation, revisions=revisions or {}, force=operation == "force")
     if plan_code:
         payload["plan_code"]=plan_code
+        if len(selection["datasets"]) == 1:
+            payload["unit_dataset"] = selection["datasets"][0]
     if selection.get("rules"):
         payload["resolved"] = [t for t in targets if not fill or t[0] == fill]
     if code == "quotes":
@@ -224,10 +227,7 @@ def enqueue(
         payload["unified_window"] = True
         if "日线" in selection["datasets"] and len(watch_symbols) >= daily_history.MINIMUM:
             # 冻结优先级，防止实收变化导致恢复时错过未执行的证券。
-            present = {r["symbol"] for r in db.execute(
-                "SELECT DISTINCT symbol FROM parquet_file WHERE dataset='daily_bar' AND symbol=ANY(%s)",
-                (watch_symbols,),
-            )}
+            present = stock_tracking.bounds(db, "日线", watch_symbols)
             payload["daily_first"] = [s for s in watch_symbols if s not in present]
         payload["end"] = payload["daily_end"]
         if "交易状态" in selection["datasets"] and not initialize and trigger == "manual":
@@ -299,6 +299,14 @@ def enqueue(
             if not member:
                 return None
             payload["repair"]["added_at"] = member["added_at"].isoformat()
+    # schedule_task 已加行锁，旧整组任务与新数据集任务不能交叠。
+    if db.execute(
+        """SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')
+           AND request_key<>%s AND (%s::text IS NULL OR NOT payload ? 'unit_dataset'
+           OR payload->>'unit_dataset'=%s)""",
+        (code, key, payload.get("unit_dataset"), payload.get("unit_dataset")),
+    ).fetchone():
+        return None
     initial, percent = modes.interrupted(db, code, payload)
     job = db.execute(
         """INSERT INTO job(kind,schedule_code,request_key,payload,trigger_type,dataset_progress,progress)
@@ -560,11 +568,45 @@ def enqueue_stock(
     return {"job_id": job["id"], "reused": False}
 
 
+def authorized(config, payload):
+    """共享执行器按冻结数据集核对等效配置，其他计划的选择不影响当前任务。"""
+    current = config.get("collection") or {}
+    original = payload.get("authorization", payload["selection"])
+    ds = payload.get("unit_dataset")
+    if not ds or current == original:
+        return current == original
+
+    from .catalog import Rule, Selection
+
+    def scope(selection):
+        selection = Selection.model_validate(selection).model_dump()
+        rule = Rule.model_validate(selection.get("rules", {}).get(ds, {})).model_dump()
+        return (
+            ds in selection.get("datasets", []),
+            rule.get("source") or selection.get("source"),
+            rule.get("years") or selection.get("years"),
+            {k: v for k, v in rule.items() if k not in ("source", "years")},
+            ds in selection.get("all_boards", []),
+            {k: v for k, v in selection.items() if k not in
+             ("source", "years", "datasets", "rules", "all_boards", "targets")},
+            selection.get("targets", {}).get(universe.THS_KINDS.get(ds,ds)),
+        )
+    return scope(current) == scope(original)
+
+
 def guard(db, task, progress):
     """持有计划共享锁到本次事务结束，缩小范围或调整来源时终止旧快照。"""
     payload = task["payload"]
     if task.get("vendor") and not sources.allowed(db, task["vendor"], task.get("dataset")):
         raise Stopped
+    if payload.get("selected_members"):
+        from .selected_stocks import members as current_members
+
+        frozen = payload["selected_members"]
+        if (current_members(db, payload["selected_origin"], list(frozen)) != frozen
+                or not sync.heartbeat(db, task, progress)):
+            raise Stopped
+        return
     if members := payload.get("recovery_members"):
         batch = task.get("recovery_batch", list(members))
         if payload.get("resolved"):
@@ -621,8 +663,9 @@ def guard(db, task, progress):
     ).fetchone():
         raise Stopped
     if (
-        config.get("collection") != payload.get("authorization",payload["selection"])
-        or config.get("requests_per_minute") != task["payload"]["rate"]
+        not authorized(config, payload)
+        # 数据集任务沿用派发时的速率，其他计划保存的新速率从下次派发生效。
+        or (not payload.get("unit_dataset") and config.get("requests_per_minute") != payload["rate"])
         or not sync.heartbeat(db, task, progress)
     ):
         raise Stopped
@@ -852,6 +895,12 @@ def store(db, task, ds, market, source, rows, *, changes=None):
     if not payload_rows:
         return 0
 
+    if ds != "指数":
+        observations = ((r["_s"], r["_d"]) for r in payload_rows)
+        if tbl in PARQUET_TABLES:
+            db.track_file_rows(ds, source, observations)
+        else:
+            stock_tracking.record(db, ds, source, observations)
     if tbl in PARQUET_TABLES:
         return db.merge(
             tbl,
@@ -1214,7 +1263,7 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring, 
     invalid = set()
     try:
         incoming = (
-            (snapshot_rows[s] for s in wanted if snapshot_rows.get(s))
+            (r for s in wanted if snapshot_rows.get(s) for r in (snapshot_rows[s] if ds == "资金分档" else [snapshot_rows[s]]))
             if snapshot_rows is not None
             else fetcher.extract_data(window, call, cfg.inbox, {"closing_batch": True})
         )
@@ -1270,6 +1319,7 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring, 
                 cursor = "复权因子:tushare_adj_factor" if ds == "复权因子" and source == tushare.PROVIDER else ds
                 _advance_cursors(db, cursor, market, list(valid), end, end)
             guard(db, task, progress)
+        task["dataset_tracker"].log("批量更新成功", source, received=len(batch), written=sum(changes.values()))
         for symbol, rows in valid.items():
             outcomes[symbol] = {
                 "received": len(rows), "written": changes.get(symbol, 0),
@@ -1417,22 +1467,12 @@ def _prepare_status(cfg, task, parts, source, start, end):
                 if preferred == "tencent":
                     done = closing.covered_status(db, symbols, preferred, start, end, True)
                 else:
-                    present = {
-                        r["symbol"]: r["days"]
-                        for r in db.facts(
-                            "security_status",
-                            """SELECT symbol,array_agg(DISTINCT business_date) AS days
-                               FROM security_status WHERE symbol=ANY(?) AND business_date BETWEEN ? AND ?
-                               AND provider='baostock' AND suspended IS NOT NULL GROUP BY symbol""",
-                            (symbols, start, end), symbols=symbols, lo=start, hi=end,
-                        )
-                    }
+                    present = stock_tracking.bounds(db, "交易状态", symbols)
                     done = set()
                     for symbol in symbols:
                         first = listings.get(symbol, start)
                         need = open_mask & (-1 << (first - start).days)
-                        for day in present.get(symbol, ()):
-                            need &= ~(1 << (day - start).days)
+                        need = stock_tracking.trim(need, start, present.get(symbol))
                         if need:
                             masks[symbol] = need
                         else:
@@ -1503,6 +1543,7 @@ def _status_history(cfg, task, progress, masks, start):
         bit = remaining & -remaining
         day = start + timedelta(days=bit.bit_length() - 1)
         wanted = {s for s, mask in masks.items() if mask & bit}
+        tracker.request(source, {"trade_date":day})
         tracker.row.update(
             batch_size=len(wanted),
             status_day=str(day),
@@ -1589,6 +1630,10 @@ def run(cfg, task):
     auth = {}
 
     def call(url, **kwargs):
+        body = kwargs.get("json") or {}
+        params = body.get("params") or kwargs.get("params") or {}
+        if tracker.item is not None:
+            tracker.request(source, params)
         gate(cfg, task, progress, source)
         if url is None:
             return None
@@ -1598,11 +1643,16 @@ def run(cfg, task):
             with cfg.db() as db:
                 cooldown(db, tushare.pace_key(source, task["dataset"], task.get("market")), wait)
             raise ValueError("rate_limited")
-        return response.raise_for_status()
+        response.raise_for_status()
+        if body.get("api_name"):
+            data = response.json().get("data") or {}
+            if isinstance(data, dict) and isinstance(data.get("items"), list):
+                tracker.log("返回", source, received=len(data["items"]))
+        return response
 
     wide = task.get("schedule_code") == "universe"
     quotes = task.get("schedule_code") == "quotes"
-    single = bool(task["payload"].get("stock_symbol"))
+    single = bool(task["payload"].get("stock_symbol") or task["payload"].get("selected_members"))
     mode = task["payload"].get("operation")
     force = (single or mode == "force") and task["payload"].get("force", False)
     checkpoint = max(task["payload"].get("checkpoint", 0), task.get("saved_unit") or 0)
@@ -1794,6 +1844,7 @@ def run(cfg, task):
     history_until = 0
     cutoff_only = set()
     history_covered = set()
+    date_plans = {}
     daily_plan = None
     daily_indices = [i for i,p in enumerate(parts) if p[0]=="日线" and p[3]
                      and (initialize or recurring) and i>=checkpoint and i not in carried]
@@ -1988,6 +2039,37 @@ def run(cfg, task):
                 tracker.row["unknown_listing"] = sum(
                     not task["listing_bounds"].get(s, (None,))[0] for s in watch_symbols
                 )
+            metric_ranges = None
+            if (prefer and mode == "history" and not revision and not force and not retry
+                    and ds in ("资金分档","估值","复权因子") and symbol and task["payload"].get("unit_dataset")):
+                if ds not in date_plans:
+                    source = task["vendor"] = tushare.PROVIDER
+                    try:
+                        date_plans[ds] = stock_dates.collect(
+                            cfg,task,progress,call,[p[3] for j,p in enumerate(parts) if p[0]==ds and p[3]
+                            and j>=index and j not in carried],gap_start,gap_end,guard,fetcher,store)
+                    except Stopped:
+                        return
+                    except ValueError as exc:
+                        if str(exc)!="identity":
+                            raise
+                        item["error"]="identity"
+                        break
+                    finally:
+                        task.pop("vendor",None)
+                if symbol in date_plans[ds]:
+                    mask, count, changed, opened = date_plans[ds][symbol]
+                    if count:
+                        item.update(received=count,written=changed)
+                        item["attempts"].append({"provider":tushare.PROVIDER,"batch":True,"error":None})
+                    if not mask:
+                        if not count:
+                            item["skipped"]="covered"
+                        continue
+                    metric_ranges = daily_history.ranges(mask,gap_start,opened)
+                    bulk = False
+                    batches.pop(index,None)
+                    windowed = False
             if index == fast_start:
                 source = tushare.PROVIDER
                 try:
@@ -2042,7 +2124,7 @@ def run(cfg, task):
                                 guard(db, task, progress)
                                 history_covered = closing.covered_history(
                                     db, ds, members, gap_start, gap_end, incremental=mode == "incremental",
-                                    cutoff_only=cutoff_only,
+                                    cutoff_only=cutoff_only, tracked=True,
                                     calendar=task.get("status_calendars", {}).get(market) if ds == "日线" else None,
                                 )
                         except Stopped:
@@ -2204,7 +2286,7 @@ def run(cfg, task):
                 if "error" in outcome:
                     continue
                 cutoff_stored = bool(outcome.get("received"))
-            if (not windowed or symbol in cutoff_only) and (reason := task["close_skips"].get(symbol)):
+            if metric_ranges is None and (not windowed or symbol in cutoff_only) and (reason := task["close_skips"].get(symbol)):
                 outcomes.pop(symbol, None)
                 item["skipped"] = reason
                 continue
@@ -2245,7 +2327,7 @@ def run(cfg, task):
                           and market in task.get("status_calendars", {})):
                         task["daily_ranges"] = universe.scheduled_gaps(
                             db, ds, symbol, gap_start, gap_end,
-                            calendar=task["status_calendars"][market],
+                            calendar=task["status_calendars"][market], tracked=True,
                         )
                     elif shared:
                         task["daily_ranges"] = (
@@ -2256,7 +2338,7 @@ def run(cfg, task):
                                 gap_start,
                                 gap_end,
                                 single=not wide,
-                                force=force, incremental=mode == "incremental", revision=revision,
+                                force=force, incremental=mode == "incremental", revision=revision, tracked=True,
                             )
                             if mode or recurring
                             or single
@@ -2473,14 +2555,17 @@ def run(cfg, task):
                             ((start, window_end) if force else calendars.missing_window(db, market, source, start, window_end))
                             if ds == "日历" and source != "csv" else None
                         )
-                        cursors = (
-                            {}
-                            if force or source in ("local", "csv")
-                            else _read_cursors(db, cursor_dataset, market, symbols)
-                        )
-
                         missing = {}
-                        if (mode == "history" and cursors and start <= window_end
+                        tracked = (symbols and all(stock_tracking.STOCK.fullmatch(s) for s in symbols)
+                                   and ds not in ("指数", "指数估值") and source not in ("local", "csv")
+                                   and not force and not repair)
+                        if tracked:
+                            cursors = stock_tracking.bounds(db, ds, symbols)
+                        elif force or source in ("local", "csv"):
+                            cursors = {}
+                        else:
+                            cursors = _read_cursors(db, cursor_dataset, market, symbols)
+                        if (not tracked and mode == "history" and cursors and start <= window_end
                                 and strategy_of(ds) in ("watermark_7d", "watermark_3d", "period_upsert")
                                 and ds not in ("日线", "估值", "交易状态", "资金分档")):
                             missing = modes.missing(db, cursor_dataset, market, symbols, start, window_end)
@@ -2494,12 +2579,14 @@ def run(cfg, task):
                             gaps = indicators.chip_ranges(db, symbol, start, window_end)
                         if initialize and ds == "交易状态" and source == "baostock":
                             gaps = status_missing.get(symbol)
-                        if (mode and symbol or recurring or single or (wide and task["payload"].get("fill"))) and (ds in ("估值", "资金分档") or (
+                        if metric_ranges is not None:
+                            gaps = metric_ranges
+                        elif (mode and symbol or recurring or single or (wide and task["payload"].get("fill"))) and (ds in ("估值", "资金分档") or (
                             ds == "交易状态" and source == "baostock"
                         )):
                             gaps = universe.scheduled_gaps(
                                 db, ds, symbol, gap_start, gap_end, single=not wide, force=force,
-                                incremental=mode == "incremental", revision=revision,
+                                incremental=mode == "incremental", revision=revision, tracked=True,
                             )
                             if ds == "交易状态" and gaps and gaps[-1][1] < gap_end:
                                 status_history_only = True
@@ -2641,6 +2728,7 @@ def run(cfg, task):
                     for (win_start, win_end), win_symbols in window_groups.items():
                         cache.pop("confirmed_empty", None)
                         window = fetcher.transform_query(source, ds, market, win_symbols, win_start, win_end)
+                        tracker.request(source, {"symbol": ",".join(win_symbols), "start_date": win_start, "end_date": win_end})
                         if source == "local":
                             with cfg.db() as db:
                                 guard(db, task, progress)
@@ -2703,6 +2791,11 @@ def run(cfg, task):
                             item["failed"] = missing
                     if not batch and not dividends:
                         if all_empty:
+                            if tracked and not latest_only:
+                                with cfg.db() as db:
+                                    guard(db, task, progress)
+                                    for (lo, hi), group in window_groups.items():
+                                        stock_tracking.record(db, ds, source, (), checked={s:(lo,hi) for s in group})
                             item.pop("error", None)
                             item["skipped"] = "covered" if cache.pop("covered", False) else "confirmed_empty"
                             backoff.record(source, ds, None)
@@ -2754,6 +2847,11 @@ def run(cfg, task):
                             and not repair
                         ):
                             for win_start, win_end, win_symbols in completed_windows:
+                                if tracked and ds != "日线" and not latest_only:
+                                    actual = {r["s"] for r in batch if str(win_start) <= str(r["d"]) <= str(win_end)}
+                                    stock_tracking.record(db, ds, source, (), checked={
+                                        s: (win_start, win_end) for s in win_symbols if s in actual
+                                    })
                                 _advance_cursors(
                                     db, cursor_dataset, market, win_symbols, end if latest_only else win_start, win_end
                                 )
@@ -2777,6 +2875,7 @@ def run(cfg, task):
                 finally:
                     tracker.writing = False
                 backoff.record(source, ds, None)
+                tracker.log("更新成功", source, received=len(batch), written=written)
                 item["received"] += len(batch)
                 item["written"] += written
                 if prefer and source == tushare.PROVIDER and ds == "日线" and not repair:

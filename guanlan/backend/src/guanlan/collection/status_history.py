@@ -59,6 +59,7 @@ def commit_rows(cfg, task, progress, pending, outcomes, *, guard, store, ready):
             row["batch_written"] = row.get("batch_written", 0) + sum(changes.values())
             if row["batch_done"] == row["batch_size"]:
                 row["days_done"] += ready
+            tracker.log("批量更新成功","baostock",received=len(rows),written=sum(changes.values()))
             tracker.next_update = 0
             guard(db, task, progress)
 

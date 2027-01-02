@@ -6,10 +6,11 @@ from itertools import groupby
 
 import httpx
 
-from .. import day_coverage
+from .. import day_coverage, stock_tracking
 from ..market.pacing import SourceError, cooldown
 from ..market.providers.bse import history_start
 from . import daily_stage, reliability, tushare
+from .status import suspensions
 
 MINIMUM = 100
 BLOCK = 200
@@ -54,7 +55,9 @@ def bounds(call, token, symbols, listings):
         unknown.difference_update(pending)
 
 
-def masks(db, members, first, end, listings, calendars):
+def masks(
+    db, members, first, end, listings, calendars, *, boundary_only=False, dataset="日线"
+):
     """只使用已确认交易日。整段没有可用日历的市场留给原逐股分支。"""
     needs = {}
     for symbol in members:
@@ -75,7 +78,35 @@ def masks(db, members, first, end, listings, calendars):
         )
     if not needs:
         return {}
-    day_coverage.subtract(db, needs, first, end)
+    if not boundary_only:
+        day_coverage.subtract(db, needs, first, end)
+        return needs
+    cursors = stock_tracking.bounds(db, dataset, needs)
+    for symbol, mask in needs.items():
+        needs[symbol] = stock_tracking.trim(mask, first, cursors.get(symbol))
+    pending = [s for s, m in needs.items() if m]
+    before = {s: needs[s] for s in pending}
+    if pending:
+        low = min((m & -m).bit_length() - 1 for m in before.values())
+        high = max(m.bit_length() - 1 for m in before.values())
+        for symbol, day in suspensions(
+            db, pending, first + timedelta(days=low), first + timedelta(days=high)
+        ):
+            needs[symbol] &= ~(1 << (day - first).days)
+        stock_tracking.record(
+            db,
+            dataset,
+            "security_status",
+            (),
+            checked={
+                s: (
+                    first + timedelta(days=(m & -m).bit_length() - 1),
+                    first + timedelta(days=m.bit_length() - 1),
+                )
+                for s, m in before.items()
+                if not needs[s]
+            },
+        )
     return needs
 
 
@@ -149,7 +180,15 @@ def prepare(
         row["checking"] = i
         with cfg.db() as db:
             guard(db, task, progress)
-            block = masks(db, members[i : i + BLOCK], first, end, listings, calendars)
+            block = masks(
+                db,
+                members[i : i + BLOCK],
+                first,
+                end,
+                listings,
+                calendars,
+                boundary_only=True,
+            )
         for symbol in block.keys() & task.get("close_skips", {}).keys():
             block[symbol] &= ~(1 << (end - first).days)
         needs.update(block)

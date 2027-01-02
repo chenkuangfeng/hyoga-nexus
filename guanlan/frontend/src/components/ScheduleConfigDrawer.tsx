@@ -49,7 +49,7 @@ export type Clock = {
   };
   summary: string;
   next_run_at?: string;
-  active: { id: number; state: string; progress: number; plan_code: string }[];
+  active: { datasets?: string[]; id: number; state: string; progress: number; plan_code: string }[];
   last?: { state: string; created: string };
 };
 export type Item = {

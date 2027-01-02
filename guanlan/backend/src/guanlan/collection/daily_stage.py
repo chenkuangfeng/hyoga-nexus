@@ -82,7 +82,7 @@ def publish(
                 counts = {}
                 symbols = {r["s"] for r in records}
 
-                def check(db, symbols=symbols, counts=counts):
+                def check(db, symbols=symbols, counts=counts, records=records):
                     # 与清单在同一事务发布，跨年仍有缺口的证券暂不计入。
                     if "daily_filled" in row:
                         row["daily_filled"] += sum(
@@ -91,6 +91,12 @@ def publish(
                     row["batch_done"] += len(symbols)
                     row["batch_written"] = row.get("batch_written", 0) + sum(
                         counts.values()
+                    )
+                    tracker.log(
+                        "批量更新成功",
+                        provider,
+                        received=len(records),
+                        written=sum(counts.values()),
                     )
                     tracker.next_update = 0
                     guard(db, task, progress)

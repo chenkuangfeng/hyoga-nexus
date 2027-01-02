@@ -1,3 +1,4 @@
+import { CollectSelected } from "../../components/CollectSelected";
 import { useState } from "react";
 import {
   Alert,
@@ -84,6 +85,7 @@ export function ResearchPage(props: Props) {
 function Listings({ view, open }: Props) {
   const dashboard = view === "overview",
     tracking = view === "tracking";
+  const [picked, setPicked] = useState<string[]>([]);
   const [market, setMarket] = useState("全部市场"),
     [day, setDay] = useState(""),
     [kind, setKind] = useState("全部"),
@@ -341,7 +343,9 @@ function Listings({ view, open }: Props) {
           }
           extra={dashboard && <a href="#/dragon/daily">每日龙虎榜 →</a>}
         >
-          <Table
+          <CollectSelected origin="dragon" symbols={shown.filter(r=>picked.includes(r.day+r.symbol)).map(r=>r.symbol)} clear={()=>setPicked([])}/>
+          <Table<Listing>
+            rowSelection={{selectedRowKeys:picked,onChange:keys=>setPicked(keys.map(String))}}
             size="small"
             loading={q.isLoading}
             rowKey={(r) => r.day + r.symbol}

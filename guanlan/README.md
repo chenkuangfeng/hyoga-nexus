@@ -79,7 +79,7 @@ pnpm --dir frontend dev --host 127.0.0.1 --port 5173 --strictPort
 ```dotenv
 GUANLAN_WORKER_ENABLED=true
 GUANLAN_SCHEDULER_ENABLED=true
-GUANLAN_WORKER_CONCURRENCY=1
+GUANLAN_WORKER_CONCURRENCY=3
 ```
 
 - Worker 执行计划与同步，并发范围 1～8。Scheduler 每分钟检查一次，自动同步行情仍须在页面开启。

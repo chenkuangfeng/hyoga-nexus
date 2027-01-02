@@ -142,9 +142,13 @@ def claim(db: Connection) -> dict | None:
         AND NOT EXISTS (
           SELECT 1 FROM job prior
           WHERE prior.id <> q.id AND prior.state IN ('queued','running')
+            AND (NOT (prior.payload ? 'selected_members' AND q.payload ? 'selected_members')
+                 OR prior.payload->'selected_members' ?| ARRAY(SELECT jsonb_object_keys(q.payload->'selected_members')))
             AND (prior.state='running' OR (prior.id<q.id AND q.state='queued'))
             AND (prior.payload #> '{selection,datasets}' ?|
                  ARRAY(SELECT jsonb_array_elements_text(q.payload #> '{selection,datasets}'))
+              OR (prior.payload #> '{selection,datasets}' ? '交易状态'
+                  AND q.payload #> '{selection,datasets}' ? '日线')
               OR ((prior.schedule_code='universe' OR prior.payload #> '{selection,datasets}' ? '日线')
                   AND q.payload #> '{selection,datasets}' ?| ARRAY['技术指标','筹码分布'])))
         ORDER BY CASE WHEN q.schedule_code='flows'

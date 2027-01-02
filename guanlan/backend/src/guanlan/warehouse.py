@@ -15,7 +15,7 @@ import duckdb
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
-from . import day_coverage
+from . import day_coverage, stock_tracking
 from .collection.tables import DATASET_TABLES, table_columns
 
 INITIAL_DATASETS = frozenset(
@@ -260,6 +260,7 @@ class WarehouseConnection(Connection):
         self._counts = {}
         self._work = set()
         self._publication_guard = None
+        self._stock_spans = []
 
     def _open(self) -> duckdb.DuckDBPyConnection:
         if self._duck is None:
@@ -411,6 +412,9 @@ class WarehouseConnection(Connection):
             [symbol, through or date.max],
         ).fetchall()
         self._mark(table, rows)
+        if rows and table in DATASET_TABLES.values():
+            ds = next(k for k,v in DATASET_TABLES.items() if v == table)
+            self.execute("DELETE FROM stock_collection_cursor WHERE symbol=%s AND dataset=%s", (symbol,ds))
 
     def merge(self, table: str, rows: list[dict], *, replace: bool = False, changes: dict | None = None) -> int:
         """按日线或通用业务键合并批次。重复业务键取批内最后值，未改变的行不发布。changes 可按证券累计实写行数。"""
@@ -514,8 +518,21 @@ class WarehouseConnection(Connection):
         if changes is not None:
             for _, symbol, _ in changed:
                 changes[symbol] = changes.get(symbol, 0) + 1
+        if daily:
+            self.track_file_rows(
+                "日线", rows[-1]["provider"],
+                ((r["symbol"], r["day"]) for r in rows if r["adjust"] == "none"),
+            )
         self._mark(table, changed)
         return len(changed)
+
+    def track_file_rows(self, dataset, provider, rows):
+        """先检测文件版本冲突，再在同一事务写跟踪表，避免提前锁住其他发布者。"""
+        spans = {}
+        for symbol, day in rows:
+            lo, hi = spans.get(symbol, (day, day))
+            spans[symbol] = min(lo, day), max(hi, day)
+        self._stock_spans.append((dataset, provider, spans))
 
     def guard_publication(self, check) -> None:
         """在文件同步和清单更新后、事务提交前复核任务。检查抛错时回滚清单和业务写入。"""
@@ -532,6 +549,10 @@ class WarehouseConnection(Connection):
                         "UPDATE parquet_stats SET inserted=inserted+%s,updated=updated+%s WHERE dataset=%s",
                         (ins, upd, table),
                     )
+                for dataset, provider, spans in self._stock_spans:
+                    stock_tracking.record(self, dataset, provider, (
+                        (symbol, day) for symbol, pair in spans.items() for day in pair
+                    ))
                 if self._publication_guard is not None:
                     self._publication_guard(self)
             super().commit()
@@ -557,6 +578,7 @@ class WarehouseConnection(Connection):
         self._counts.clear()
         self._work.clear()
         self._publication_guard = None
+        self._stock_spans = []
 
 
 def page(

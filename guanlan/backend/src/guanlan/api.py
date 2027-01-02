@@ -27,7 +27,16 @@ from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, purge, schedules, service, stocks, watchlist
 from .background import background
-from .collection import coverage, engine, licensed, monitor, quality, query, universe
+from .collection import (
+    coverage,
+    engine,
+    licensed,
+    monitor,
+    quality,
+    query,
+    selected_stocks,
+    universe,
+)
 from .collection.catalog import Selection, supported
 from .config import Settings
 from .dragon.service import router as dragon_router
@@ -242,6 +251,18 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     def search_stocks(data: stocks.StockQuery, db: Connection = authenticated):
         """按本地 A 股名录查询最新报价和分类，不触发外部请求。"""
         return stocks.search(db, data)
+
+    @app.post("/api/v1/selected-stocks/run", status_code=202)
+    def run_selected(data: selected_stocks.StockBatch, idempotency_key: str = Header(min_length=1, max_length=100), db=authenticated):
+        """只为所选龙虎榜或自选证券派发适用的个股采集任务。"""
+        return {"ids": selected_stocks.enqueue(db, data, idempotency_key)}
+
+    @app.post("/api/v1/selected-stocks/{job_id}/run", status_code=202)
+    def restart_selected(
+        job_id: int, idempotency_key: str = Header(min_length=1, max_length=100), db=authenticated
+    ):
+        """重新提交所选股票的单一指标。"""
+        return {"ids": selected_stocks.restart(db, job_id, idempotency_key)}
 
     @app.get("/api/v1/watchlist")
     def get_watchlist(db: Connection = authenticated):

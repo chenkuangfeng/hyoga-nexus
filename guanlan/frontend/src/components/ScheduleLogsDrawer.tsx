@@ -1,3 +1,4 @@
+import { datasetLabel } from "../collection";
 import { DatasetsPage } from "../pages/DatasetsPage";
 import { useLogRows } from "./executionLogs";
 import type { Clock } from "./ScheduleConfigDrawer";
@@ -7,7 +8,7 @@ import { queryClient, request } from "../api";
 import {
   Alert,
   App,
-  Collapse,
+  Progress,
   Empty,
   Spin,
   Segmented,
@@ -232,6 +233,33 @@ export function IndicatorLogs({
     },
     onError: (error: Error) => message.error(error.message),
   });
+  const startDataset = useMutation({
+    mutationFn: ({
+      code,
+      dataset,
+      selectedId,
+    }: {
+      code: string;
+      dataset: string;
+      selectedId?: number;
+    }) =>
+      request(
+        selectedId
+          ? "selected-stocks/" + selectedId + "/run"
+          : "plans/" + code + "/run?dataset=" + encodeURIComponent(dataset),
+        "POST",
+      ),
+    onSuccess: () => {
+      message.success("数据集采集任务已提交");
+      for (const queryKey of [
+        ["workspace"],
+        ["schedule-logs"],
+        ["collection", "plans"],
+      ])
+        void queryClient.invalidateQueries({ queryKey });
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
   const latest = new Map<string, number>();
   for (const job of jobs)
     if (job.schedule_code)
@@ -277,15 +305,33 @@ export function IndicatorLogs({
       pagination={{ defaultPageSize: 30, hideOnSinglePage: true }}
       locale={{ emptyText: "暂无执行日志" }}
       expandable={{
-        showExpandColumn: false,
-        expandedRowKeys: items.filter((r) => r.message).map((r) => r.key),
+        rowExpandable: (r) => Boolean(r.message || r.metric?.messages?.length),
         expandedRowRender: (r) => (
-          <div className="gl-log-error">{r.message}</div>
+          <div>
+            {r.message && <div className="gl-log-error">{r.message}</div>}
+            {r.metric?.messages
+              ?.slice()
+              .reverse()
+              .map((m, i) => (
+                <div
+                  key={i}
+                  style={{ padding: "3px 0", overflowWrap: "anywhere" }}
+                >
+                  {new Date(m.at).toLocaleTimeString()} ·{" "}
+                  {m.provider && providerName(m.provider)} {m.action}
+                  {Object.entries(m.params ?? {}).map(
+                    ([key, value]) => " · " + key + "=" + value,
+                  )}
+                  {m.received != null && " · 返回 " + m.received + " 条"}
+                  {m.written != null && " · 写入 " + m.written + " 条"}
+                </div>
+              ))}
+          </div>
         ),
       }}
       columns={[
         {
-          title: "指标",
+          title: "数据集",
           width: 132,
           fixed: "left",
           render: (_, { job, metric }) =>
@@ -309,7 +355,7 @@ export function IndicatorLogs({
                   })
                 }
               >
-                {metric.dataset}
+                {datasetLabel(metric.dataset)}
               </Button>
             ) : job.kind === "daily" ? (
               "日线"
@@ -370,16 +416,25 @@ export function IndicatorLogs({
           title: "已处理 / 总数",
           width: 152,
           render: (_, { metric, state }) => {
-            if (metric?.daily_covered != null && (state === "running" || state === "succeeded")) {
+            if (
+              metric?.daily_covered != null &&
+              (state === "running" || state === "succeeded")
+            ) {
               if (metric.checking != null)
                 return `已核对 ${metric.checking} / ${metric.total} 只，已覆盖 ${metric.daily_covered} 只`;
               const filled = metric.daily_filled ?? 0;
               const done = metric.daily_covered + filled;
               return (
                 <div>
-                  <div>{done} / {metric.total} 只</div>
-                  <div>已覆盖 {metric.daily_covered} · 补齐 {filled}</div>
-                  {done < metric.total && <div>剩余 {metric.total - done} 只</div>}
+                  <div>
+                    {done} / {metric.total} 只
+                  </div>
+                  <div>
+                    已覆盖 {metric.daily_covered} · 补齐 {filled}
+                  </div>
+                  {done < metric.total && (
+                    <div>剩余 {metric.total - done} 只</div>
+                  )}
                 </div>
               );
             }
@@ -417,6 +472,27 @@ export function IndicatorLogs({
           render: (_, { job, metric, state }) => {
             const code = job.plan_codes?.[0];
             if (
+              job.unit_dataset &&
+              metric &&
+              !["queued", "running"].includes(job.state) &&
+              code
+            )
+              return (
+                <Button
+                  size="small"
+                  disabled={startDataset.isPending}
+                  onClick={() =>
+                    startDataset.mutate({
+                      code,
+                      dataset: metric.dataset,
+                      selectedId: job.selected_origin ? job.id : undefined,
+                    })
+                  }
+                >
+                  启动采集
+                </Button>
+              );
+            if (
               metric?.failed &&
               code &&
               job.schedule_code &&
@@ -444,12 +520,16 @@ export function IndicatorLogs({
                 <Button
                   size="small"
                   danger
-                  title={"停止任务 #" + job.id + " 下的所有指标"}
+                  title={
+                    job.unit_dataset
+                      ? "停止当前数据集"
+                      : "停止任务 #" + job.id + " 下的所有指标"
+                  }
                   disabled={busy || Boolean(pendingPath)}
                   loading={pendingPath === "jobs/" + job.id + "/cancel"}
                   onClick={() => onCancelJob(job.id)}
                 >
-                  停止任务
+                  {job.unit_dataset ? "停止采集" : "停止任务"}
                 </Button>
               )
             );
@@ -473,58 +553,100 @@ export function IndicatorLogs({
       ) : !batches.length ? (
         <Empty description="暂无执行日志" />
       ) : (
-        <Collapse
-          key={filter + ":" + batches[0][0]}
-          defaultActiveKey={[String(batches[0][0])]}
-          destroyOnHidden
-          items={batches.map(([id, items]) => {
-            const start = items.reduce(
-              (first, r) => (r.job.id < first.id ? r.job : first),
-              items[0].job,
-            );
-            const states = new Set(items.map((r) => r.job.state));
+        <Table
+          size="small"
+          rowKey="id"
+          scroll={{ x: 980 }}
+          pagination={{ pageSize: 15, hideOnSinglePage: true }}
+          dataSource={batches.map(([id, items]) => {
+            const start = items[0].job;
+            const plans = [
+              ...new Set(items.flatMap((r) => r.job.plan_codes ?? [])),
+            ];
+            const title =
+              plans.map((code) => names?.get(code) ?? code).join("、") ||
+              (start.watchlist_refresh ? "自选行情" : "独立采集");
+            const states = new Set(items.map((r) => r.state));
             const state = states.has("running")
               ? "running"
               : states.has("queued")
                 ? "queued"
                 : states.size > 1
                   ? "partial"
-                  : start.state;
-            const errors = items.filter(
-              (r) => r.state === "partial" || r.state === "failed",
-            ).length;
-            const plans =
-              names &&
-              [...new Set(items.flatMap((r) => r.job.plan_codes ?? []))]
-                .map((code) => names.get(code) ?? code)
-                .join("、");
+                  : items[0].state;
+            const jobs = [
+              ...new Map(items.map((r) => [r.job.id, r.job])).values(),
+            ];
+            const percent = Math.floor(
+              jobs.reduce((n, j) => n + j.progress, 0) / jobs.length,
+            );
             return {
-              key: String(id),
-              label: (
-                <Space wrap size={[12, 4]}>
-                  <strong>执行 #{id}</strong>
-                  {plans && <span>{plans}</span>}
-                  <span>{new Date(start.created).toLocaleString()}</span>
-                  <span>
-                    {start.trigger_type === "scheduled"
-                      ? "定时调度"
-                      : "立即执行"}
-                  </span>
-                  {JOB_STATE_META[state] && (
-                    <Tag color={JOB_STATE_META[state].color}>
-                      {JOB_STATE_META[state].text}
-                    </Tag>
-                  )}
-                  {errors > 0 && <Tag color="error">{errors} 项异常</Tag>}
-                </Space>
-              ),
-              children: renderBatch(items),
+              id,
+              items,
+              title,
+              start,
+              state,
+              percent,
+              success: items.reduce((n, r) => n + (r.metric?.success ?? 0), 0),
+              skipped: items.reduce((n, r) => n + (r.metric?.skipped ?? 0), 0),
+              failed: items.reduce((n, r) => n + (r.metric?.failed ?? 0), 0),
+              written: items.reduce((n, r) => n + (r.metric?.written ?? 0), 0),
             };
           })}
+          expandable={{ expandedRowRender: (r) => renderBatch(r.items) }}
+          columns={[
+            {
+              title: "采集计划",
+              width: 190,
+              render: (_, r) => (
+                <strong>
+                  {r.title}
+                  {r.start.selected_origin === "dragon"
+                    ? " · 龙虎榜选股"
+                    : r.start.selected_origin === "watch"
+                      ? " · 自选选股"
+                      : ""}
+                </strong>
+              ),
+            },
+            { title: "执行批次", width: 98, render: (_, r) => "#" + r.id },
+            {
+              title: "开始时间",
+              width: 186,
+              render: (_, r) => new Date(r.start.created).toLocaleString(),
+            },
+            {
+              title: "状态",
+              width: 93,
+              render: (_, r) => (
+                <Tag color={JOB_STATE_META[r.state]?.color}>
+                  {JOB_STATE_META[r.state]?.text}
+                </Tag>
+              ),
+            },
+            {
+              title: "进度",
+              width: 132,
+              render: (_, r) => (
+                <Progress
+                  size="small"
+                  percent={r.percent}
+                  status={r.failed ? "exception" : undefined}
+                />
+              ),
+            },
+            { title: "数据集", render: (_, r) => r.items.length },
+            { title: "成功", dataIndex: "success" },
+            { title: "跳过", dataIndex: "skipped" },
+            { title: "失败", dataIndex: "failed" },
+            { title: "写入", dataIndex: "written" },
+          ]}
         />
       )}
       <Drawer
-        title={preview?.dataset + " · 全部本地数据"}
+        title={
+          (preview ? datasetLabel(preview.dataset) : "") + " · 全部本地数据"
+        }
         width="min(1500px, 100vw)"
         open={!!preview}
         onClose={() => setPreview(undefined)}
@@ -604,6 +726,7 @@ export function ScheduleLogsDrawer({
             <Alert type="warning" showIcon message="历史日志读取失败" />
           ) : (
             <IndicatorLogs
+              names={new Map([[task.code, task.name]])}
               jobs={data ?? []}
               loading={isLoading}
               pendingPath={pendingPath}

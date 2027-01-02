@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from .. import stock_tracking
 from ..research import sources
 from . import public, ths_boards
 from .catalog import DERIVED, candidates
@@ -239,6 +240,10 @@ class Preflight:
                         for p in candidates(source, ds, market)
                     )
                 ):
+                    if all(stock_tracking.STOCK.fullmatch(s) for s in keys):
+                        self.skips = {s: "covered" for s,(lo,hi) in stock_tracking.bounds(db,ds,keys).items()
+                                      if lo <= start and hi >= end}
+                        return self.skips.get(symbol)
                     # 仅接受已确认的区间并集。老版本只有首尾、内部断档等均交回原路径。
                     self.skips = {
                         r["symbol"]: "covered"

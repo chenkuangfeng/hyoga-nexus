@@ -1,3 +1,4 @@
+import { CollectSelected } from "../components/CollectSelected";
 import { ListPage, ListSummary } from "../features/shared/ListPage";
 import { researchColumns, volumeRatio } from "../features/watchlist/metrics";
 import { Composite } from "../features/watchlist/Composite";
@@ -86,6 +87,7 @@ export function WatchlistPage({
     queryFn: () => request<ArchivedStock[]>("watchlist/archived"),
     enabled: archived,
   });
+  const [picked, setPicked] = useState<string[]>([]);
   const [marketFilter, setMarketFilter] = useState<string>("all");
   const [keyword, setKeyword] = useState("");
 
@@ -814,11 +816,15 @@ export function WatchlistPage({
         )
       ) : (
         <ProTable<WatchlistItem>
+          rowSelection={{selectedRowKeys:picked,onChange:keys=>setPicked(keys.map(String))}}
+          tableAlertRender={false}
           className="gl-watchlist-quotes"
           size="small"
           cardProps={false}
           headerTitle={
-            <ListSummary count={filteredItems.length} unit="只股票" />
+            <div><ListSummary count={filteredItems.length} unit="只股票" />
+              <CollectSelected origin="watch" symbols={filteredItems.filter(r=>picked.includes(r.symbol)).map(r=>r.symbol)} clear={()=>setPicked([])}/>
+            </div>
           }
           rowKey="symbol"
           search={false}

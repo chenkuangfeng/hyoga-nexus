@@ -138,12 +138,12 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
         protected.update({"adjust_factor", "security_status", "technical_daily"})
         extra.extend(["复权因子", "复权因子:back_close_ratio", "复权因子:tushare_adj_factor", "交易状态", "交易状态:baostock"])
     # 业务表的删除触发器也写研究修订，必须最后清理修订，不能先删后留副本。
-    for table in (*DATASET_TABLES.values(), "sync_cursor", "research_hit", "technical_score", "score_progress"):
+    for table in (*DATASET_TABLES.values(), "stock_collection_cursor", "sync_cursor", "research_hit", "technical_score", "score_progress"):
         if table in protected or ("日线" in extra and table in ("technical_score", "score_progress")):
             continue
-        if extra and table == "sync_cursor":
+        if extra and table in ("stock_collection_cursor", "sync_cursor"):
             db.execute(
-                "DELETE FROM sync_cursor WHERE symbol=%s AND dataset <> ALL(%s)",
+                sql.SQL("DELETE FROM {} WHERE symbol=%s AND dataset <> ALL(%s)").format(sql.Identifier(table)),
                 (symbol, extra),
             )
             continue
