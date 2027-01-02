@@ -490,6 +490,37 @@ export function Configure({
         schedule_config: config,
       }),
   });
+  function updateRule({ ds }: Draft) {
+    const strategy = catalog.strategies?.[ds];
+    if (strategy === "whole") return "interval";
+    if (["range", "period", "cycle", "intraday"].includes(strategy ?? "")) return "revision";
+  }
+  const showRules = rows.some(updateRule);
+  const extraRules = extras.filter(r => r.enabled && updateRule(r));
+  function ruleInput(r: Draft) {
+    const rule = updateRule(r);
+    if (!rule) return "—";
+    const { ds } = r;
+    const revision = rule === "revision";
+    const update = revision ? setRevisions : setIntervals;
+    return (
+      <Flex align="center" gap={6}>
+        {revision ? "回看" : "间隔"}
+        <InputNumber
+          style={{ width: 104 }}
+          aria-label={datasetLabel(ds) + (revision ? "修订回看天数" : "刷新间隔分钟")}
+          disabled={!selected.includes(r) || r.legacy}
+          min={revision ? 0 : 1}
+          max={revision ? 366 : 1439}
+          precision={0}
+          suffix={revision ? "天" : "分钟"}
+          placeholder={revision ? undefined : "每日"}
+          value={revision ? revisions[ds] ?? 0 : intervals[ds] || null}
+          onChange={value => update(prev => ({ ...prev, [ds]: value ?? 0 }))}
+        />
+      </Flex>
+    );
+  }
   const wide = selected.some((r) => r.wide);
   const invalidMix = (r: Draft) => r.scope === "mix" && !r.pools?.length;
   const invalid = selected.some(invalidMix)
@@ -525,37 +556,6 @@ export function Configure({
           setConfig(c);
         }}
       />
-      {selected.some(r => ["range", "period", "cycle", "intraday"].includes(catalog.strategies?.[r.ds] ?? "")) && (
-        <details>
-          <summary>修订回看天数（默认 0，盘中数据始终刷新当日）</summary>
-          <Flex gap={12} wrap>
-            {[...new Set(selected.map(r => r.ds))].filter(ds =>
-              ["range", "period", "cycle", "intraday"].includes(catalog.strategies?.[ds] ?? "")
-            ).map(ds => (
-              <label key={ds}>{datasetLabel(ds)}{" "}
-                <InputNumber min={0} max={366} precision={0}
-                  value={revisions[ds] ?? 0}
-                  onChange={value => setRevisions({...revisions, [ds]: value ?? 0})} />
-              </label>
-            ))}
-          </Flex>
-        </details>
-      )}
-      {selected.some(r => catalog.strategies?.[r.ds] === "whole") && (
-        <details>
-          <summary>整份数据刷新间隔（分钟，留空为每日一次）</summary>
-          <Typography.Paragraph type="secondary">仅在计划触发时判断是否到期，跨日后重新获取。</Typography.Paragraph>
-          <Flex gap={12} wrap>
-            {[...new Set(selected.map(r => r.ds))].filter(ds => catalog.strategies?.[ds] === "whole").map(ds => (
-              <label key={ds}>{datasetLabel(ds)}{" "}
-                <InputNumber min={1} max={1439} precision={0} placeholder="每日"
-                  value={intervals[ds] || null}
-                  onChange={value => setIntervals({...intervals, [ds]: value ?? 0})} />
-              </label>
-            ))}
-          </Flex>
-        </details>
-      )}
       {timing.data && (
         <Typography.Text type="secondary">
           预计触发（北京时间） · {timing.data.next_runs.map(time).join(" / ")}
@@ -678,6 +678,16 @@ export function Configure({
                 )
               }
             />
+            {extraRules.length > 0 && (
+              <Flex gap={16} wrap>
+                {extraRules.map(r => (
+                  <Flex key={r.ds} gap={8} align="center">
+                    {datasetLabel(r.ds)}
+                    {ruleInput(r)}
+                  </Flex>
+                ))}
+              </Flex>
+            )}
             <Typography.Text type="secondary">
               股本、财务指标、资金分档的个股范围分别在基础数据、财务与公司事件、资金流向与市场情绪中配置。选择附加项会额外采集全市场。
             </Typography.Text>
@@ -738,7 +748,7 @@ export function Configure({
       <Table<Draft>
         size="small"
         pagination={false}
-        scroll={{ x: 765, y: 410 }}
+        scroll={{ x: showRules ? 890 : 730, y: 410 }}
         rowKey={(r) => r.owner + r.ds}
         dataSource={visible}
         columns={[
@@ -756,7 +766,7 @@ export function Configure({
           },
           {
             title: "数据集",
-            width: 158,
+            width: 150,
             onCell: r => {
               const group = paired.get(memberName(r))!;
               return { rowSpan: group[0] === r ? group.length : 0 };
@@ -773,7 +783,7 @@ export function Configure({
           },
           {
             title: "采集范围",
-            width: 270,
+            width: 250,
             render: (_, r) =>
               r.wide || r.legacy ? (
                 scopePicker(r)
@@ -828,7 +838,7 @@ export function Configure({
           },
           {
             title: "数据来源",
-            width: 185,
+            width: 180,
             render: (_, r) =>
               r.ds.startsWith("同花顺") ? (
                 <span>同花顺（固定）</span>
@@ -878,7 +888,7 @@ export function Configure({
           },
           {
             title: "年限",
-            width: 96,
+            width: 90,
             render: (_, r) =>
               r.ds === "行情快照" ? (
                 "仅最新"
@@ -894,8 +904,19 @@ export function Configure({
                 />
               ),
           },
+          {
+            title: "更新规则",
+            width: 160,
+            hidden: !showRules,
+            render: (_, r) => ruleInput(r),
+          },
         ]}
       />
+      {(showRules || extraRules.length > 0) && (
+        <Typography.Text type="secondary">
+          回看 0 天只补首尾，盘中数据始终刷新当日。刷新间隔留空为每日一次，跨日重新获取，仅在计划触发时判断是否到期。
+        </Typography.Text>
+      )}
       {selected.some((r) =>
         r.source === "auto"
           ? Object.values(catalog.auto_routes?.[r.ds] ?? {}).some((route) =>
