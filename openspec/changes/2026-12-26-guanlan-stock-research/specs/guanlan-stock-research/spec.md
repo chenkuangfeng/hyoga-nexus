@@ -1,5 +1,12 @@
 ## ADDED Requirements
 
+### Requirement: PandaData 单日龙虎榜
+系统 SHALL 支持通过已认证 SDK 只读查询指定日的异动与买卖明细。
+
+#### Scenario: 明细补名
+- **WHEN** 指定日期并取得买卖席位
+- **THEN** 保留营业部原文、方向、股票代码与名称，游资名只取截至日唯一可信匹配，冲突留空。
+
 ### Requirement: 采集批量预检
 
 系统 SHALL 统一判定预检范围，保留每个执行单元的跳过原因与进度。

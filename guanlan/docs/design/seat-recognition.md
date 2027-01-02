@@ -18,3 +18,20 @@
 结果从所选截至日生效。同日重复执行不增加相同版本，后续变化按起始日另存，不跨越已存在的未来版本。人工资料优先于自动资料，同类取最近生效版本。存在人工记录或研究结果时跳过更新。冲突、未命中或退回较旧名录不会删除已有资料。需要核实时以席位披露和人工证据为准。
 
 验证见[识别与采集测试](../../tests/test_seat_recognition.py)和[页面测试](../../frontend/dragon.spec.ts)。
+
+## Python 单日查询
+
+[查询封装](../../backend/src/guanlan/dragon/panda_lhb.py)复用 [B7](https://github.com/quantskills/skill-b7-lhb-monitor) 的查询方式。在独立研究环境安装 `panda-data` 和观澜后端，由调用方通过可信 HTTPS 网关完成 SDK 登录。无需在观澜服务中保存 PandaData 账号。
+
+```python
+from datetime import date
+import panda_data
+from guanlan.dragon.panda_lhb import fetch_day
+
+# 使用本进程已登录的 SDK
+board = fetch_day(panda_data, date(2026, 12, 31))
+print(board.directory_day, board.directory_source)
+print(board.seats[["symbol", "stock_name", "side", "agency", "seat_type", "hot_money_name"]])
+```
+
+SDK 通过 POST 查询异动 `/abnormal/getAbnormalData`、买卖榜 `/abnormal/getAbnormalDetailData`（按 buy、sell 分两次）及股票名 `/multi/getStockDetail`。股票名取基础资料，可能与历史简称不同。异动保留在 `events`，明细保留在 `seats`。接口只提供营业部原文，游资名沿用截至日名录规则，冲突见 `label_conflict`。查询异常向调用方传播。该工具不写库，现有识别按钮仍使用本地东财披露。
