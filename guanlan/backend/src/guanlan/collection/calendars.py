@@ -8,20 +8,15 @@ from psycopg import Connection
 EXCHANGES = {"SH": "XSHG", "HK": "XHKG"}
 
 
-def missing_window(
-    db: Connection, market: str, source: str, start: date, end: date
-) -> tuple[date, date] | None:
-    """按来源核对自然日，合并首末缺口为一次请求，兼顾连续增量和中间断档。"""
+def windows(db: Connection, market: str, source: str, start: date, end: date):
+    """按同源市场确认边界扩展日历，不扫描已采集范围的内部日期。"""
+    from . import modes
+
     row = db.execute(
-        """SELECT min(d.day) AS lo,max(d.day) AS hi
-           FROM (SELECT %s::date + n AS day FROM generate_series(0,%s) n) d
-           WHERE NOT EXISTS (
-             SELECT 1 FROM trade_calendar c WHERE c.market=%s AND c.calendar_date=d.day
-             AND c.provider=%s AND c.is_open IS NOT NULL
-           )""",
-        (start, (end - start).days, market, source),
-    ).fetchone()
-    return (row["lo"], row["hi"]) if row["lo"] else None
+        """SELECT checked_from,checked_until FROM collection_cursor
+        WHERE dataset='日历' AND market=%s AND symbol='' AND provider=%s""", (market,source)
+    ).fetchone() or {}
+    return modes.windows("history",start,end,row.get("checked_from"),row.get("checked_until"))
 
 
 def exchange_days(

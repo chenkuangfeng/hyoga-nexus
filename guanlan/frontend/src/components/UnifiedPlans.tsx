@@ -107,7 +107,7 @@ export function UnifiedPlans({
         action === "stop"
           ? "已停止"
           : action
-            ? "已提交，按计划自动检查并采集缺失数据"
+            ? "已提交采集任务"
             : "计划已保存",
       );
       if (!action) show(undefined);
@@ -159,7 +159,7 @@ export function UnifiedPlans({
         cardProps={false}
         size="small"
         headerTitle="计划调度管理"
-        tooltip="手动和定时执行都会按计划年限自动查缺，快照和名录更新到最新状态。"
+        tooltip="手动和定时执行按首尾增量采集，名录每日刷新，实时快照每次刷新。内部缺口由质量检查定位。"
         rowKey="code"
         expandable={{
           rowExpandable: (r) => r.selected.length > 0,
@@ -202,6 +202,7 @@ export function UnifiedPlans({
                         停止采集
                       </Button>
                     ) : (
+                      <Space size={4}>
                       <Button
                         size="small"
                         disabled={pending === r.code}
@@ -211,6 +212,14 @@ export function UnifiedPlans({
                       >
                         启动采集
                       </Button>
+                      <Popconfirm
+                        title={`强制刷新「${datasetLabel(v.dataset)}」？`}
+                        description="将忽略进度并重新获取计划范围内的数据，可能产生大量请求。"
+                        onConfirm={() => act(r, "run", { mode: "force", datasets: [v.dataset] })}
+                      >
+                        <Button size="small" type="link" disabled={pending === r.code}>强制刷新</Button>
+                      </Popconfirm>
+                      </Space>
                     ),
                 },
               ]}

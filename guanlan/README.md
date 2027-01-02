@@ -10,6 +10,10 @@
 
 迁移 043 会清空旧量化实验、模型、发布记录及样本，停用旧选股流程计划。升级前先备份，升级后重新保存计划、计算自选综合分。迁移 044 增加因子与策略版本库、选股任务去重索引。启用模型训练时在本目录执行 `uv sync --locked --extra prediction`，按上文升级数据库，构建前端后用 `uv run --extra prediction python -m guanlan serve` 启动并保持 Worker 开启。训练和自动选股需单独触发或启用。
 
+## 采集进度
+
+迁移 058 合并采集进度并删除两张旧表。升级前停止应用并备份，运行 `uv run alembic upgrade head` 后重启。普通执行只扩展首尾，证券名录同源同市场每日获取一次。内部缺口由独立质量检查定位。计划支持按数据集配置修订回看、整份数据刷新间隔及强制刷新，详见[全部 103 项策略](docs/design/incremental-collection.md)。
+
 ## 在另一台 PC 上从源码调试
 
 Windows PowerShell、macOS 和 Linux 均可使用以下命令。先安装 Git、uv、PostgreSQL（含 psql，启动本地服务）、Node.js 22 和 pnpm 10。无需 Docker 或启动 Nexus。已有仓库直接进入 `guanlan`，其余情况执行：
@@ -138,9 +142,9 @@ HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 
 ## 配置任务与同步行情
 
-升级到迁移 050 后，先在「基础数据」采集证券、日历和同花顺板块目录，再配置[全市场行情](docs/design/grouped-collection.md#全市场行情)。在「计划任务」点击「立即执行」即可[按配置范围自动查缺](docs/design/incremental-collection.md)。定时执行遵循相同规则。按需勾选交易状态、估值、股本、指标和资金分档。要按板块筛选，可在「基础数据」勾选行业成员或概念成员并开启「全部目录成员」。条件选股切换至「全市场 A 股」即可使用本地名录。
+升级到迁移 058 后，先在「基础数据」采集证券、日历和同花顺板块目录，再配置[全市场行情](docs/design/grouped-collection.md#全市场行情)。在「计划任务」点击「立即执行」即可[按首尾增量采集](docs/design/incremental-collection.md)。定时执行遵循相同规则。按需勾选交易状态、估值、股本、指标和资金分档。要按板块筛选，可在「基础数据」勾选行业成员或概念成员并开启「全部目录成员」。条件选股切换至「全市场 A 股」即可使用本地名录。
 
-[分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。单表管理六个采集计划。左侧[龙虎榜研究](docs/design/dragon.md)提供全榜观察、席位与个股追踪、量化精选和复盘。迁移 050 将板块与题材来源固定为[同花顺免费板块](docs/design/ths-boards.md)。采集提供 93 项来源采集和两项本地计算，自选技术指标与全市场自动计算共用评分服务，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
+[分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。单表管理六个采集计划。左侧[龙虎榜研究](docs/design/dragon.md)提供全榜观察、席位与个股追踪、量化精选和复盘。迁移 050 将板块与题材来源固定为[同花顺免费板块](docs/design/ths-boards.md)。采集提供 101 项来源采集和两项本地计算，自选技术指标与全市场自动计算共用评分服务，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
 
 已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到最新版本（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。本机 Compose 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
 

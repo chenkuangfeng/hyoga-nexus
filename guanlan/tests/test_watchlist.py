@@ -125,12 +125,12 @@ def test_selection_without_markets_and_symbols():
     ) == [(date(2026, 12, 25), date(2026, 12, 25))]
     assert incremental_ranges(
         "龙虎榜", date(2025, 1, 1), date(2026, 12, 25), date(2025, 1, 1), date(2026, 12, 20)
-    ) == [(date(2026, 12, 13), date(2026, 12, 25))]
+    ) == [(date(2026, 12, 21), date(2026, 12, 25))]
     assert incremental_ranges(
         "龙虎榜", date(2024, 1, 1), date(2026, 12, 25), date(2025, 1, 1), date(2026, 12, 20)
     ) == [
-        (date(2024, 1, 1), date(2025, 1, 1)),
-        (date(2026, 12, 13), date(2026, 12, 25)),
+        (date(2024, 1, 1), date(2024, 12, 31)),
+        (date(2026, 12, 21), date(2026, 12, 25)),
     ]
     assert (
         incremental_ranges(
@@ -458,7 +458,7 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
         assert c.get("watchlist/archived").json() == []
         assert c.get("analysis/stocks/HK.00700").json()["daily"]["summary"]["bars_count"]
         with cfg.db() as db:
-            for table in ("daily_bar", "sync_cursor", "research_revision"):
+            for table in ("daily_bar", "collection_cursor", "research_revision"):
                 assert not db.facts(
                     table, f"SELECT 1 FROM {table} WHERE symbol='SH.600519'"
                 ).fetchone()

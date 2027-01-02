@@ -1,4 +1,4 @@
-"""按任务冻结选择，基于 sync_cursor 增量拉取并无版本 UPSERT 写入独立业务表。"""
+"""按任务冻结选择，基于 collection_cursor 增量拉取并无版本 UPSERT 写入独立业务表。"""
 
 import hashlib
 import json
@@ -43,6 +43,7 @@ from . import (
     tushare,
     universe,
 )
+from . import cursors as progress_store
 from .catalog import (
     DERIVED,
     EASTMONEY_ROUTES,
@@ -56,12 +57,13 @@ from .catalog import (
     resolve_targets,
     supported,
 )
+from .cursors import advance as _advance_cursors
+from .cursors import read as _read_cursors
 from .progress import DatasetProgress
 from .public_catalog import DATASETS, DEFAULTS
 from .tables import (
     identity_components,
     incremental_ranges,
-    strategy_of,
     table_columns,
     table_name,
 )
@@ -91,6 +93,7 @@ def enqueue(
     directory_job=None,
     operation=None,
     revisions=None,
+    refresh_minutes=None,
     original_cutoff=None,
 ):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
@@ -208,6 +211,8 @@ def enqueue(
         "rate": config["requests_per_minute"],
         "end": str(now.date()),
     }
+    if refresh_minutes:
+        payload["refresh_minutes"] = refresh_minutes
     if only is not None:
         payload["authorization"]=authorization
     if retry and (operation or revisions):
@@ -684,6 +689,9 @@ def gate(cfg, task, progress, source):
                 rate = min(rate, 50)
             acquired = reserve(db, tushare.pace_key(source, task.get("dataset"), task.get("market")), rate)
         if acquired:
+            tracker = task.get("dataset_tracker")
+            if tracker is not None and tracker.item is not None:
+                tracker.row["requests"] = tracker.row.get("requests", 0) + 1
             return
         time.sleep(0.5)
 
@@ -808,7 +816,7 @@ def normalize(ds, market, row):
     return identity, business, sid, row
 
 
-def store_daily(db, task, market, source, rows, *, changes=None):
+def store_daily(db, task, market, source, rows, *, changes=None, stats=None):
     """非腾讯日线（东财、BaoStock、CSV）按分区合并到 Parquet，主键不含 provider。"""
     currency = "HKD" if market == "HK" else "CNY"
     records = []
@@ -853,16 +861,17 @@ def store_daily(db, task, market, source, rows, *, changes=None):
         return 0
     receipts.record(db, task["id"], "日线", market, source, rows)
     written = db.merge(
-        "daily_bar", [{**r, "provider": source, "job_id": task["id"]} for r in records], changes=changes
+        "daily_bar", [{**r, "provider": source, "job_id": task["id"]} for r in records], changes=changes,
+        stats=stats, track=not task.get("payload", {}).get("repair")
     )
     if not task.get("payload", {}).get("repair"):
         if len(first_days) > 1:
             # 只记实收首日，不把请求跨过的未返回日期标为覆盖。
-            db.execute("""INSERT INTO sync_cursor(dataset,market,symbol,requested_from,last_synced_at)
+            db.execute("""INSERT INTO collection_cursor(dataset,market,symbol,requested_from,last_synced_at)
                        SELECT '日线',left(s,2),s,d,clock_timestamp()
                        FROM unnest(%s::text[],%s::date[]) AS t(s,d) ORDER BY s
                        ON CONFLICT(dataset,market,symbol) DO UPDATE SET
-                       requested_from=least(sync_cursor.requested_from,excluded.requested_from),
+                       requested_from=least(collection_cursor.requested_from,excluded.requested_from),
                        last_synced_at=excluded.last_synced_at""",(list(first_days),list(first_days.values())))
         else:
             for sym, day in first_days.items():
@@ -870,7 +879,7 @@ def store_daily(db, task, market, source, rows, *, changes=None):
     return written
 
 
-def store(db, task, ds, market, source, rows, *, changes=None):
+def store(db, task, ds, market, source, rows, *, changes=None, stats=None):
     """按业务键写入独立强类型表，关键关系由数据库触发器保留版本。"""
     tbl = table_name(ds)
     cols = table_columns(ds)
@@ -898,7 +907,10 @@ def store(db, task, ds, market, source, rows, *, changes=None):
         return 0
 
     receipts.record(db, task["id"], ds, market, source, rows)
-    if ds != "指数":
+    # 名录及市场列表的成员行不能生成逐股任务。只有逐股接口按股票提交实收。
+    if (ds not in ("指数", "六类池", "龙虎榜", "席位") and ds not in DATASETS
+            and progress_store.POLICY[ds] not in ("master", "whole", "cycle", "period")
+            and not task.get("payload", {}).get("repair")):
         observations = ((r["_s"], r["_d"]) for r in payload_rows)
         if tbl in PARQUET_TABLES:
             db.track_file_rows(ds, source, observations)
@@ -920,7 +932,7 @@ def store(db, task, ds, market, source, rows, *, changes=None):
                 }
                 for r in payload_rows
             ],
-            changes=changes,
+            changes=changes, stats=stats,
             replace=source != "csv" and (ds in DERIVED or ds == "交易状态"),
         )
 
@@ -1011,12 +1023,17 @@ def store(db, task, ds, market, source, rows, *, changes=None):
           {", ".join(update_assigns)}
         WHERE ({lhs_compare}) IS DISTINCT FROM ({rhs_compare}) {freshness}
     """
-    if changes is not None:
-        sql += " RETURNING symbol"
+    if changes is not None or stats is not None:
+        sql += " RETURNING symbol, xmax=0 AS inserted"
     result = db.execute(sql, (market, source, task["id"], Jsonb(payload_rows)))
-    if changes is not None:
+    if stats is not None:
+        stats.update(inserted=0, updated=0)
+    if changes is not None or stats is not None:
         for fact in result:
-            changes[fact["symbol"]] = changes.get(fact["symbol"], 0) + 1
+            if changes is not None:
+                changes[fact["symbol"]] = changes.get(fact["symbol"], 0) + 1
+            if stats is not None:
+                stats["inserted" if fact["inserted"] else "updated"] += 1
     if result.rowcount and ds in ("市场汇总", "六类池", "席位", "龙虎榜", "热榜", "事件索引"):
         # 与行情同一事务入队，历史回补只刷新已有的复盘，避免初次导入生成数年报告。
         dates = sorted({str(item["d"]) for item in rows})
@@ -1028,42 +1045,12 @@ def store(db, task, ds, market, source, rows, *, changes=None):
     return result.rowcount
 
 
-def _read_cursors(db, ds: str, market: str, symbols: list[str]) -> dict[str, tuple[date | None, date | None]]:
-    keys = symbols or [""]
-    rows = db.execute(
-        """SELECT symbol, earliest_date, latest_date
-           FROM sync_cursor
-           WHERE dataset=%s AND market=%s AND symbol=ANY(%s)""",
-        (ds, market, keys),
-    ).fetchall()
-    return {r["symbol"]: (r["earliest_date"], r["latest_date"]) for r in rows}
-
-
-def _advance_cursors(
-    db, ds: str, market: str, symbols: list[str], lo: date, hi: date
-) -> None:
-    keys = symbols or [""]
-    db.execute(
-        """INSERT INTO sync_cursor(dataset, market, symbol, earliest_date, latest_date, last_synced_at, covered_dates)
-               SELECT %s, %s, code, %s, %s, clock_timestamp(), datemultirange(daterange(%s,%s,'[]')) FROM unnest(%s::text[]) AS t(code)
-               ON CONFLICT (dataset, market, symbol) DO UPDATE SET
-                 covered_dates = coalesce(sync_cursor.covered_dates,
-                     CASE WHEN sync_cursor.earliest_date IS NOT NULL AND sync_cursor.latest_date IS NOT NULL
-                       THEN datemultirange(daterange(sync_cursor.earliest_date,sync_cursor.latest_date,'[]'))
-                       ELSE '{}'::datemultirange END) + excluded.covered_dates,
-                 earliest_date = LEAST(sync_cursor.earliest_date, EXCLUDED.earliest_date),
-                 latest_date = GREATEST(sync_cursor.latest_date, EXCLUDED.latest_date),
-                 last_synced_at = clock_timestamp()""",
-        (ds, market, lo, hi, lo, hi, sorted(set(keys))),
-    )
-
-
 def _event_windows(start: date, end: date, earliest: date | None, latest: date | None, mode=None, revision=0):
     """单次最多 31 天。先更新最近数据，向前补齐时从已有边界倒推，避免水位跨过缺口。"""
     step = timedelta(days=30)
     day = timedelta(days=1)
     if earliest is not None and latest is not None:
-        lo = max(start, latest + timedelta(days=1-revision if mode else -7))
+        lo = max(start, latest + timedelta(days=1-revision))
         while lo <= end:
             hi = min(end, lo + step)
             yield lo, hi
@@ -1084,11 +1071,6 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
     with cfg.db() as db:
         guard(db, task, progress)
         for market in markets:
-            if task.get("window_mode") == "history":
-                missing = modes.missing(db, ds, market, symbols, start, end)
-                for lo, hi in missing.get(stock or "", [(start, end)]):
-                    groups.setdefault((lo, hi), []).append(market)
-                continue
             bounds = (None, None) if task["payload"].get("force") else _read_cursors(
                 db, ds, market, symbols
             ).get(stock or "", (None, None))
@@ -1097,8 +1079,7 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
     segments = [
         (exchanges, lo, hi) for bounds, exchanges in groups.items()
         for lo, hi in (
-            _event_windows(*bounds, None, None) if task.get("window_mode") == "history"
-            else _event_windows(start, end, *bounds, task.get("window_mode"),
+            _event_windows(start, end, *bounds, task.get("window_mode"),
                                 task["payload"].get("revisions", {}).get(ds, 0))
         )
     ]
@@ -1119,7 +1100,10 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
             for market, rows in batches.items():
                 if rows:
                     written += store(db, task, ds, market, "eastmoney", list(rows.values()))
-                _advance_cursors(db, ds, market, symbols, lo, hi)
+                    progress_store.refreshed(db, ds, market, symbols or [""], "eastmoney",
+                                             lo, hi, list(rows.values()))
+                else:
+                    _advance_cursors(db, ds, market, symbols, lo, hi)
             guard(db, task, progress)
         item["received"] += sum(len(rows) for rows in batches.values())
         item["written"] += written
@@ -1132,7 +1116,6 @@ def _tushare_indices(cfg, task, progress, call, market, start, end, item, auth):
     with cfg.db() as db:
         guard(db, task, progress)
         bounds = {} if task["payload"].get("force") else _read_cursors(db, cursor, market, codes)
-        missing = modes.missing(db, cursor, market, codes, start, end) if task.get("window_mode") == "history" else {}
         if task.get("window_mode") in ("incremental", "history") and not task[
             "payload"
         ].get("force"):
@@ -1150,25 +1133,14 @@ def _tushare_indices(cfg, task, progress, call, market, start, end, item, auth):
             if end < start:
                 item["skipped"] = "market_closed"
                 return
-            missing = {
-                code: [(lo, min(hi, end)) for lo, hi in gaps if lo <= end]
-                for code, gaps in missing.items()
-            }
     codes.sort(key=lambda code: bounds.get(code, (None, None))[1] or date.min)
     windows = []
     mode = task.get("window_mode")
     for code in codes:
         earliest, latest = bounds.get(code, (None, None))
-        if mode:
-            revision = task["payload"].get("revisions", {}).get("指数", 0)
-            intervals = missing.get(code, modes.windows(mode, start, end, earliest, latest, revision))
-            windows.extend((code, lo, hi) for lo, hi in intervals)
-            continue
-        if earliest and earliest <= start and latest and latest >= end:
-            continue
-        # 一次请求覆盖扩档缺口和最近七天。空响应、无最新数据均不能推进到请求截止日。
-        lo = start if not earliest or earliest > start or not latest else max(start, latest - timedelta(days=7))
-        windows.append((code, lo, end))
+        revision = task["payload"].get("revisions", {}).get("指数", 0)
+        intervals = modes.windows(mode or "history", start, end, earliest, latest, revision)
+        windows.extend((code, lo, hi) for lo, hi in intervals)
     for code, lo, hi in windows:
         batch = []
         for row in tushare.extract(call, "指数", market, [code], lo, hi, auth):
@@ -1180,7 +1152,7 @@ def _tushare_indices(cfg, task, progress, call, market, start, end, item, auth):
         with cfg.db() as db:
             guard(db, task, progress)
             written = store(db, task, "指数", market, "tushare_pro", batch)
-            _advance_cursors(db, cursor, market, [code], lo, received_end)
+            progress_store.refreshed(db, cursor, market, [code], "tushare_pro", lo, received_end, batch)
             guard(db, task, progress)
         item["received"] += len(batch)
         item["written"] += written
@@ -1245,6 +1217,8 @@ def _collect_snapshot(cfg, task, progress: int, call, day: date, item: dict, ds:
                     AND NOT (identity_key=ANY(%s::text[]))""", (market, day, source, list(rows))
             ).rowcount
             written += store(db, task, ds, market, source, list(rows.values()))
+            if ds == "历史成分":
+                progress_store.refreshed(db, ds, market, [""], source, day, day, list(rows.values()))
         guard(db, task, progress)
     item.update(received=sum(map(len, batches.values())), written=written)
 
@@ -1322,7 +1296,7 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring, 
                 for business, symbols in by_day.items():
                     _advance_cursors(db, ds, market, symbols, business, business)
             else:
-                cursor = "复权因子:tushare_adj_factor" if ds == "复权因子" and source == tushare.PROVIDER else ds
+                cursor = progress_store.scope(ds, source)
                 _advance_cursors(db, cursor, market, list(valid), end, end)
             guard(db, task, progress)
         task["dataset_tracker"].log("批量更新成功", source, received=len(batch), written=sum(changes.values()))
@@ -1619,7 +1593,7 @@ def _status_history(cfg, task, progress, masks, start):
 
 
 def run(cfg, task):
-    """一个子项失败不覆盖其他子项，按 sync_cursor 水位增量拉取并无版本直更落库。"""
+    """一个子项失败不覆盖其他子项，按 collection_cursor 水位增量拉取并无版本直更落库。"""
     plan = task["payload"]["selection"]
     retry = task["payload"].get("retry")
     backoff = task["backoff"] = reliability.Backoff()
@@ -1809,7 +1783,6 @@ def run(cfg, task):
     tracker.restore(task.get("resume_progress"))
     carried = tracker.carried
     remaining_carried = len(carried)
-    status_missing = {}
     restoring = wide and initialize and not force and plan["source"] != "csv" and ("交易状态", None) in tracker.rows
     restored, status_batches, status_masks, status_errors = 0, {}, {}, {}
     if restoring:
@@ -2130,7 +2103,7 @@ def run(cfg, task):
                                 guard(db, task, progress)
                                 history_covered = closing.covered_history(
                                     db, ds, members, gap_start, gap_end, incremental=mode == "incremental",
-                                    cutoff_only=cutoff_only, tracked=True,
+                                    cutoff_only=cutoff_only,
                                     calendar=task.get("status_calendars", {}).get(market) if ds == "日线" else None,
                                 )
                         except Stopped:
@@ -2204,13 +2177,12 @@ def run(cfg, task):
                 if index >= status_until:
                     status_until = closing.block_end(parts, index, len(parts))
                     members = [p[3] for p in parts[index:status_until]]
-                    status_missing.clear()
                     preferred = candidates(plan["source"], ds, market)
                     try:
                         with cfg.db() as db:
                             guard(db, task, progress)
                             status_done = closing.covered_status(
-                                db, members, preferred[0], start, end, initialize, missing=status_missing,
+                                db, members, preferred[0], start, end, initialize,
                             ) if preferred else set()
                     except Stopped:
                         item["error"] = "scope_changed"
@@ -2326,14 +2298,14 @@ def run(cfg, task):
                                 symbol,
                                 date.fromisoformat(a),
                                 min(gap_end, date.fromisoformat(b)),
-                                single=True,
+                                single=True, tracked=True, force=force, revision=revision,
                             )
                         ]
                     elif (mode == "history" and wide and windowed
                           and market in task.get("status_calendars", {})):
                         task["daily_ranges"] = universe.scheduled_gaps(
                             db, ds, symbol, gap_start, gap_end,
-                            calendar=task["status_calendars"][market], tracked=True,
+                            calendar=task["status_calendars"][market], tracked=True, revision=revision,
                         )
                     elif shared:
                         task["daily_ranges"] = (
@@ -2518,21 +2490,25 @@ def run(cfg, task):
                 if cutoff_stored:
                     # 已有授权截面时，历史来源不能覆盖刚写入的当日事实。
                     window_end -= timedelta(days=1)
-                # 估算比值不能推进正式因子的水位，否则主源恢复后会跳过缺口。
-                cursor_dataset = (
-                    "复权因子:back_close_ratio"
-                    if ds == "复权因子" and source == "eastmoney"
-                    else ds
-                )
-                if ds == "复权因子" and source == "tushare_pro":
-                    cursor_dataset = "复权因子:tushare_adj_factor"
-                # 旧交易状态水位混有腾讯快照，不能证明已请求历史区间。
-                if ds == "交易状态" and source == "baostock":
-                    cursor_dataset = "交易状态:baostock"
+                cursor_dataset = progress_store.scope(ds, source)
                 latest_only = wide and not initialize and not recurring and ds in ("股本", "指标")
                 if latest_only:
                     # 仅保存最新一期的检查不能证明历史报告期已覆盖。
                     cursor_dataset = f"{ds}:latest:{source}"
+                policy = progress_store.POLICY[ds]
+                refresh = policy in ("whole", "master", "cycle", "period") and source not in ("local", "csv")
+                keys = progress_store.objects(ds, symbols, cache["targets"])
+                if refresh and not (force or repair or snapshot or revision or retry):
+                    venues = available_markets(source, ds) if ds == "历史成分" else [market]
+                    with cfg.db() as db:
+                        guard(db, task, progress)
+                        if venues and all(progress_store.fresh(
+                            db, cursor_dataset, venue, keys, source, start, window_end,
+                            task["payload"].get("refresh_minutes"),
+                        ) for venue in venues):
+                            item["skipped"] = "covered"
+                            item.pop("error", None)
+                            break
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
@@ -2558,33 +2534,18 @@ def run(cfg, task):
                     with cfg.db() as db:
                         guard(db, task, progress)
                         calendar_window = (
-                            ((start, window_end) if force else calendars.missing_window(db, market, source, start, window_end))
+                            ([(start, window_end)] if force else calendars.windows(db, market, source, start, window_end))
                             if ds == "日历" and source != "csv" else None
                         )
-                        missing = {}
                         tracked = (symbols and all(stock_tracking.STOCK.fullmatch(s) for s in symbols)
                                    and ds not in ("指数", "指数估值") and source not in ("local", "csv")
                                    and not force and not repair)
-                        if tracked:
-                            cursors = stock_tracking.bounds(db, ds, symbols)
-                        elif force or source in ("local", "csv"):
-                            cursors = {}
-                        else:
-                            cursors = _read_cursors(db, cursor_dataset, market, symbols)
-                        if (not tracked and mode == "history" and cursors and start <= window_end
-                                and strategy_of(ds) in ("watermark_7d", "watermark_3d", "period_upsert")
-                                and ds not in ("日线", "估值", "交易状态", "资金分档")):
-                            missing = modes.missing(db, cursor_dataset, market, symbols, start, window_end)
-                            # 日期覆盖不代表当天分时已收齐。补历史空洞时也要取当天新增记录。
-                            if ds in ("分钟", "逐笔成交"):
-                                for intervals in missing.values():
-                                    if not intervals or intervals[-1][1] < window_end:
-                                        intervals.append((window_end, window_end))
+                        cursors = {} if force or source in ("local", "csv") else _read_cursors(
+                            db, cursor_dataset, market, symbols
+                        )
                         gaps = None
                         if source == "local" and ds == "筹码分布" and not force:
                             gaps = indicators.chip_ranges(db, symbol, start, window_end)
-                        if initialize and ds == "交易状态" and source == "baostock":
-                            gaps = status_missing.get(symbol)
                         if metric_ranges is not None:
                             gaps = metric_ranges
                         elif (mode and symbol or recurring or single or (wide and task["payload"].get("fill"))) and (ds in ("估值", "资金分档") or (
@@ -2604,14 +2565,6 @@ def run(cfg, task):
                                 db, ds, symbol, start_date(limit, plan["years"]), limit,
                                 cursors.get(symbol, (None, None)),
                             )
-                        last_observed = None
-                        if (not mode and strategy_of(ds) == "period_upsert" and symbol and symbol in cursors
-                                and gaps is None and not latest_only):
-                            last_observed = db.execute(
-                                f'SELECT max(business_date) AS day FROM "{table_name(ds)}" '
-                                'WHERE symbol=%s AND business_date BETWEEN %s AND %s',
-                                (symbol, start, window_end),
-                            ).fetchone()["day"]
                         cache["observed"] = {}
                         cache["public_starts"] = {}
                         cache["requested"] = {}
@@ -2631,7 +2584,7 @@ def run(cfg, task):
                             if ds in feeds.public.RANGED and cache["observed"]:
                                 cache["requested"] = {
                                     r["symbol"]: r["requested_from"] for r in db.execute(
-                                        """SELECT symbol, requested_from FROM sync_cursor
+                                        """SELECT symbol, requested_from FROM collection_cursor
                                            WHERE dataset=%s AND market=%s AND symbol=ANY(%s)""",
                                         (ds, market, list(cache["observed"])),
                                     )
@@ -2640,8 +2593,8 @@ def run(cfg, task):
                         if (
                             not force and ds == "分钟" and source == "sina" and task.get("created")
                             and db.execute(
-                                """SELECT 1 FROM sync_cursor WHERE dataset='分钟' AND market=%s
-                                   AND symbol=%s AND earliest_date<=%s AND latest_date>=%s
+                                """SELECT 1 FROM collection_cursor WHERE dataset='分钟' AND market=%s
+                                   AND symbol=%s AND checked_from<=%s AND checked_until>=%s
                                    AND last_synced_at>=%s""",
                                 (market, symbol, start, window_end, task["created"]),
                             ).fetchone()
@@ -2672,24 +2625,22 @@ def run(cfg, task):
                         # 避免把历史全量带入日常任务。
                         window_groups[(start_date(end, plan["years"]), end)] = symbols
                     elif ds == "日历":
-                        if calendar_window:
-                            window_groups[calendar_window] = []
+                        for interval in calendar_window:
+                            window_groups[interval] = []
                     elif (source in ("tencent", "sina") and ds == "行情快照") or (source == "tencent" and ds == "交易状态"):
                         # 休市时返回最近交易日的快照，按真实报价日期去重。
                         window_groups[(end - timedelta(days=7), end)] = symbols
-                    elif mode in ("history", "incremental") and strategy_of(ds) in (
-                        "watermark_7d", "watermark_3d", "period_upsert",
-                    ):
+                    elif mode in ("history", "incremental") and policy in ("range", "intraday", "period") and ds not in DATASETS:
                         for sym in symbols or [""]:
                             bounds = cursors.get(sym, (None, None))
-                            intervals = missing.get(sym, modes.windows(mode, start, window_end, *bounds, revision))
+                            intervals = modes.windows(mode, start, window_end, *bounds, revision)
                             for interval in intervals:
                                 group = window_groups.setdefault(interval, [])
                                 if sym:
                                     group.append(sym)
                     elif not symbols:
                         earliest, latest = cursors.get("", (None, None))
-                        for lo, hi in incremental_ranges(ds, start, window_end, earliest, latest):
+                        for lo, hi in incremental_ranges(ds, start, window_end, earliest, latest, revision=revision):
                             window_groups[(lo, hi)] = []
                     else:
                         for sym in symbols:
@@ -2703,7 +2654,7 @@ def run(cfg, task):
                             ):
                                 continue
                             for lo, hi in incremental_ranges(
-                                ds, start, window_end, earliest, latest, last_observed=last_observed,
+                                ds, start, window_end, earliest, latest, revision=revision,
                             ):
                                 window_groups.setdefault((lo, hi), []).append(sym)
 
@@ -2843,34 +2794,37 @@ def run(cfg, task):
                 try:
                     with cfg.db() as db:
                         guard(db, task, progress)
+                        stats = {}
                         written = (
-                            store_daily(db, task, market, source, batch)
+                            store_daily(db, task, market, source, batch, stats=stats)
                             if ds == "日线"
-                            else store(db, task, ds, market, source, batch)
+                            else store(db, task, ds, market, source, batch, stats=stats)
                         )
                         if (
                             (source not in ("local", "csv") or (source == "local" and ds == "筹码分布"))
                             and not repair
                         ):
+                            if batch and (refresh or ds in DATASETS or not symbols):
+                                # 只有有效窗口能扩展确认边界，空历史段不能随成功尾段推进。
+                                lower = min((lo for lo, _, _ in completed_windows), default=start)
+                                upper = max((hi for _, hi, _ in completed_windows), default=window_end)
+                                progress_store.refreshed(
+                                    db, cursor_dataset, market, keys, source,
+                                    end if latest_only else lower, upper, batch,
+                                )
                             for win_start, win_end, win_symbols in completed_windows:
-                                if tracked and ds != "日线" and not latest_only:
+                                if refresh or not win_symbols:
+                                    if dividends and not batch:
+                                        _advance_cursors(db, cursor_dataset, market, win_symbols, win_start, win_end)
+                                    continue
+                                if win_symbols and not latest_only:
                                     actual = {r["s"] for r in batch if str(win_start) <= str(r["d"]) <= str(win_end)}
-                                    stock_tracking.record(db, ds, source, (), checked={
-                                        s: (win_start, win_end) for s in win_symbols if s in actual
-                                    })
+                                    win_symbols = [s for s in win_symbols if s in actual]
+                                    if not win_symbols:
+                                        continue
                                 _advance_cursors(
                                     db, cursor_dataset, market, win_symbols, end if latest_only else win_start, win_end
                                 )
-                        if index in ths_names and ds in feeds.public.RANGED and batch:
-                            preflight.record_prefix(
-                                db,
-                                ds,
-                                market,
-                                ths_names[index],
-                                start,
-                                batch,
-                                cache.get("ths_years"),
-                            )
                         if cache["public_starts"]:
                             feeds.public.record_starts(db, ds, market, cache["public_starts"])
                         guard(db, task, progress)
@@ -2882,6 +2836,7 @@ def run(cfg, task):
                     tracker.writing = False
                 backoff.record(source, ds, None)
                 tracker.log("更新成功", source, received=len(batch), written=written)
+                item.update(stats)
                 attempt["received"] = len(batch)
                 item["received"] += len(batch)
                 item["written"] += written

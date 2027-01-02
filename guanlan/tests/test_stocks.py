@@ -96,7 +96,7 @@ def test_quotes(cfg, monkeypatch):
             assert [
                 r["symbol"]
                 for r in db.execute(
-                    "SELECT symbol FROM sync_cursor WHERE dataset='行情快照'"
+                    "SELECT symbol FROM collection_cursor WHERE dataset='行情快照'"
                 )
             ] == ["SH.600004"]
         assert calls == ["https://qt.gtimg.cn/q=sh600004,sh600005"]

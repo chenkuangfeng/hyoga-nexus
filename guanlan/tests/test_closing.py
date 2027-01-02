@@ -109,7 +109,7 @@ def test_batch_end_to_end(cfg, monkeypatch):
         assert len(bars) == 3 and bars[0]["volume"] == 8000
         assert bars[0]["closing"] == 11 and bars[0]["turnover"] == Decimal("0.01")
         assert db.execute("SELECT count(*) n FROM capital_flow").fetchone()["n"] == 15
-        assert db.execute("SELECT count(*) n FROM sync_cursor").fetchone()["n"] == 9
+        assert db.execute("SELECT count(*) n FROM collection_cursor").fetchone()["n"] == 9
     second = execute(cfg, "repeat", "scheduled")
     assert len(calls) == 3 and all(r["skipped"] for r in second["result"])
 
@@ -372,8 +372,7 @@ def test_initial_long_daily_range(cfg, monkeypatch, source):
         gaps = universe.missing(db, "SH.600001", DAY, 10, True, {
             DAY - timedelta(days=i): True for i in range(3654)
         })
-        assert len(gaps) == 2
-        assert gaps[0][1] < DAY.replace(year=2021) < gaps[1][0]
+        assert gaps == []  # 已确认首尾，内部缺失交由质量核验。
 
 
 def test_tencent_pacing_and_pages(cfg, monkeypatch):

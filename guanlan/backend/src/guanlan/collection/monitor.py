@@ -170,7 +170,7 @@ def report(db):
         r["dataset"]: r["stamp"]
         for r in db.execute(
             """SELECT split_part(dataset, ':', 1) AS dataset, max(last_synced_at) AS stamp
-               FROM sync_cursor GROUP BY 1"""
+               FROM collection_cursor GROUP BY 1"""
         )
     }
     for row in tables:

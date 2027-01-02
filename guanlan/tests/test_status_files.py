@@ -190,32 +190,30 @@ def test_lease_progress_and_cancel(cfg, monkeypatch):
             == seen[-1]
         )
         assert db.execute("select count(*) n from parquet_file").fetchone()["n"] == 32
-        assert db.execute("select count(*) n from sync_cursor").fetchone()["n"] == 32
+        assert db.execute("select count(*) n from collection_cursor").fetchone()["n"] == 32
 
 
 def test_status_gaps(cfg):
-    """同片不同股票的空洞不得互相填充，随后补报只追加对应日期。"""
-    from guanlan.collection.status_history import _advance_received
+    """同片不同股票独立计算首尾，补报不缩短边界。"""
+    from guanlan.stock_tracking import record
 
     a, b = SYMBOLS[:2]
     middle = DAY + timedelta(days=1)
     last = DAY + timedelta(days=2)
     with cfg.db() as db:
-        _advance_received(
-            db, "SH", [a, b], {a: [(DAY, None), (last, None)], b: [(middle, None)]}
-        )
+        record(db, "交易状态", "baostock", [(a, DAY), (a, last), (b, middle)])
         assert [
             r["symbol"]
             for r in db.execute(
-                "SELECT symbol FROM sync_cursor WHERE covered_dates @> %s::date",
+                "SELECT symbol FROM collection_cursor WHERE checked_from = %s::date",
                 (middle,),
             )
         ] == [b]
-        _advance_received(db, "SH", [a], {a: [(middle, None)]})
+        record(db, "交易状态", "baostock", [(a, middle)])
         assert [
             r["symbol"]
             for r in db.execute(
-                "SELECT symbol FROM sync_cursor WHERE covered_dates @> daterange(%s,%s,'[]')",
+                "SELECT symbol FROM collection_cursor WHERE checked_from<=%s and checked_until>=%s",
                 (DAY, last),
             )
         ] == [a]

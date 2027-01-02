@@ -13,6 +13,7 @@ from ..market.windows import ZONE
 from ..service import audit
 from . import engine, modes, pools
 from .catalog import GROUPS, OWNER, Selection, supported
+from .cursors import POLICY
 from .tables import table_name
 
 NAMES = {
@@ -72,6 +73,7 @@ class Change(BaseModel, extra="forbid"):
     config: dict
     parts: dict[str, Selection] | None = None
     revisions: dict[str, modes.RevisionDays] | None = None
+    refresh_minutes: dict[str, int] | None = Field(default=None, strict=True)
     rate: int | None = Field(default=None, ge=6, le=200)
 
 
@@ -202,7 +204,10 @@ def dispatch(
     ).fetchall()
     if previous:
         return [r["id"] for r in previous]
-    revisions = operation.revisions if operation else {}
+    timing = db.execute(
+        "SELECT revisions,refresh_minutes FROM collection_plan WHERE code=%s", (code,)
+    ).fetchone()
+    revisions = operation.revisions if operation else timing["revisions"]
     # 默认执行保留字典和快照，仅让可回放数据按历史范围求差。
     # 显式 history 的兼容接口会过滤不可回放项目，不能用于默认的范围选择。
     previous_jobs = {}
@@ -255,7 +260,8 @@ def dispatch(
             ),
             operation=mode,
             original_cutoff=old["payload"]["daily_end"] if old else None,
-            revisions={d: revisions[d] for d in parts[o] if d in revisions},
+            revisions={d: revisions[d] for d in group if d in revisions},
+            refresh_minutes=timing["refresh_minutes"].get(group[0]),
             directory_job=directory_job if o == "boards" else None,
         )
         if old:
@@ -500,7 +506,7 @@ def register(app, authenticated, days=7):
 
     def list_clocks(db):
         """校验六项基础记录后再组装当前任务，读取不写入默认配置。"""
-        rows = {r["code"]: r for r in db.execute("SELECT code,managed,enabled,schedule_type,config,next_run_at,last_run_at,extra_slot,revision,revisions FROM collection_plan")}
+        rows = {r["code"]: r for r in db.execute("SELECT code,managed,enabled,schedule_type,config,next_run_at,last_run_at,extra_slot,revision,revisions,refresh_minutes FROM collection_plan")}
         if NAMES.keys() - rows.keys():
             raise HTTPException(503, "plan_records_missing")
         active = db.execute("""SELECT id,schedule_code,state,progress,created,finished_at,
@@ -562,6 +568,13 @@ def register(app, authenticated, days=7):
                 raise ValueError("invalid_input")
             revisions = row["revisions"] if data.revisions is None else data.revisions
             revisions = {d: n for d, n in revisions.items() if d in allowed}
+            intervals = row["refresh_minutes"] if data.refresh_minutes is None else data.refresh_minutes
+            if data.refresh_minutes is not None and any(
+                ds not in allowed or POLICY[ds] != "whole" or not 1 <= minutes < 1440
+                for ds, minutes in intervals.items()
+            ):
+                raise ValueError("invalid_input")
+            intervals = {ds: minutes for ds, minutes in intervals.items() if ds in allowed}
             if data.enabled and not allowed:
                 raise ValueError("invalid_input")
             at = (
@@ -575,13 +588,14 @@ def register(app, authenticated, days=7):
             raise HTTPException(422, "invalid_input") from exc
         db.execute(
             """UPDATE collection_plan SET managed=true,enabled=%s,config=%s,schedule_type=%s,
-            next_run_at=%s,revisions=%s,revision=revision+1 WHERE code=%s""",
+            next_run_at=%s,revisions=%s,refresh_minutes=%s,revision=revision+1 WHERE code=%s""",
             (
                 data.enabled,
                 Jsonb(timing),
                 data.schedule_type,
                 at,
                 Jsonb(revisions),
+                Jsonb(intervals),
                 code,
             ),
         )

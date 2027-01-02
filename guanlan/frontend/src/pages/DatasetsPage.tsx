@@ -38,12 +38,15 @@ interface Page {
   rows: Fact[];
 }
 const STRATEGY_LABELS: Record<string, string> = {
-  daily_latest: "当日最新覆盖",
-  watermark_3d: "水位增量 · 回看 3 天",
-  watermark_7d: "水位增量 · 回看 7 天",
-  period_upsert: "报告期/事件直更",
-  master_upsert: "主数据变更直更",
-  calendar_once: "按来源补齐日历缺口",
+  live: "实时刷新",
+  intraday: "首尾增量 · 当日刷新",
+  range: "首尾增量",
+  period: "报告期与披露日期",
+  master: "主数据 · 每日刷新",
+  whole: "整份获取 · 每日刷新",
+  cycle: "按季度或年度采集",
+  calendar: "按市场扩展日历首尾",
+  derived: "输入或算法变化时重算",
 };
 const display = (v: unknown) =>
   v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v);

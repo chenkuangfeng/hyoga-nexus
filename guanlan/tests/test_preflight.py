@@ -74,11 +74,11 @@ def test_missing_daily(cfg, monkeypatch):
             metric = row["dataset_progress"][0]
             assert metric["skip_reasons"] == {"missing_daily": 8394}
             assert metric["written"] == 0
-        assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+        assert not db.execute("SELECT 1 FROM collection_cursor").fetchone()
 
 
 def test_cursor_gaps(cfg):
-    """股票仅看新跟踪表的两个边界，旧水位不参与新计划判断。"""
+    """低频数据需核对来源和刷新日期，不能单凭区间提前跳过。"""
     from guanlan import stock_tracking
 
     with cfg.db() as db:
@@ -99,7 +99,7 @@ def test_cursor_gaps(cfg):
             0,
         )
         for i in range(2)
-    ] == ["covered", None]
+    ] == [None, None]
 
 
 def test_status_chunks(cfg, monkeypatch):
@@ -147,7 +147,7 @@ def test_status_chunks(cfg, monkeypatch):
         )
         assert (
             db.execute(
-                "select count(*) n from sync_cursor where covered_dates @> %s::date",
+                "select count(*) n from collection_cursor where %s::date between checked_from and checked_until",
                 (DAY,),
             ).fetchone()["n"]
             == 65
@@ -172,7 +172,7 @@ def test_dependencies(cfg):
 
 
 def test_board_prefix(cfg):
-    """探测过的前段短期复用，仍补中间缺日，扩大范围时重新探测。"""
+    """按已检查范围跳过板块，扩大范围时重新获取。"""
     ds = "同花顺概念日线"
     start = DAY - timedelta(days=3)
     first = start + timedelta(days=1)
@@ -191,12 +191,8 @@ def test_board_prefix(cfg):
 
         observe(first)
         observe(DAY)
-        preflight.record_prefix(
-            db, ds, "SH", "样本", start, [{"d": str(first)}], {DAY.year}
-        )
-        assert preflight._boards(db, ds, "SH", ["样本"], start, DAY)["样本"] == {
-            DAY.year
-        }
+        engine._advance_cursors(db, ds, "SH", ["样本"], start, DAY)
+        assert not preflight._boards(db, ds, "SH", ["样本"], start, DAY)["样本"]
         observe(DAY - timedelta(days=1))
         assert not preflight._boards(db, ds, "SH", ["样本"], start, DAY)["样本"]
         assert preflight._boards(
@@ -305,5 +301,5 @@ def test_status_single_failure(cfg, monkeypatch):
     assert outcomes[symbols[1]]["error"] == "status_memory_limit"
     with cfg.db() as db:
         assert [
-            r["symbol"] for r in db.execute("SELECT symbol FROM sync_cursor")
+            r["symbol"] for r in db.execute("SELECT symbol FROM collection_cursor")
         ] == symbols[:1]

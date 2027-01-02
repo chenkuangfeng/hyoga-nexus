@@ -83,6 +83,11 @@ def report(db: Connection) -> list[dict]:
                 row[field] = row.get(field, 0) + group[field]
             row["checked_at"] = snapshot["checked_at"]
             row["check"] = "缺必填项" if row["invalid"] else "必填齐全"
+            if group.get("boundary_mismatch") or group.get("calendar_gaps"):
+                row["progress_issue"] = "实收边界超出本地范围" if group.get("boundary_mismatch") else ""
+                if group.get("calendar_gaps"):
+                    row["progress_issue"] += f" 日历缺 {group['calendar_gaps']} 天"
+                row["check"] = "进度异常"
             for field, choose in (("first_day", min), ("last_day", max)):
                 if group[field]:
                     row[field] = choose(row.get(field, group[field]), group[field])

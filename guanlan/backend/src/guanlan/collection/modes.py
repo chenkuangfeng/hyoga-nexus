@@ -27,7 +27,7 @@ def replayable(ds):
     """快照、字典和无时间参数的 SDK 对象无法重放历史。"""
     if ds in DATASETS:
         return ds in RANGED or DATASETS[ds].scope in ("quarter", "fund")
-    return strategy_of(ds) not in ("daily_latest", "master_upsert") and ds != "六类池"
+    return strategy_of(ds) not in ("live", "master", "whole") and ds != "六类池"
 
 
 def scope(db, code, parts, op):
@@ -115,20 +115,11 @@ def windows(mode, start, end, earliest, latest, revision=0):
 
 
 def missing(db, dataset, market, symbols, start, end):
-    """仅对成功的请求段求差。升级前没有区间并集的水位继续按首尾边界解释。"""
-    rows = db.execute(
-        """SELECT symbol, datemultirange(daterange(%s,%s,'[]')) -
-             coalesce(covered_dates,datemultirange(daterange(earliest_date,latest_date,'[]'))) AS gaps
-           FROM sync_cursor WHERE dataset=%s AND market=%s AND symbol=ANY(%s)
-             AND earliest_date IS NOT NULL AND latest_date IS NOT NULL""",
-        (start, end, dataset, market, symbols or [""]),
-    )
-    return {
-        r["symbol"]: [
-            (span.lower, span.upper - timedelta(days=1)) for span in r["gaps"]
-        ]
-        for r in rows
-    }
+    """按确认边界只扩展首尾，内部缺失交给质量检查。"""
+    from .cursors import read
+
+    return {s: windows("history", start, end, *span)
+            for s, span in read(db, dataset, market, symbols).items()}
 
 
 def reusable(dataset):

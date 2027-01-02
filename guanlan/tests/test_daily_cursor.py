@@ -31,10 +31,10 @@ def test_migrate_cursor_and_names(cfg):
             db.execute("SELECT to_regclass('daily_source') AS old").fetchone()["old"]
             is None
         )
-        (c,) = db.execute("SELECT * FROM sync_cursor WHERE market='SH'").fetchall()
+        (c,) = db.execute("SELECT * FROM collection_cursor WHERE market='SH'").fetchall()
         assert c["requested_from"] == date(2021, 1, 1)
-        assert c["earliest_date"] == date(2024, 1, 1)
-        assert c["latest_date"] == date(2025, 9, 28)
+        assert c["checked_from"] == date(2024, 1, 1)
+        assert c["checked_until"] == date(2025, 9, 28)
         assert c["last_synced_at"].date() == date(2025, 10, 1)
         record_request(db, "SH.600001", date(2024, 1, 1))
         record_request(db, "HK.00700", date(2020, 1, 1))

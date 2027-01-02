@@ -41,22 +41,11 @@ def collect(settings, task, client, symbol, result, check, authorize):
                 "SELECT vendor FROM source_cooldown WHERE retry_at > now()"
             )
         }
-        bounds = (
-            db.execute(
-                """SELECT requested_from FROM sync_cursor
-                   WHERE dataset='日线' AND market=%s AND symbol=%s""", (symbol.split(".")[0], symbol)
-            ).fetchone()
-            or {}
-        )
-        if bounds and "daily_ranges" not in task:
-            bounds.update(
-                db.facts(
-                    "daily_bar",
-                    "SELECT max(day) AS latest FROM daily_bar WHERE symbol=?",
-                    (symbol,),
-                    symbols={symbol},
-                ).fetchone()
-            )
+        bounds = db.execute(
+            """SELECT least(checked_from,requested_from) AS first,checked_until AS last
+               FROM collection_cursor WHERE dataset='日线' AND market=%s AND symbol=%s""",
+            (symbol.split(".")[0], symbol)
+        ).fetchone() or {}
     router = market.DailyRouter(
         # authorize 在每页和备用入口前按数据库时隙限速，不能再固定等待一次。
         requests_per_minute=task["payload"]["rate"], blocked=blocked, on_limit=cool_down,
@@ -64,9 +53,11 @@ def collect(settings, task, client, symbol, result, check, authorize):
     )
     start = history_start(symbol, market.start_date(to, result["years"]))
     repair = task["payload"].get("repair")
-    intervals = market.windows(start, to, bounds.get("requested_from"), bounds.get("latest"))
+    if task["payload"].get("force"):
+        bounds = {}
+    revision = task["payload"].get("revisions", {}).get("日线", 0)
+    intervals = market.windows(start, to, bounds.get("first"), bounds.get("last"), revision=revision)
     if "daily_ranges" in task:
-        # 单股首次采集缺少日历时可能给出完整历史区间，腾讯每页最多 640 行。
         intervals = (
             page for lo, hi in task["daily_ranges"]
             for page in market.windows(lo, hi, None, None)
@@ -75,7 +66,9 @@ def collect(settings, task, client, symbol, result, check, authorize):
         day = datetime.fromisoformat(repair["day"]).date()
         intervals = [(day, day)]
     empty_window = False
+    attempted = False
     for lo, hi in intervals:
+        attempted = True
         try:
             page = router.fetch(client, symbol, lo, hi, authorize, result["attempts"])
         except market.SourceError as exc:
@@ -91,6 +84,11 @@ def collect(settings, task, client, symbol, result, check, authorize):
         with settings.db() as db:
             check(db)
             result["written"] += market.save(db, task["id"], symbol, None if repair else lo, page)
+            if not repair and page.rows:
+                from .collection.cursors import advance
+                advance(db, "日线", symbol[:2], [symbol], lo, hi)
             result["received"] += len(page.rows)
+    if not attempted:
+        result["skipped"] = "covered"
     if empty_window:
         raise market.SourceError("no_data")

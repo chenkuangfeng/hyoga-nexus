@@ -39,6 +39,7 @@ export type Clock = {
   enabled: boolean;
   revision: number;
   revisions?: Record<string, number>;
+  refresh_minutes?: Record<string, number>;
   schedule_type: string;
   config: {
     time?: string;
@@ -97,6 +98,8 @@ export function Configure({
 }) {
   const plan = row.clock;
   const [kind, setKind] = useState(plan.schedule_type);
+  const [intervals, setIntervals] = useState(plan.refresh_minutes ?? {});
+  const [revisions, setRevisions] = useState(plan.revisions ?? {});
   const [config, setConfig] = useState(plan.config);
   const [enabled, setEnabled] = useState(
     enable ||
@@ -522,6 +525,37 @@ export function Configure({
           setConfig(c);
         }}
       />
+      {selected.some(r => ["range", "period", "cycle", "intraday"].includes(catalog.strategies?.[r.ds] ?? "")) && (
+        <details>
+          <summary>修订回看天数（默认 0，盘中数据始终刷新当日）</summary>
+          <Flex gap={12} wrap>
+            {[...new Set(selected.map(r => r.ds))].filter(ds =>
+              ["range", "period", "cycle", "intraday"].includes(catalog.strategies?.[ds] ?? "")
+            ).map(ds => (
+              <label key={ds}>{datasetLabel(ds)}{" "}
+                <InputNumber min={0} max={366} precision={0}
+                  value={revisions[ds] ?? 0}
+                  onChange={value => setRevisions({...revisions, [ds]: value ?? 0})} />
+              </label>
+            ))}
+          </Flex>
+        </details>
+      )}
+      {selected.some(r => catalog.strategies?.[r.ds] === "whole") && (
+        <details>
+          <summary>整份数据刷新间隔（分钟，留空为每日一次）</summary>
+          <Typography.Paragraph type="secondary">仅在计划触发时判断是否到期，跨日后重新获取。</Typography.Paragraph>
+          <Flex gap={12} wrap>
+            {[...new Set(selected.map(r => r.ds))].filter(ds => catalog.strategies?.[ds] === "whole").map(ds => (
+              <label key={ds}>{datasetLabel(ds)}{" "}
+                <InputNumber min={1} max={1439} precision={0} placeholder="每日"
+                  value={intervals[ds] || null}
+                  onChange={value => setIntervals({...intervals, [ds]: value ?? 0})} />
+              </label>
+            ))}
+          </Flex>
+        </details>
+      )}
       {timing.data && (
         <Typography.Text type="secondary">
           预计触发（北京时间） · {timing.data.next_runs.map(time).join(" / ")}
@@ -903,6 +937,12 @@ export function Configure({
               config,
               parts,
               revision: plan.revision,
+              refresh_minutes: Object.fromEntries(Object.entries(intervals).filter(
+                ([ds, minutes]) => minutes > 0 && selected.some(r => r.ds === ds)
+              )),
+              revisions: Object.fromEntries(Object.entries(revisions).filter(
+                ([ds, days]) => days > 0 && selected.some(r => r.ds === ds)
+              )),
               rate,
             })
           }

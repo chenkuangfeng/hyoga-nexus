@@ -414,9 +414,9 @@ class WarehouseConnection(Connection):
         self._mark(table, rows)
         if rows and table in DATASET_TABLES.values():
             ds = next(k for k,v in DATASET_TABLES.items() if v == table)
-            self.execute("DELETE FROM stock_collection_cursor WHERE symbol=%s AND dataset=%s", (symbol,ds))
+            self.execute("DELETE FROM collection_cursor WHERE symbol=%s AND split_part(dataset,':',1)=%s", (symbol,ds))
 
-    def merge(self, table: str, rows: list[dict], *, replace: bool = False, changes: dict | None = None) -> int:
+    def merge(self, table: str, rows: list[dict], *, replace: bool = False, changes: dict | None = None, stats=None, track=True) -> int:
         """按日线或通用业务键合并批次。重复业务键取批内最后值，未改变的行不发布。changes 可按证券累计实写行数。"""
         if not rows:
             return 0
@@ -521,7 +521,10 @@ class WarehouseConnection(Connection):
         if changes is not None:
             for _, symbol, _ in changed:
                 changes[symbol] = changes.get(symbol, 0) + 1
-        if daily:
+        if stats is not None:
+            stats["inserted"] = sum(action == "INSERT" for action, _, _ in changed)
+            stats["updated"] = len(changed) - stats["inserted"]
+        if daily and track:
             self.track_file_rows(
                 "日线", rows[-1]["provider"],
                 ((r["symbol"], r["day"]) for r in rows if r["adjust"] == "none"),

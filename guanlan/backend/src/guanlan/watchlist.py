@@ -353,7 +353,7 @@ def search_securities(db: Connection, query_text: str, limit: int = 20) -> list[
         """WITH merged AS (
              SELECT symbol,market,name FROM security_directory
              UNION ALL
-             SELECT c.symbol,c.market,'' FROM sync_cursor c
+             SELECT c.symbol,c.market,'' FROM collection_cursor c
              WHERE c.dataset='日线' AND c.symbol<>''
                AND NOT EXISTS (SELECT FROM security_directory d WHERE d.symbol=c.symbol)
            )
@@ -613,7 +613,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         ).fetchall()
 
     cursor = db.execute(
-        "SELECT last_synced_at FROM sync_cursor WHERE dataset='日线' AND market=%s AND symbol=%s",
+        "SELECT last_synced_at FROM collection_cursor WHERE dataset='日线' AND market=%s AND symbol=%s",
         (sym.split(".")[0], sym),
     ).fetchone()
     bars = merged_daily_bars(db, sym, limit=750)

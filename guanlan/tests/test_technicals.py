@@ -164,7 +164,7 @@ def test_status_refresh(cfg):
         ]
         store(db, {"id": 1}, "筹码分布", "SH", "local", rows)
         db.execute(
-            """INSERT INTO sync_cursor(dataset,market,symbol,earliest_date,latest_date,last_synced_at)
+            """INSERT INTO collection_cursor(dataset,market,symbol,checked_from,checked_until,last_synced_at)
             VALUES ('筹码分布','SH',%s,%s,%s,clock_timestamp())""",
             (symbol, start, end),
         )

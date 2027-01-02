@@ -77,7 +77,8 @@ def test_windows():
     assert pages[0][1] == end and pages[-1][0] == start
     assert sum((b - a).days + 1 for a, b in pages) == (end - start).days + 1
     assert all((b - a).days < 600 for a, b in pages)
-    assert list(market.windows(start, end, start, end)) == [
+    assert not list(market.windows(start, end, start, end))
+    assert list(market.windows(start, end, start, end, revision=7)) == [
         (end - timedelta(days=6), end)
     ]
     assert market.cutoff(datetime(2024, 3, 1, 17, tzinfo=market.ZONE)) == date(
@@ -130,12 +131,13 @@ def test_daily(cfg, monkeypatch):
             assert jobs.run_one(cfg)
             result = c.get(f"jobs/{job}").json()
             assert result["state"] == "partial"
-            assert result["result"][0]["written"] == {"a": 2, "b": 0, "c": 1}[key]
+            assert result["result"][0]["written"] == {"a": 2, "b": 0, "c": 0}[key]
             if key == "b":
                 close = "3"
         assert c.get("datasets/日线").json()["total"] == 2
         assert c.get("market").json()["rows"][0]["bars"] == 2
-        assert c.get("market/HK.00700").json()[0]["closing"] == 3
+        assert c.get("market/HK.00700").json()[0]["closing"] == 2
+        assert calls.count("HK.00700") == 2  # 首次两页，重复执行不联网。
         assert c.get("market/HK.00001").status_code == 404
         with cfg.db() as db:
             assert (

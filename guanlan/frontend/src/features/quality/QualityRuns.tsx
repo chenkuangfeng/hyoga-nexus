@@ -20,6 +20,7 @@ type Run = {
     added: number | null;
     resolved: number | null;
     invalid: number;
+    progress_issues?: number;
   };
 };
 type Issue = {
@@ -106,6 +107,7 @@ export function QualityRuns({
               render: (_, r) =>
                 r.processed + "/" + r.total + " · " + (r.report?.reused ?? "—"),
             },
+            { title: "进度异常项", render: (_, r) => r.report?.progress_issues ?? "—" },
             { title: "来源缺项行", render: (_, r) => r.report?.invalid ?? "—" },
             {
               title: "个股异常项（新增 / 消除）",

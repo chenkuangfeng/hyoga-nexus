@@ -94,27 +94,18 @@ def missing(
     db, symbol: str, end: date, years: int, initialize: bool,
     verified_calendar: dict[date, bool] | None = None,
 ):
-    """按实际日线和日历算缺口。无日历的历史允许首次回填，已覆盖区间按已知开市日补洞。"""
+    """历史只补确认范围两端。没有日历时沿用工作日和来源边界。"""
+    from ..stock_tracking import bounds
+
     start = start_date(end, years) if initialize else end
-    days = {
-        r["day"]
-        for r in db.facts(
-            "daily_bar",
-            "SELECT day FROM daily_bar WHERE symbol=? AND adjust='none' AND day BETWEEN ? AND ?",
-            (symbol, start, end),
-            symbols={symbol},
-            lo=start,
-            hi=end,
-        )
-    }
+    span = bounds(db, "日线", [symbol]).get(symbol)
     suspended = suspensions(db, [symbol], start, end)
     if not initialize:
-        return [] if days or suspended else [(end, end)]
+        return [] if suspended or (span and span[0] <= end <= span[1]) else [(end, end)]
     listing = db.execute(
         "SELECT list_date FROM a_share WHERE symbol=%s", (symbol,)
     ).fetchone()
     start = history_start(symbol, max(start, (listing or {}).get("list_date") or start))
-    bounds = {"lo": min(days, default=None), "hi": max(days, default=None)}
     calendar = verified_calendar
     if calendar is None:
         calendar = {
@@ -131,17 +122,13 @@ def missing(
     for i in range((end - start).days + 1):
         day = start + timedelta(days=i)
         opened = calendar.get(day)
-        if day in days or (symbol, day) in suspended:
+        if (span and span[0] <= day <= span[1]) or (symbol, day) in suspended:
             contiguous = False
             continue
         if opened is False:
             continue
-        if opened is None:
-            if bounds["lo"] and bounds["lo"] <= day <= bounds["hi"]:
-                contiguous = False
-                continue
-            if day.weekday() >= 5:
-                continue
+        if opened is None and day.weekday() >= 5:
+            continue
         if contiguous:
             ranges[-1] = (ranges[-1][0], day)
         else:
@@ -281,10 +268,10 @@ def scheduled_gaps(
         start = history_start(symbol, start)
     if start > end:
         return []
-    if tracked and not force and not revision:
+    if tracked and not force:
         from .. import stock_tracking
         return stock_tracking.windows(db, dataset, symbol, start, end, single=single,
-                                      incremental=incremental, calendar=calendar)
+                                      incremental=incremental, calendar=calendar, revision=revision)
     days = set() if force else {
         row["day"]
         for row in db.facts(
@@ -317,11 +304,11 @@ def scheduled_gaps(
         # 无日历时，已请求区间可避免反复请求上市前和休市日；日历到齐后仍按实收查漏。
         key = "交易状态:baostock" if dataset == "交易状态" else dataset
         cursor = db.execute(
-            """SELECT earliest_date,latest_date,requested_from FROM sync_cursor
+            """SELECT checked_from,checked_until,requested_from FROM collection_cursor
                WHERE dataset=%s AND market=%s AND symbol=%s""", (key, symbol[:2], symbol)
         ).fetchone() or {}
-        first = start if incremental else min(min(days), cursor.get("earliest_date") or end, cursor.get("requested_from") or end)
-        last = max(max(days), cursor.get("latest_date") or start)
+        first = start if incremental else min(min(days), cursor.get("checked_from") or end, cursor.get("requested_from") or end)
+        last = max(max(days), cursor.get("checked_until") or start)
         return [(lo, hi) for lo, hi in (
             (start, first - timedelta(days=1)),
             (last + timedelta(days=1), end),

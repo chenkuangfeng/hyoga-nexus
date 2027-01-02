@@ -15,6 +15,7 @@ interface Route {
   check?: string;
   records?: number;
   invalid?: number;
+  progress_issue?: string;
   first_day?: string;
   last_day?: string;
   attempts: number;
@@ -38,7 +39,8 @@ export function SourceAudit() {
     [state, setState] = useState<string>();
   const rows = query.data ?? [];
   const filters: Record<string, (r: Route) => boolean> = {
-    缺必填项: (r) => r.check === "缺必填项",
+    缺必填项: (r) => !!r.invalid,
+    进度异常: (r) => !!r.progress_issue,
     检查失败: (r) => r.check === "检查失败",
     未检查: (r) => !r.checked_at,
     无记录: (r) => r.check === "无记录",
@@ -143,7 +145,7 @@ export function SourceAudit() {
           { title: "来源", dataIndex: "name" },
           { title: "市场", dataIndex: "market" },
           { title: "配置", dataIndex: "configuration" },
-          { title: "本地核查", render: (_, r) => r.check ?? "未检查" },
+          { title: "本地核查", render: (_, r) => r.progress_issue || (r.check ?? "未检查") },
           {
             title: "本地行数",
             align: "right",

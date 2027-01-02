@@ -17,28 +17,6 @@ MAX_DAYS = 20
 MAX_ROWS = 60000
 
 
-def _advance_received(db, market, symbols, pending):
-    """按实际收齐的证券日期聚合区间。每片只更新一次水位，保留休市和缺报形成的空洞。"""
-    pairs = [(symbol, day) for symbol in symbols for day, _ in pending[symbol]]
-    db.execute(
-        """
-        INSERT INTO sync_cursor(dataset,market,symbol,earliest_date,latest_date,last_synced_at,covered_dates)
-        SELECT '交易状态:baostock',%s,symbol,min(day),max(day),clock_timestamp(),
-               range_agg(daterange(day,day,'[]'))
-        FROM unnest(%s::text[],%s::date[]) AS d(symbol,day)
-        GROUP BY symbol ORDER BY symbol
-        ON CONFLICT(dataset,market,symbol) DO UPDATE SET
-            covered_dates=coalesce(sync_cursor.covered_dates,
-                CASE WHEN sync_cursor.earliest_date IS NOT NULL AND sync_cursor.latest_date IS NOT NULL
-                    THEN datemultirange(daterange(sync_cursor.earliest_date,sync_cursor.latest_date,'[]'))
-                    ELSE '{}'::datemultirange END) + excluded.covered_dates,
-            earliest_date=least(sync_cursor.earliest_date,excluded.earliest_date),
-            latest_date=greatest(sync_cursor.latest_date,excluded.latest_date),
-            last_synced_at=clock_timestamp()""",
-        (market, [s for s, _ in pairs], [d for _, d in pairs]),
-    )
-
-
 def commit_rows(cfg, task, progress, pending, outcomes, *, guard, store, ready):
     """分片提交状态和真实日期水位。内存不足时回滚并缩小分片，绝不重放已提交部分。"""
 
@@ -67,7 +45,6 @@ def commit_rows(cfg, task, progress, pending, outcomes, *, guard, store, ready):
             with cfg.db() as db:
                 db.guard_publication(check)
                 store(db, task, "交易状态", market, "baostock", rows, changes=changes)
-                _advance_received(db, market, symbols, pending)
         except duckdb.OutOfMemoryException:
             if len(symbols) == 1:
                 raise

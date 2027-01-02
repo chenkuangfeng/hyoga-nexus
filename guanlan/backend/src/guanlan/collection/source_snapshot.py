@@ -34,6 +34,52 @@ def _statement(dataset: str) -> str:
         FROM "{DATASET_TABLES[dataset]}" GROUP BY 1,2"""
 
 
+def _check_progress(db, results):
+    """比对市场实收边界与本地事实。连续自然日只适用于日历，事件类不推断缺报。"""
+    from .cursors import POLICY
+
+    # 多来源按业务主键覆盖。完整性按同市场全部来源判定，异常归到最后记账的来源。
+    calendar_gaps = {
+        r["market"]: r["gaps"]
+        for r in db.execute(
+            """SELECT c.market,count(*) AS gaps FROM collection_cursor c
+        CROSS JOIN LATERAL generate_series(0,c.checked_until-c.checked_from) n
+        LEFT JOIN trade_calendar t ON t.market=c.market AND t.business_date=c.checked_from+n
+        WHERE c.dataset='日历' AND c.symbol='' AND t.is_open IS NULL GROUP BY c.market"""
+        )
+    }
+    for row in db.execute(
+        """SELECT split_part(dataset,':',1) AS ds,market,provider,
+        min(earliest_date) AS first,max(latest_date) AS last
+        FROM collection_cursor WHERE provider IS NOT NULL AND earliest_date IS NOT NULL
+        GROUP BY 1,2,3"""
+    ):
+        ds, market, provider = row["ds"], row["market"], row["provider"]
+        if ds not in results or POLICY[ds] == "live":
+            continue
+        venues = [r for r in results[ds] if r["venue"] == market]
+        mismatch = (
+            not venues
+            or min(r["first_day"] for r in venues) > str(row["first"])
+            or (max(r["last_day"] for r in venues) < str(row["last"]))
+        )
+        gaps = calendar_gaps.get(market, 0) if ds == "日历" else 0
+        if not mismatch and not gaps:
+            continue
+        record = next((r for r in venues if r["provider"] == provider), None)
+        if record is None:
+            record = {
+                "provider": provider,
+                "venue": market,
+                "records": 0,
+                "invalid": 0,
+                "first_day": None,
+                "last_day": None,
+            }
+            results[ds].append(record)
+        record.update(boundary_mismatch=mismatch, calendar_gaps=gaps)
+
+
 def scan(db, heartbeat):
     """在质量批次的一致性快照内聚合全部表，任一失败使整批回滚。"""
     results = {}
@@ -44,6 +90,7 @@ def scan(db, heartbeat):
             results[dataset] = list(db.facts(table, _statement(dataset)))
         except Exception as exc:
             raise RuntimeError(f"来源核查失败 · {dataset}") from exc
+    _check_progress(db, results)
     db.execute(
         """INSERT INTO source_quality_snapshot(metrics) VALUES(%s)
         ON CONFLICT(singleton) DO UPDATE SET metrics=excluded.metrics,

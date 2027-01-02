@@ -193,7 +193,7 @@ def derive(db: Connection, window: Window):
 def chip_ranges(db: Connection, symbol: str, start, end) -> list:
     """按日线修订时间和缺失交易日定位重算起点。保留原始历史作预热，防止成本分布断层。"""
     cursor = db.execute(
-        """SELECT last_synced_at FROM sync_cursor
+        """SELECT last_synced_at FROM collection_cursor
            WHERE dataset='筹码分布' AND market=%s AND symbol=%s""",
         (symbol[:2], symbol),
     ).fetchone()

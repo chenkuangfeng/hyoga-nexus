@@ -98,11 +98,13 @@ def test_failure_and_conflict(cfg, monkeypatch):
     def fail(*args):
         raise OSError("full")
 
+    with cfg.db() as db:
+        before = db.execute("SELECT * FROM collection_cursor").fetchall()
     monkeypatch.setattr(warehouse, "publish", fail)
     with pytest.raises(OSError, match="full"), cfg.db() as db:
         revise(db, "UPDATE daily_bar SET closing=10")
         db.execute(
-            "INSERT INTO sync_cursor(dataset,market,symbol,earliest_date,latest_date,last_synced_at) VALUES('日线','SH',%s,%s,%s,now())",
+            "INSERT INTO collection_cursor(dataset,market,symbol,checked_from,checked_until,last_synced_at) VALUES('日线','SH',%s,%s,%s,now()) ON CONFLICT(dataset,market,symbol) DO UPDATE SET checked_until=excluded.checked_until+1",
             (CODE, DAY, DAY),
         )
     with cfg.db() as db:
@@ -110,7 +112,7 @@ def test_failure_and_conflict(cfg, monkeypatch):
             db.facts("daily_bar", "SELECT closing FROM daily_bar").fetchone()["closing"]
             == 11
         )
-        assert not db.execute("SELECT FROM sync_cursor").fetchone()
+        assert db.execute("SELECT * FROM collection_cursor").fetchall() == before
         assert warehouse.vacuum(db) == 1
 
 

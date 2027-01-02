@@ -10,7 +10,7 @@ from ..market.windows import ZONE
 from . import quality, source_snapshot
 from .monitor import report
 
-RULES = "inputs-2"
+RULES = "inputs-3"
 
 
 class Cancelled(Exception):
@@ -179,6 +179,8 @@ def _publish(db, guard, run, incremental):
         reused=len(codes) - len(dirty),
         previous=previous,
         invalid=sum(r["invalid"] for rows in sources.values() for r in rows),
+        progress_issues=sum(bool(r.get("boundary_mismatch") or r.get("calendar_gaps"))
+                            for rows in sources.values() for r in rows),
         sources=len(sources),
     )
     progress(len(dirty))

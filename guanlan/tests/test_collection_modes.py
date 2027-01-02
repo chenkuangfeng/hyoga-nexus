@@ -118,20 +118,20 @@ def test_force_resume(cfg, monkeypatch):
 
 
 def test_disjoint_intervals(cfg):
-    """首尾水位相同的两次单日请求不覆盖中间日期。"""
+    """首尾之间的空洞不触发普通采集。"""
     day = timedelta(days=1)
     with cfg.db() as db:
         for current in (DAY - 2 * day, DAY, DAY):
             engine._advance_cursors(db, "席位", "SH", [], current, current)
         assert modes.missing(db, "席位", "SH", [], DAY - 2 * day, DAY) == {
-            "": [(DAY - day, DAY - day)]
+            "": []
         }
         engine._advance_cursors(db, "席位", "SH", [], DAY - day, DAY - day)
         assert modes.missing(db, "席位", "SH", [], DAY - 2 * day, DAY) == {"": []}
 
 
 def test_history_only_interior_gap(cfg):
-    """增量不回填内部空洞，补齐只请求缺少的开市日。"""
+    """普通计划跳过中间缺口，独立事实核验仍能定位缺失交易日。"""
     from fact_seed import bars
     from guanlan.collection import closing, universe
 
@@ -147,10 +147,12 @@ def test_history_only_interior_gap(cfg):
         )
         bars(db, symbol, first, 1)
         bars(db, symbol, DAY, 1)
+    with cfg.db() as db:
         assert closing.covered_history(
             db, "日线", [symbol], first, DAY, incremental=True
         ) == {symbol}
-        assert not closing.covered_history(db, "日线", [symbol], first, DAY)
+        assert closing.covered_history(db, "日线", [symbol], first, DAY) == {symbol}
+        assert not universe.scheduled_gaps(db, "日线", symbol, first, DAY, tracked=True)
         assert universe.scheduled_gaps(db, "日线", symbol, first, DAY) == [
             (middle, middle)
         ]
@@ -197,7 +199,7 @@ def test_public_intervals():
 
 
 def test_plan_window(cfg):
-    """旧回看配置不缩短默认查缺范围。"""
+    """计划回看配置传递到按首尾扩展的历史任务。"""
     from fastapi.testclient import TestClient
     from guanlan.api import create_app
 
@@ -222,7 +224,7 @@ def test_plan_window(cfg):
     with cfg.db() as db:
         ids = plans.dispatch(db, "close", "schedule", NOW)
         payload = db.execute("SELECT payload FROM job WHERE id=%s", (ids[0],)).fetchone()["payload"]
-        assert payload["operation"] == "history" and payload["revisions"] == {}
+        assert payload["operation"] == "history" and payload["revisions"] == {"日线": 2}
 
 
 def test_status_by_day(cfg, monkeypatch):

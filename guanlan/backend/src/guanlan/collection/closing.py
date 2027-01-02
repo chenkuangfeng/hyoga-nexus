@@ -196,7 +196,7 @@ def extract(q, call):
             yield from records
 
 
-def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=None, cutoff_only=None, tracked=False):
+def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=None, cutoff_only=None):
     """批查完整覆盖的证券，并将仅缺截止日的证券加入 cutoff_only。"""
     market = symbols[0][:2]
     trading = {
@@ -211,74 +211,23 @@ def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=
         trading.update(day for day, opened in calendar.items() if opened and start <= day <= end)
     if not trading:
         return set(symbols)
-    if tracked:
-        from .. import stock_tracking
-        limits = stock_tracking.bounds(db,ds,symbols)
-        covered = set()
-        for r in db.execute("SELECT symbol,list_date FROM a_share WHERE symbol=ANY(%s)",(symbols,)):
-            sym = r["symbol"]
-            lo = max(start,r["list_date"] or start)
-            span = limits.get(sym)
-            missing = {d for d in trading if d>=lo and (not span or d>span[1] or (not incremental and d<span[0]))}
-            if not missing:
-                covered.add(sym)
-            elif cutoff_only is not None and missing == {end}:
-                cutoff_only.add(sym)
-        return covered
-    table = table_name(ds)
-    column = "day" if ds == "日线" else "business_date"
-    condition = " AND adjust='none'" if ds == "日线" else ""
-    if incremental:
-        # 兼容旧增量任务，首次无基线时仍需采集。
-        last = {
-            r["symbol"]: r["latest"]
-            for r in db.facts(
-                table,
-                f'SELECT symbol,max({column}) AS latest FROM "{table}" WHERE symbol=ANY(%s) '
-                f"AND {column} BETWEEN %s AND %s{condition} GROUP BY symbol",
-                (symbols, start, end), symbols=symbols, lo=start, hi=end,
-            )
-        }
-        cutoff = max(trading)
-        if cutoff_only is not None and cutoff == end:
-            cutoff_only.update(s for s in symbols if {d for d in trading if s not in last or d > last[s]} == {end})
-        return {symbol for symbol in symbols if symbol in last and last[symbol] >= cutoff}
-    listings = {
-        r["symbol"]: r["listed"]
-        for r in db.execute(
-            "SELECT symbol,coalesce(list_date,%s) AS listed FROM a_share WHERE symbol=ANY(%s)",
-            (start, symbols),
-        )
-    }
-    received = {
-        r["symbol"]: set(r["days"])
-        for r in db.facts(
-            table,
-            f'SELECT symbol,array_agg(DISTINCT {column}) AS days FROM "{table}" WHERE symbol=ANY(%s) '
-            f"AND {column} BETWEEN %s AND %s{condition} GROUP BY symbol",
-            (symbols, start, end),
-            symbols=symbols,
-            lo=start,
-            hi=end,
-        )
-    }
-    if ds != "交易状态":
-        for symbol, day in suspensions(db, symbols, start, end):
-            received.setdefault(symbol, set()).add(day)
+    from .. import stock_tracking
+    limits = stock_tracking.bounds(db,ds,symbols)
     covered = set()
-    for symbol in symbols:
-        if symbol not in listings:
-            continue
-        missing = {day for day in trading - received.get(symbol, set()) if day >= listings[symbol]}
+    for r in db.execute("SELECT symbol,list_date FROM a_share WHERE symbol=ANY(%s)",(symbols,)):
+        sym = r["symbol"]
+        lo = max(start,r["list_date"] or start)
+        span = limits.get(sym)
+        missing = {d for d in trading if d>=lo and (not span or d>span[1] or (not incremental and d<span[0]))}
         if not missing:
-            covered.add(symbol)
+            covered.add(sym)
         elif cutoff_only is not None and missing == {end}:
-            cutoff_only.add(symbol)
+            cutoff_only.add(sym)
     return covered
 
 
-def covered_status(db, symbols, source, start, end, initialize, *, missing=None):
-    """按实收和来源边界确认可跳过项，missing 接收水位内遗漏的历史窗口。"""
+def covered_status(db, symbols, source, start, end, initialize):
+    """历史任务只检查确认边界，当日任务核对指定来源的快照。"""
     if source != "baostock" or not initialize:
         return {
             row["symbol"]
@@ -297,43 +246,13 @@ def covered_status(db, symbols, source, start, end, initialize, *, missing=None)
         r["symbol"]: r["first"]
         for r in db.execute(
             """SELECT a.symbol,greatest(%s,a.list_date) AS first FROM a_share a
-           JOIN sync_cursor c ON c.symbol=a.symbol AND c.market=a.market
+           JOIN collection_cursor c ON c.symbol=a.symbol AND c.market=a.market
            WHERE a.symbol=ANY(%s) AND c.dataset='交易状态:baostock'
-             AND c.earliest_date<=greatest(%s,a.list_date) AND c.latest_date>=%s""",
+             AND c.checked_from<=greatest(%s,a.list_date) AND c.checked_until>=%s""",
             (start, symbols, start, end),
         )
     }
-    if not covered:
-        return set()
-    trading = {
-        r["business_date"]
-        for r in db.execute(
-            """SELECT business_date FROM trade_calendar WHERE market=%s
-           AND business_date BETWEEN %s AND %s AND is_open""",
-            (symbols[0][:2], start, end),
-        )
-    }
-    rows = db.facts(
-        "security_status",
-        """SELECT symbol,array_agg(DISTINCT business_date) AS days FROM security_status
-           WHERE symbol=ANY(?) AND business_date BETWEEN ? AND ? AND provider='baostock'
-           AND suspended IS NOT NULL GROUP BY symbol""",
-        (list(covered), start, end),
-        symbols=covered.keys(),
-        lo=start,
-        hi=end,
-    )
-    done = set()
-    present = {row["symbol"]: set(row["days"]) for row in rows}
-    for symbol, first in covered.items():
-        days = present.get(symbol, set())
-        holes = sorted(day for day in trading - days if day >= first)
-        if days and not holes:
-            done.add(symbol)
-        elif missing is not None:
-            # 旧水位可能已覆盖整个请求范围。七天回看触及不到的内部缺口必须显式重取。
-            missing[symbol] = [(holes[0], holes[-1])] if holes else [(first, end)]
-    return done
+    return set(covered)
 
 
 def block_end(parts, index, limit, *, size=None):

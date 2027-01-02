@@ -163,7 +163,17 @@ function stepLabel(state: string, row?: DatasetProgress) {
       .filter(Boolean)
       .join(" · ");
   }
-  if (row?.written) return "新增或修订 " + row.written.toLocaleString() + " 条";
+  if (row?.received && row.inserted != null && row.updated != null &&
+      row.inserted + row.updated === row.written) {
+    return [
+      row.requests != null && `请求 ${row.requests} 次`,
+      `接收 ${row.received.toLocaleString()} 条`,
+      `新增 ${row.inserted.toLocaleString()}`,
+      `修订 ${row.updated.toLocaleString()}`,
+      `未变化 ${(row.received - row.written).toLocaleString()}`,
+    ].filter(Boolean).join(" · ");
+  }
+  if (row?.written) return "写入 " + row.written.toLocaleString() + " 条";
   if (state === "cancelled") return "已停止";
   if (row?.failed) return "失败 " + row.failed + " " + row.unit;
   if (row?.total && row.skip_reasons?.missing_daily === row.total)

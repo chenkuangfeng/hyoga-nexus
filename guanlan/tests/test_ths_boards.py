@@ -222,7 +222,7 @@ def test_ths_pipeline(cfg, monkeypatch):
             db.execute("SELECT count(*) n FROM public_ths_industry_members").fetchone()[
                 "n"
             ]
-            == 1
+            == 2  # 同日第二次执行复用首次完整名单。
         )
         assert "板块目录" not in query.catalog(db)["options"]
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:

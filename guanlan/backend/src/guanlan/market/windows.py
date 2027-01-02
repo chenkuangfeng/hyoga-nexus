@@ -23,18 +23,18 @@ def start_date(end: date, years: int) -> date:
 
 
 def windows(
-    start: date, end: date, earliest: date | None, latest: date | None
+    start: date, end: date, earliest: date | None, latest: date | None, *, revision=0
 ) -> Iterator[tuple[date, date]]:
-    """近期七日重查修订；历史扩档向前补。每片小于源 640 行上限。"""
+    """按配置回看修订，历史扩档只补首段。每片小于源 640 行上限。"""
     intervals = [(start, end)]
     if earliest and latest:
-        tail = max(start, latest - 6 * DAY)
+        tail = max(start, latest + (1 - revision) * DAY)
         # 长期停更时从旧水位向后追赶，断点重试不会越过尚未下载的中间页。
         while tail <= end:
             right = min(end, tail + 599 * DAY)
             yield tail, right
             tail = right + DAY
-        intervals = [(start, earliest - DAY)]
+        intervals = [(start, min(end, earliest - DAY))]
     for lo, hi in intervals:
         while hi >= lo:
             left = max(lo, hi - 599 * DAY)

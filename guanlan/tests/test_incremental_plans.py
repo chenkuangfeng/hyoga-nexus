@@ -28,15 +28,15 @@ def test_every_plan_has_incremental_policy():
     assert len(GROUPS) == 13 and len(OWNER) == 103
     assert set(INCREMENTAL_STRATEGY) == set(OWNER)
     for ds, strategy in INCREMENTAL_STRATEGY.items():
-        if strategy == "period_upsert":
+        if strategy == "period":
             old = date(2021, 1, 1)
             latest = DAY - timedelta(days=1)
             assert incremental_ranges(ds, old, DAY, old, latest) == [
-                (latest - timedelta(days=366), DAY)
+                (DAY, DAY)
             ]
             assert incremental_ranges(ds, old, DAY, date(2023, 1, 1), latest)[0] == (
                 old,
-                date(2023, 1, 1),
+                date(2022, 12, 31),
             )
 
 
@@ -64,7 +64,7 @@ def test_fixed_stock_cursor(cfg, monkeypatch, change):
         schedules.update_task(db, "reports", collection=plan)
     assert run(cfg, "reports", "pause")["state"] == "cancelled"
     with cfg.db() as db:
-        assert [r["symbol"] for r in db.execute("SELECT symbol FROM sync_cursor")] == [
+        assert [r["symbol"] for r in db.execute("SELECT symbol FROM collection_cursor")] == [
             A
         ]
         if change in ("source", "years"):
@@ -74,11 +74,10 @@ def test_fixed_stock_cursor(cfg, monkeypatch, change):
             )
     job = run(cfg, "reports", "resume", NOW + timedelta(days=int(change == "date")))
     assert job["state"] == "succeeded", job["result"]
-    # 扩档的首股分历史前段和近期修订两次请求，未提交的次股从完整范围开始。
-    expected = {"years": [A, A, B]}
-    assert calls[2:] == expected.get(change, [A, B])
+    # 已确认范围复用，跨日补尾、扩档补首，未提交的股票完整重试。
+    assert calls[2:] == ([A, B] if change in ("years", "date") else [B])
     if change == "resume":
-        assert starts[2] > starts[0] and starts[3] == starts[1]
+        assert starts[2] == starts[1]
 
 
 def test_public_periods_and_targets():
@@ -90,7 +89,7 @@ def test_public_periods_and_targets():
             "同花顺行业日线", [], start, end, {"ths_industry": ["甲", "乙"]}, {"甲": history}
         )
     )
-    assert [p["start_date"] for _, _, p in params] == ["20260622", "20200101"]
+    assert [p["start_date"] for _, _, p in params] == ["20260630", "20200101"]
     dates = {date(2020, m, d) for m, d in [(3, 31), (6, 30), (9, 30), (12, 31)]}
     args = list(
         public.requests_for(
@@ -138,9 +137,9 @@ def test_board_resume(cfg, monkeypatch):
     assert run(cfg, "boards", "pause", now)["state"] == "cancelled"
     resumed = run(cfg, "boards", "resume", now)
     assert resumed["state"] == "succeeded", resumed["result"]
-    # 成员为完整快照，重新观测全部批次。
-    assert batches[:2] == batches[2:4]
-    assert len(batches) == 23
+    # 第一个板块已提交，第二个板块取消后需要重试。
+    assert batches[1] == batches[2] and batches.count(batches[0]) == 1
+    assert len(batches) == 22
 
 
 def test_chips_skip_and_revision(cfg):

@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 
 from ..market.windows import ZONE
 from .catalog import SCHEMA
-from .public_catalog import DATASETS, DEFAULTS, TABLES
+from .public_catalog import DATASETS, DEFAULTS
 
 
 def sdk(call: Callable, name: str, params: list[dict], *, directory=None) -> Iterator[tuple[int, dict]]:
@@ -93,28 +93,13 @@ def observed_days(db, name: str, market: str, symbols: list, start: date, end: d
     if name not in RANGED and scope not in ("fund", "quarter"):
         return {}
     subjects = symbols if scope == "stock" else targets.get(scope, DEFAULTS.get(scope, [name]))
-    rows = db.facts(
-        TABLES[name],
-        f"""SELECT subject,array_agg(DISTINCT business_date) AS days FROM "{TABLES[name]}"
-            WHERE market=%s AND subject=ANY(%s) AND business_date BETWEEN %s AND %s GROUP BY subject""",
-        (market, subjects, start, end), symbols=symbols or None, lo=start, hi=end,
+    rows = db.execute(
+        """SELECT symbol,earliest_date,latest_date FROM collection_cursor
+           WHERE dataset=%s AND market=%s AND symbol=ANY(%s)
+           AND earliest_date IS NOT NULL AND latest_date IS NOT NULL""",
+        (name, market, subjects),
     )
-    return {row["subject"]: set(row["days"]) for row in rows}
-
-
-def _ranges(start, end, days, lookback, requested_from):
-    """新增历史与尾部修订分别查询，避免为补历史重读已覆盖的中段。"""
-    if not days:
-        return [(start, end)]
-    # 上市前、板块创建前可能长期无记录。请求边界仅用于避免重复拉空段，不能代替实收日期。
-    first = min(min(days), requested_from or end)
-    tail = max(start, max(days) - timedelta(days=lookback))
-    if tail <= first:
-        return [(start, end)]
-    ranges = [(tail, end)]
-    if first > start:
-        ranges.insert(0, (start, first - timedelta(days=1)))
-    return ranges
+    return {r["symbol"]: {r["earliest_date"], r["latest_date"]} for r in rows}
 
 
 def requests_for(
@@ -139,11 +124,11 @@ def requests_for(
         for year in range(start.year, end.year + 1):
             for month in (3, 6, 9, 12):
                 d = date(year, month, calendar.monthrange(year, month)[1])
-                # 季末专题可能延后发布，缺期一直补查，最近两季保留修订。
+                # 仅扩展首尾，最近一期允许跨日检查修订。
                 seen = observed.get(name, set())
                 if mode == "incremental" and seen and d <= max(seen) - timedelta(days=revision):
                     continue
-                if start <= d <= end and (d not in seen or (end - d).days < (revision if mode else 185)):
+                if start <= d <= end and (not seen or d < min(seen) or d > max(seen) - timedelta(days=revision) or (d == max(seen) and (end-d).days < 93)):
                     yield name, d, {"date": fmt(d)}
         return
     subjects = (
@@ -158,25 +143,24 @@ def requests_for(
         days = observed.get(subject, set())
         if scope == "fund":
             for year in range(start.year, end.year + 1):
-                # 年度查询内任一季度缺失都不能用其他季度代替。
-                quarters = [date(year, m, calendar.monthrange(year, m)[1]) for m in (3, 6, 9, 12)]
-                if mode:
-                    tail = max(days, default=date.min) + timedelta(days=1-revision) if days else start
-                    if not any(start <= d <= end and (d >= tail if mode == "incremental" else d not in days)
-                               for d in quarters):
+                # 仅请求首尾扩展和仍可能修订的当前年度。
+                if days:
+                    first = min(days).year
+                    last = (max(days) - timedelta(days=revision)).year
+                    if (mode == "incremental" or year >= first) and year < last:
                         continue
-                elif year < end.year - 1 and all(d in days for d in quarters):
-                    continue
+                    if year == last and max(days) == date(year, 12, 31) and year < end.year and not revision:
+                        continue
                 yield subject, end, dict(kw, date=str(year))
             continue
         if name in RANGED:
             minute = name == "港股分钟"
             first = (requested or {}).get(subject)
-            if mode and days:
+            if days:
                 from .modes import windows
-                intervals = windows(mode, start, end, min(min(days), first or end), max(days), revision)
+                intervals = windows(mode or "history", start, end, min(min(days), first or end), max(days), max(revision, int(minute)))
             else:
-                intervals = _ranges(start, end, days, 3 if minute else 7, first)
+                intervals = [(start, end)]
             for lo, hi in intervals:
                 if minute:
                     params = dict(kw, period="5", start_date=f"{lo} 09:00:00", end_date=f"{hi} 16:10:00")
@@ -363,9 +347,9 @@ def record_starts(db, name: str, market: str, starts: dict) -> None:
     """只记录有有效实收的目标请求起点。写入与该次数据提交共用事务。"""
     for subject, lo in sorted(starts.items()):
         db.execute(
-            """INSERT INTO sync_cursor(dataset, market, symbol, requested_from)
+            """INSERT INTO collection_cursor(dataset, market, symbol, requested_from)
                VALUES (%s,%s,%s,%s) ON CONFLICT (dataset, market, symbol)
-               DO UPDATE SET requested_from=least(sync_cursor.requested_from,excluded.requested_from),
+               DO UPDATE SET requested_from=least(collection_cursor.requested_from,excluded.requested_from),
                              last_synced_at=clock_timestamp()""",
             (name,market,subject,lo),
         )

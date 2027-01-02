@@ -1,12 +1,12 @@
 """按执行批次预检覆盖。只裁剪可证明不需要执行的项，其他项保留原有的来源、窗口和修订检查。"""
 
-from datetime import date
 
 from .. import stock_tracking
 from ..research import sources
-from . import public, ths_boards
+from . import ths_boards
 from .catalog import DERIVED, candidates
 from .chips import VERSION
+from .cursors import POLICY
 from .tables import strategy_of
 
 # 以下数据集的水位不等价于实收覆盖，必须由行情、交易日历或来源专用逻辑确认。
@@ -26,11 +26,13 @@ FACT_CHECK = {
 def policy(dataset: str) -> str:
     """所有数据集沿用注册策略；不可回放和有专用校验的项目不使用通用水位捷径。"""
     strategy = strategy_of(dataset)
+    if POLICY[dataset] in ("master", "whole", "cycle", "period", "live"):
+        return "specialized"
     if dataset in DERIVED:
         return "derived"
     if dataset in ("同花顺行业日线", "同花顺概念日线"):
         return "board"
-    if dataset not in FACT_CHECK and strategy in ("period_upsert", "watermark_7d"):
+    if dataset not in FACT_CHECK and strategy == "range":
         return "interval"
     return "specialized"
 
@@ -90,7 +92,7 @@ def _derived(db, dataset, symbols, start, end):
                 AND (c.modified IS NULL OR c.modified<p.checked_at)) AS unchanged
         FROM requested r LEFT JOIN files f USING(symbol)
         LEFT JOIN calendar c ON c.market=split_part(r.symbol,'.',1)
-        LEFT JOIN sync_cursor u ON u.symbol=r.symbol AND u.market=split_part(r.symbol,'.',1)
+        LEFT JOIN collection_cursor u ON u.symbol=r.symbol AND u.market=split_part(r.symbol,'.',1)
             AND u.dataset='筹码分布'
         LEFT JOIN score_progress p ON p.symbol=r.symbol AND p.version=(
             SELECT version FROM score_rule WHERE active)
@@ -124,54 +126,20 @@ def _derived(db, dataset, symbols, start, end):
 
 
 def _boards(db, dataset, market, names, start, end):
-    """共享同一份交易日历和批量实收。只复用已验证的历史前缀，不掩盖中间缺日。"""
-    kind = public.DATASETS[dataset].scope
-    observed = public.observed_days(db, dataset, market, [], start, end, {kind: names})
-    calendar = {
-        r["business_date"]: r["is_open"]
-        for r in db.execute(
-            """SELECT business_date,is_open FROM trade_calendar
-           WHERE market=%s AND business_date BETWEEN %s AND %s""",
-            (market, start, end),
-        )
-    }
-    # 只有同一首条实收日期的探测才能复用，删除首日或扩档会重新检查。
-    markers = {
-        name + "@" + min(days).isoformat(): name
-        for name, days in observed.items()
-        if days
-    }
-    starts = {
-        markers[r["symbol"]]
-        for r in db.execute(
-            """SELECT symbol FROM sync_cursor
-           WHERE dataset=%s AND market=%s AND symbol=ANY(%s) AND requested_from<=%s
-           AND last_synced_at>=now()-interval '7 days'""",
-            (dataset + ":prefix", market, list(markers), start),
-        )
-    }
-    years = {}
-    for name in names:
-        days = observed.get(name, set())
-        lower = min(days) if name in starts and days else start
-        years[name] = ths_boards.missing_years(lower, end, days, calendar)
-    return years
-
-
-def record_prefix(db, dataset, market, name, start, batch, years):
-    """仅短期复用已探查的前段，不能把无数据日期当成行情，不能跨过未查年份。"""
-    first = min(date.fromisoformat(row["d"]) for row in batch)
-    if first <= start or (
-        years is not None and not set(range(start.year, first.year + 1)) <= years
-    ):
-        return
-    db.execute(
-        """INSERT INTO sync_cursor(dataset,market,symbol,requested_from,last_synced_at)
-        VALUES (%s,%s,%s,%s,clock_timestamp())
-        ON CONFLICT(dataset,market,symbol) DO UPDATE SET requested_from=excluded.requested_from,
-        last_synced_at=excluded.last_synced_at""",
-        (dataset + ":prefix", market, name + "@" + first.isoformat(), start),
+    """按板块的确认边界展开待请求年份，交易日历仅用于排除休市日。"""
+    rows = db.execute(
+        """SELECT symbol,checked_from,checked_until FROM collection_cursor
+        WHERE dataset=%s AND market=%s AND symbol=ANY(%s)""", (dataset,market,names)
     )
+    observed = {r["symbol"]: {r["checked_from"],r["checked_until"]} for r in rows
+                if r["checked_from"] and r["checked_until"]}
+    calendar = {r["business_date"]: False for r in db.execute(
+        """SELECT business_date FROM trade_calendar
+           WHERE market=%s AND business_date BETWEEN %s AND %s AND NOT is_open""",
+        (market,start,end),
+    )}
+    return {name: ths_boards.missing_years(start,end,observed.get(name,set()),calendar)
+            for name in names}
 
 
 class Preflight:
@@ -244,13 +212,13 @@ class Preflight:
                         self.skips = {s: "covered" for s,(lo,hi) in stock_tracking.bounds(db,ds,keys).items()
                                       if lo <= start and hi >= end}
                         return self.skips.get(symbol)
-                    # 仅接受已确认的区间并集。老版本只有首尾、内部断档等均交回原路径。
+                    # 只核对首尾，内部空洞由质量监控识别。
                     self.skips = {
                         r["symbol"]: "covered"
                         for r in db.execute(
-                            """SELECT symbol FROM sync_cursor
+                            """SELECT symbol FROM collection_cursor
                            WHERE dataset=%s AND market=%s AND symbol=ANY(%s)
-                           AND covered_dates @> daterange(%s,%s,'[]')""",
+                           AND checked_from<=%s AND checked_until>=%s""",
                             (ds, market, keys, start, end),
                         )
                     }

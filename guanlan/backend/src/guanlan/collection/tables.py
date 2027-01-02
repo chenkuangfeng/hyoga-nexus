@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
 from .catalog import OWNER, SCHEMA
+from .cursors import POLICY
 from .public_catalog import DATASETS, TABLES
 
 # 数据集中文名 -> 逻辑表名（全部为静态白名单标识符）。
@@ -94,50 +95,8 @@ DAILY_LATEST_DATASETS: frozenset[str] = frozenset(
     }
 )
 
-# 各数据集的增量更新策略：
-# - daily_latest : 实时/当日快照，仅拉当日
-# - watermark_3d : 高频时序（分钟/逐笔），按水位线回看 3 天增量
-# - watermark_7d : 日频时序/榜单/公告，按水位线回看 7 天增量，回溯年数扩大时自动补齐前段
-# - public_observed: 按 SDK 对象实收和可用参数裁剪窗口
-# - period_upsert: 财报/股东/低频事件，保留一个年度修订及最近实收期
-# - master_upsert: 主数据字典，全量变更 UPSERT
-# - calendar_once: 交易日历，水位已覆盖截止日时直接跳过
-INCREMENTAL_STRATEGY: dict[str, str] = {
-    **dict.fromkeys(DATASETS, "public_observed"),
-    **dict.fromkeys(
-        ["日线", "复权因子", "交易状态", "估值", "资金分档", "成分变更", "指数", "龙虎榜", "席位", "两融", "南向汇总", "南向持股", "沽空", "大宗交易", "指数估值", "事件索引", "回购", "研报预测", "调研", "文件", "股份解禁", "股东增减持", "风险事件", "利率曲线"],
-        "watermark_7d",
-    ),
-    "宏观发布": "period_upsert",
-    "技术指标": "local_derived",
-    "筹码分布": "local_derived",
-    **dict.fromkeys(DAILY_LATEST_DATASETS, "daily_latest"),
-    "分钟": "watermark_3d",
-    "逐笔成交": "watermark_3d",
-    "日历": "calendar_once",
-    "证券": "master_upsert",
-    "股本": "period_upsert",
-    "历史成分": "master_upsert",
-    "代码沿革": "master_upsert",
-    "交易规则": "master_upsert",
-    "交易费用": "master_upsert",
-    "互联互通资格": "master_upsert",
-    "财报头": "period_upsert",
-    "财报原项": "period_upsert",
-    "利润表": "period_upsert",
-    "资产负债表": "period_upsert",
-    "现金流量表": "period_upsert",
-    "指标": "period_upsert",
-    "预告快报": "period_upsert",
-    "分部经营": "period_upsert",
-    "公司行动": "period_upsert",
-    "股东机构": "period_upsert",
-    "股东户数": "period_upsert",
-    "股份质押": "period_upsert",
-}
-
-if set(INCREMENTAL_STRATEGY) != set(OWNER):
-    raise RuntimeError("dataset_strategy_mismatch")
+# 调度、查询界面和适配器共用同一策略注册表。
+INCREMENTAL_STRATEGY = POLICY
 
 UNIT_TO_PG_TYPE: dict[str, str] = {
     "日期": "date",
@@ -197,47 +156,17 @@ def incremental_ranges(
     end: date,
     earliest: date | None,
     latest: date | None,
-    *, last_observed: date | None = None,
+    *, revision: int = 0,
 ) -> list[tuple[date, date]]:
-    """根据增量策略与历史水位，计算本次实际需要拉取的日期区间列表。
+    """普通采集仅扩展首尾。非区间接口的刷新资格由请求前的对象检查决定。"""
+    from .modes import windows
 
-    返回空列表表示水位已完整覆盖，无需重复请求外部接口。
-    """
     strategy = strategy_of(dataset)
-    if strategy == "daily_latest":
+    if dataset in DAILY_LATEST_DATASETS:
         return [(end, end)]
-    if strategy == "calendar_once":
-        if earliest is not None and latest is not None and earliest <= start and latest >= end:
-            return []
+    if dataset in DATASETS or strategy in ("master", "whole", "cycle", "live", "derived"):
         return [(start, end)]
-    if strategy in ("master_upsert", "public_observed"):
-        return [(start, end)]
-
-    lookback = 3 if strategy == "watermark_3d" else 7
-    if strategy == "period_upsert":
-        lookback = 366
-    if earliest is None or latest is None or latest < start or earliest > end:
-        return [(start, end)]
-
-    ranges: list[tuple[date, date]] = []
-    if start < earliest:
-        # 日线历史段独立验收，已有边界行不能证明向前扩档取到了数据。
-        if dataset == "日线":
-            ranges.append((start, min(end, earliest - timedelta(days=1))))
-        else:
-            ranges.append((start, earliest))
-    tail_start = max(start, latest - timedelta(days=lookback))
-    if strategy == "period_upsert" and last_observed:
-        # 稀疏股本或停更财报的最近一期可能早于回看窗口，保留该期作为校验边界。
-        tail_start = max(start, min(tail_start, last_observed))
-    if dataset == "日线":
-        tail_start = max(tail_start, earliest)
-    if tail_start <= end:
-        if ranges and ranges[-1][1] >= tail_start:
-            ranges[-1] = (ranges[-1][0], end)
-        else:
-            ranges.append((tail_start, end))
-    return ranges
+    return windows("history", start, end, earliest, latest, max(revision, int(strategy == "intraday")))
 
 
 def create_table_ddl(dataset: str) -> str:

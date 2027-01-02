@@ -136,6 +136,9 @@ class DatasetProgress:
             )
         self.item = None
         row["written"] += item.get("written") or 0
+        for key in ("received", "inserted", "updated"):
+            if key in item:
+                row[key] = row.get(key, 0) + (item[key] or 0)
         row["seconds"] += monotonic() - self.started
         status = (
             "failed"

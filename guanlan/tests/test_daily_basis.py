@@ -57,7 +57,7 @@ def test_daily_history_and_tail_do_not_overlap():
     start, end = first - 10 * day, first + 2 * day
     assert incremental_ranges("日线", start, end, first, first) == [
         (start, first - day),
-        (first, end),
+        (first + day, end),
     ]
     assert incremental_ranges("日线", start, first - 3 * day, first, first) == [
         (start, first - 3 * day)

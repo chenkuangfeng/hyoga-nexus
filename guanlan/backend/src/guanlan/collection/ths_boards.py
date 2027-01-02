@@ -141,11 +141,12 @@ def _members(call, kind, name, cache):
 
 
 def missing_years(start, end, observed, calendar):
-    """只跳过能逐日确认已收或休市的年份，日历未知时保守补查。"""
+    """年度接口仅展开未确认的首尾年份。"""
+    first, last = min(observed, default=end), max(observed, default=start)
     return {
         day.year
-        for offset in range((end - start).days + 1)
-        if (day := start + timedelta(days=offset)) not in observed
+        for day in (start + timedelta(days=n) for n in range((end - start).days + 1))
+        if (day < first or day > last or not observed)
         and calendar.get(day) is not False
     }
 

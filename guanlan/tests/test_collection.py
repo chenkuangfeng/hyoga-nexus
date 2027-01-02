@@ -660,9 +660,9 @@ def test_public_event_resume(cfg, browser, monkeypatch):
             assert browser.get("datasets/龙虎榜").json()["total"] == 3
             assert len(calls) == 3
             with cfg.db() as db:
-                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset='龙虎榜'").fetchall()
+                cursors = db.execute("SELECT * FROM collection_cursor WHERE dataset='龙虎榜'").fetchall()
                 assert len(cursors) == 3
-                assert all(not c["symbol"] and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
+                assert all(not c["symbol"] and c["checked_from"] == c["checked_until"] - timedelta(days=30)
                            for c in cursors)
     # 重试只补未提交的窗口，第三次执行不再出站。
     assert len(calls) == 4 and calls[3] == calls[1]
@@ -718,9 +718,9 @@ def test_stock_event_resume(cfg, browser, monkeypatch, ds):
             assert browser.get(f"datasets/{ds}").json()["total"] == 1
             assert len(calls) == 3
             with cfg.db() as db:
-                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset=%s", (ds,)).fetchall()
+                cursors = db.execute("SELECT * FROM collection_cursor WHERE dataset=%s", (ds,)).fetchall()
                 assert len(cursors) == 1
-                assert all(c["symbol"] == SYMBOL and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
+                assert all(c["symbol"] == SYMBOL and c["checked_from"] == c["checked_until"] - timedelta(days=30)
                            for c in cursors)
     # 重试只补未提交的窗口，第三次执行不再出站。
     assert len(calls) == 4 and calls[3] == calls[1]
@@ -870,7 +870,7 @@ def test_adjust_factor_fallback(cfg, browser, monkeypatch, failure):
     assert row["body"]["method"] == "back_close_ratio" and float(row["body"]["factor"]) == 2
     with cfg.db() as db:
         assert not db.facts("daily_bar", "SELECT 1 FROM daily_bar").fetchone()
-        assert db.execute("SELECT dataset FROM sync_cursor").fetchall() == [
+        assert db.execute("SELECT dataset FROM collection_cursor").fetchall() == [
             {"dataset": "复权因子:back_close_ratio"}
         ]
 
@@ -1054,7 +1054,7 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
         assert log["state"] == "succeeded", log
         with cfg.db() as db:
             recorded = db.execute(
-                "SELECT symbol FROM sync_cursor WHERE dataset='交易状态:baostock'"
+                "SELECT symbol FROM collection_cursor WHERE dataset='交易状态:baostock'"
             ).fetchall()
         assert {row["symbol"] for row in recorded} == ({SYMBOL} if not attempt else set(calls))
     end = calls[SYMBOL][0][1]
@@ -1081,9 +1081,9 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
     assert len(calls[SYMBOL]) == 2 and len(calls[other]) == 3
     with cfg.db() as db:
         dates = db.execute(
-            "SELECT earliest_date FROM sync_cursor WHERE dataset='交易状态:baostock'"
+            "SELECT checked_from FROM collection_cursor WHERE dataset='交易状态:baostock'"
         ).fetchall()
-    assert {row["earliest_date"] for row in dates} == {full[0]}
+    assert {row["checked_from"] for row in dates} == {full[0]}
 
     # 固定腾讯后，同日记录不能把此前的风险标志当成腾讯字段。
     plan.update(source="tencent", symbols=[other])
@@ -1105,7 +1105,7 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
     assert jobs.run_one(cfg)
     row, = browser.get("datasets/交易状态").json()["rows"]
     assert row["provider"] == "csv" and row["body"]["risk_tag"] == "1"
-    assert row["body"]["source_status"] == "T"
+    assert row["body"].get("source_status") is None  # CSV 不继承腾讯专属字段。
 
 
 def test_interrupted_master_no_write(cfg, browser, monkeypatch):
@@ -1131,7 +1131,7 @@ def test_interrupted_master_no_write(cfg, browser, monkeypatch):
     assert [item["error"] for item in log["result"]] == ["incomplete", "incomplete"]
     with cfg.db() as db:
         assert not db.execute("SELECT 1 FROM security_master").fetchone()
-        assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+        assert not db.execute("SELECT 1 FROM collection_cursor").fetchone()
 
 
 @pytest.mark.parametrize("source", ["eastmoney", "tencent"])
@@ -1206,7 +1206,7 @@ def test_coverage_repair(cfg, browser, tmp_path, monkeypatch, source):
     assert after["rows"][0]["first"] == days[0]
     assert submit(days[0], key="again").status_code == 409
     with cfg.db() as db:
-        assert not db.execute("SELECT 1 FROM sync_cursor WHERE dataset='日线'").fetchone()
+        assert not db.execute("SELECT 1 FROM collection_cursor WHERE dataset='日线'").fetchone()
         assert db.execute("SELECT to_regclass('daily_source') AS old").fetchone()["old"] is None
     assert submit(days[3]).is_success
     # 入队后补入的退市信息应阻止已失效的请求。
@@ -1373,7 +1373,7 @@ def test_local_calendar_recovery(cfg, browser, monkeypatch):
         db.execute("DELETE FROM trade_calendar WHERE market='HK' AND calendar_date=%s", (target,))
         db.execute("UPDATE trade_calendar SET provider='csv' WHERE market='SH' AND calendar_date=%s", (target,))
     run("repair")
-    assert set(calls) == {("SH", target, target), ("HK", target, target)}
+    assert not calls  # 内部缺口只由独立质量检查识别。
     calls.clear()
     run("done")
     assert not calls
@@ -1449,7 +1449,7 @@ def test_bao_dividend_years(cfg, browser, monkeypatch):
         assert all(lo.year == hi.year for lo, hi in ranges)
         assert ranges[0][1] + timedelta(days=1) == ranges[1][0]
     with cfg.db() as db:
-        cursors = db.execute("SELECT symbol FROM sync_cursor WHERE dataset='公司行动'").fetchall()
+        cursors = db.execute("SELECT symbol FROM collection_cursor WHERE dataset='公司行动'").fetchall()
         assert {r["symbol"] for r in cursors} == set(symbols[:2])
         actual = db.execute(f'SELECT symbol,business_date,ex_date FROM "{table_name("公司行动")}"').fetchall()
         assert len(actual) == 2 and all(
@@ -1681,7 +1681,7 @@ def test_pool_job_atomic(cfg, browser, monkeypatch):
         assert browser.get(f"sentiment/{day}?market=US").status_code == 422
         assert len(calls) == 6
     with cfg.db() as db:
-        assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+        assert not db.execute("SELECT 1 FROM collection_cursor").fetchone()
 
 
 @pytest.mark.parametrize("source,closing", [("eastmoney", "6"), ("eastmoney", "7"), ("auto", "7")])
@@ -1717,7 +1717,7 @@ def test_duplicate_daily_window(cfg, browser, monkeypatch, source, closing):
         else:
             assert log["state"] == "failed"
             assert not rows
-            assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+            assert not db.execute("SELECT 1 FROM collection_cursor").fetchone()
 
 
 @pytest.mark.parametrize("field", ["raw_volume", "volume", "amount", "turnover", "amplitude"])
@@ -1761,7 +1761,7 @@ def test_negative_daily_batch(cfg, browser, monkeypatch, tmp_path, source):
     assert log["result"][0]["error"] == "invalid_bar"
     with cfg.db() as db:
         assert not db.facts("daily_bar", "SELECT 1 FROM daily_bar").fetchone()
-        assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+        assert not db.execute("SELECT 1 FROM collection_cursor").fetchone()
 
 
 @pytest.mark.parametrize("source", ["eastmoney", "tencent"])
@@ -1871,10 +1871,10 @@ def test_daily_cursor_isolation(cfg, browser, monkeypatch):
         assert jobs.run_one(cfg)
         with cfg.db() as db:
             rows = db.execute(
-                "SELECT symbol, earliest_date FROM sync_cursor WHERE dataset='日线'"
+                "SELECT symbol, checked_from FROM collection_cursor WHERE dataset='日线'"
             ).fetchall()
         log = browser.get("schedules/prices/logs").json()[0]
-        return log, {row["symbol"]: row["earliest_date"] for row in rows}
+        return log, {row["symbol"]: row["checked_from"] for row in rows}
 
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
     log, dates = run()
@@ -2056,7 +2056,7 @@ def test_auto_disabled_and_empty_backup(cfg, browser, monkeypatch):
             assert attempts == [{"provider": "eastmoney", "error": "no_data"}]
     assert calls == [[SYMBOL], [SYMBOL]]
     with cfg.db() as db:
-        assert not db.execute("SELECT 1 FROM sync_cursor WHERE dataset='估值'").fetchone()
+        assert not db.execute("SELECT 1 FROM collection_cursor WHERE dataset='估值'").fetchone()
 
 
 def test_watchlist_only_technicals(cfg, browser, monkeypatch):
@@ -2127,7 +2127,7 @@ def test_stock_price_sync_technicals(cfg, browser, monkeypatch):
 
 
 def test_single_incremental_and_force(cfg, browser, monkeypatch):
-    """只补共享日线中间的漏日。低频同日跳过，强制刷新重读已覆盖记录。"""
+    """普通采集跳过中间漏日。低频同日跳过，强制刷新重读已覆盖记录。"""
     from fact_seed import bars
     from guanlan.collection.tet import Fetcher
     from guanlan.market.windows import ZONE, cutoff
@@ -2135,6 +2135,8 @@ def test_single_incremental_and_force(cfg, browser, monkeypatch):
     end = cutoff(datetime.now(ZONE))
     first, gap = end - timedelta(days=2), end - timedelta(days=1)
     calls = []
+    # 固定模拟入口，异常空段也不能回退到真实网络。
+    monkeypatch.setattr("guanlan.collection.engine.candidates", lambda *a, **kw: ["eastmoney"])
 
     def fetch(q, *args):
         calls.append((q.dataset, q.start, q.end))
@@ -2182,13 +2184,12 @@ def test_single_incremental_and_force(cfg, browser, monkeypatch):
                                 (resp.json()["job_id"],)).fetchone()
             assert result["state"] == "succeeded", result
             rows = db.facts("daily_bar", "SELECT day,closing FROM daily_bar ORDER BY day")
-            assert [int(r["closing"]) for r in rows] == ([16]*3 if force else [12, 16, 12])
+            assert [int(r["closing"]) for r in rows] == ([16]*3 if force else [12, 12])
         if force:
             assert ("日线", first, end) in calls
             assert sorted(q[0] for q in calls) == ["指标", "日线", "股本"]
         elif step == 0:
-            assert ("日线", gap, gap) in calls
-            assert len(calls) == 3
+            assert sorted(q[0] for q in calls) == ["指标", "股本"]
         else:
             assert not calls
 
@@ -2605,7 +2606,8 @@ def test_confirmed_empty_jobs(cfg, browser, monkeypatch):
         assert job["state"] == "succeeded", job["result"]
         assert len(job["result"]) == 4
         assert all(row["skipped"] == "confirmed_empty" for row in job["result"])
-        assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+        progress = db.execute("SELECT * FROM collection_cursor").fetchall()
+        assert progress and all(r["checked_until"] and not r["latest_date"] for r in progress)
 
 
 @pytest.mark.parametrize("dataset", ["股份质押", "研报预测"])
