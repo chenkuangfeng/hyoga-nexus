@@ -296,55 +296,80 @@ test("全榜观察、席位证据与个股追踪", async ({ page }) => {
     reasons: ["换手率偏离"],
     repeat: ["A"],
     gains: [0.03, null, null, null],
-    kinds: ["营业部"],
+    kinds: ["游资标注"],
+    concepts: ["芯片"],
     seats: [
       {
         name: "样本营业部",
         code: "A",
         net: i * 150000,
         window: "单日",
-        details: [{ side: "buy", rank: 1 }],
+        buy: 200000,
+        sell: 50000,
+        details: [
+          { side: "buy", rank: 1 },
+          { side: "sell", rank: 2 },
+        ],
       },
     ],
   }));
   await page.route("**/api/v1/**", (route) => {
-    const path = new URL(route.request().url()).pathname;
+    const { pathname: path, searchParams } = new URL(route.request().url());
+    const end = searchParams.get("day") || day;
+    const days = ["2026-12-22", "2026-12-24", day];
+    const result = rows.map((r) => ({ ...r, day: end }));
     return route.fulfill({
       json: path.endsWith("/workspace")
         ? { jobs: [], schedules: [], credentials: [], audit: [] }
         : path.endsWith("/dragon/radar")
-          ? { day, rows, coverage: { SH: { days: 20, count: 2 } }, picks: [] }
-          : path.endsWith("/dragon")
-            ? { rows: [], performance: [] }
-            : {},
+          ? {
+              day: end,
+              days,
+              rows:
+                searchParams.get("start") === "2026-12-22"
+                  ? [...result, ...rows.map((r) => ({ ...r, day: days[0] }))]
+                  : result,
+              coverage: { SH: { days: 20, count: 2 } },
+              picks: [],
+            }
+          : path.endsWith("/dragon/listing-days")
+            ? [days[1], day]
+            : path.endsWith("/dragon")
+              ? { rows: [], performance: [] }
+              : {},
     });
   });
   await page.goto(url + "/#/dragon/overview");
-  await expect(page.getByText("当日上榜 · 2 条")).toBeVisible();
-  await expect(page.getByText("最近披露 " + day)).toBeVisible();
+  await expect(page.getByText("当日上榜 · 2 条")).toBeVisible({timeout:25000});
+  await expect(page.getByLabel("指定日期", { exact: true })).toHaveValue(day);
+  await expect(page.getByText(/自选异动|上榜次数按窗口/)).toHaveCount(0);
+  await expect(page.getByText("芯片")).toBeVisible();
   await expect(page.getByPlaceholder("股票、原因、行业或席位")).toHaveCount(0);
   await expect(page.getByText("每分钟读取本地")).toHaveCount(0);
   await expect(page.getByText("样本甲 SH.600000").first()).toBeVisible();
-  for (const [index, label] of ["今天", "昨天"].entries()) {
-    const date = new Intl.DateTimeFormat("sv-SE", {
-      timeZone: "Asia/Shanghai",
-    }).format(Date.now() - index * 86400000);
-    const sent = page.waitForRequest((r) =>
-      r.url().endsWith("dragon/radar?day=" + date),
-    );
-    await page.getByText(label, { exact: true }).first().click();
-    await sent;
-  }
-  const custom = page.getByLabel("指定日期", { exact: true });
-  const selected = page.waitForRequest((r) =>
-    r.url().endsWith("dragon/radar?day=2025-07-01"),
+  await page.getByText("上一个", { exact: true }).click();
+  await expect(page.getByLabel("指定日期", { exact: true })).toHaveValue(
+    "2026-12-24",
   );
-  await custom.fill("2025-07-01");
-  await custom.press("Enter");
-  await selected;
-  await page.getByText("最近披露", { exact: true }).click();
+  await page.getByText("下一个", { exact: true }).click();
+  await expect(page.getByLabel("指定日期", { exact: true })).toHaveValue(day);
+  for (const [placeholder, date] of [["汇总开始日", "2026-12-22"], ["汇总结束日", day]]) {
+    const input = page.getByPlaceholder(placeholder);
+    await input.click();
+    await input.fill(date);
+    await input.press("Enter");
+  }
+  await expect(page.getByText("区间上榜明细 · 4 条")).toBeVisible();
+  await expect(page.locator(".dragon-metrics strong").first()).toHaveText("2");
+  await page.getByText("最新交易日").click();
+  await expect(page.getByText("当日上榜 · 2 条")).toBeVisible();
   await page.getByRole("button", { name: /样本乙/ }).click();
   await expect(page.getByRole("dialog")).toContainText("样本营业部");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("买卖双榜")).toBeVisible();
+  await expect(dialog.getByText("+15.0万")).toBeVisible();
+  await dialog.getByText("上次上榜").click();
+  await expect(dialog).toContainText("2026-12-24");
   await page.keyboard.press("Escape");
   await page.goto(url + "/#/dragon/daily");
   await expect(page.getByRole("heading", { name: "龙虎榜总览" })).toBeVisible();

@@ -15,9 +15,9 @@ from ..market.names import security_names
 from ..market.windows import ZONE, cutoff
 from ..review.source import Source
 from .profiles import profile_labels, save_profile
+from .radar import latest_day, listing_days, snapshot, trading_days
 from .recognition import recognize
 from .study import research, stats
-from .radar import latest_day, snapshot
 
 Market = Literal["SH", "SZ", "BJ"]
 
@@ -89,13 +89,35 @@ def router(authenticated, cfg: Settings) -> APIRouter:
     api = APIRouter(prefix="/api/v1/dragon")
 
     @api.get("/radar")
-    def radar(market: Market | None = None, day: date | None = None, db: Connection = authenticated):
-        """查询本地已披露龙虎榜及截至观察日的历史走势。"""
-
+    def radar(
+        market: Market | None = None,
+        day: date | None = None,
+        start: date | None = None,
+        overview: bool = False,
+        db: Connection = authenticated,
+    ):
+        """总览按交易日或闭区间读取，追踪保留原观察日窗口。"""
         today = datetime.now(ZONE).date()
-        if day and day > today:
+        if (day and (day > today or day.toordinal() <= 551)) or (
+            start and (not day or start > day)
+        ):
             raise HTTPException(422, "invalid_input")
-        return snapshot(db, [market] if market else ["SH", "SZ", "BJ"], day or today, day is None)
+        markets = [market] if market else ["SH", "SZ", "BJ"]
+        days = trading_days(db, markets, today) if overview else []
+        end = day or (days[-1] if days else today)
+        result = snapshot(db, markets, end, not overview and day is None, start)
+        if overview:
+            result["days"] = days
+        return result
+
+    @api.get("/listing-days")
+    def listing_history(symbol: str, db: Connection = authenticated):
+        """个股抽屉按本地上榜日导航。"""
+        from ..watchlist import is_valid_symbol
+
+        if not is_valid_symbol(symbol) or not symbol.startswith(("SH.", "SZ.", "BJ.")):
+            raise HTTPException(422, "invalid_input")
+        return listing_days(db, symbol, datetime.now(ZONE).date())
 
     @api.get("/boards")
     def boards(symbol: str, day: date, db: Connection = authenticated):

@@ -8,18 +8,31 @@ export function RadarOverview({
   rows,
   select,
   date,
+  range,
 }: {
+  range: boolean;
   data: Radar;
   rows: Listing[];
   select: (r: Listing) => void;
   date: (v: string) => void;
 }) {
   const days = [...new Set(data.rows.map((r) => r.day))].sort().slice(-5);
-  const industries = new Map<string, number>(),
-    seats = new Map<string, { name: string; value: number }>();
+  const groups = new Map<string, Listing[]>();
+  const industries = new Map<string, Set<string>>(),
+    hot = new Map<string, Set<string>>();
+  function record(map: Map<string, Set<string>>, key: string, symbol: string) {
+    if (!map.has(key)) map.set(key, new Set());
+    map.get(key)!.add(symbol);
+  }
+  const seats = new Map<string, { name: string; value: number }>();
   for (const r of rows) {
-    if (r.industry)
-      industries.set(r.industry, (industries.get(r.industry) ?? 0) + 1);
+    if (!groups.has(r.symbol)) groups.set(r.symbol, []);
+    groups.get(r.symbol)!.push(r);
+    const names = r.industry?.split("、").filter(Boolean) ?? [];
+    for (const name of names) record(industries, name, r.symbol);
+    if (r.kinds.includes("游资标注"))
+      for (const name of [...names, ...(r.concepts ?? [])])
+        record(hot, name, r.symbol);
     for (const s of r.seats)
       if (s.code && s.net != null && s.window === "单日")
         seats.set(s.code, {
@@ -27,16 +40,29 @@ export function RadarOverview({
           value: (seats.get(s.code)?.value ?? 0) + s.net,
         });
   }
-  const alerts = rows.filter((r) => r.watch || r.follow);
+  const stocks = [...groups.values()];
+  const totals = stocks.map(net);
+  const alerts = stocks.flatMap((group) =>
+    group.filter((r) => r.watch || r.follow).slice(-1),
+  );
+  function ranking(map: Map<string, Set<string>>) {
+    return [...map]
+      .sort((a, b) => b[1].size - a[1].size)
+      .slice(0, 5)
+      .map(([label, set]) => ({ label, value: set.size }));
+  }
   return (
     <>
       <div className="dragon-metrics">
         {[
-          ["上榜股票", rows.length],
-          ["单日净额", money(net(rows))],
-          ["净买入", rows.filter((r) => (r.net ?? 0) > 0).length],
-          ["净卖出", rows.filter((r) => (r.net ?? 0) < 0).length],
-          ["重复上榜", rows.filter((r) => r.hits > 1).length],
+          ["上榜股票", stocks.length],
+          [range ? "区间净额" : "单日净额", money(net(rows))],
+          ["净买入", totals.filter((r) => (r ?? 0) > 0).length],
+          ["净卖出", totals.filter((r) => (r ?? 0) < 0).length],
+          [
+            "重复上榜",
+            stocks.filter((g) => (range ? g.length > 1 : g[0].hits > 1)).length,
+          ],
           ["关注命中", alerts.length],
         ].map(([title, value]) => (
           <Card key={title} size="small">
@@ -60,13 +86,10 @@ export function RadarOverview({
           />
         </Card>
         <Card size="small" title="上榜行业">
-          <Bars
-            points={[...industries]
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, 5)
-              .map(([label, value]) => ({ label, value }))}
-            unit="只"
-          />
+          <Bars points={ranking(industries)} unit="只" />
+        </Card>
+        <Card size="small" title="游资相关板块">
+          <Bars points={ranking(hot)} unit="只" />
         </Card>
         <Card size="small" title="有代码席位 · 净额前五">
           <Bars
@@ -85,7 +108,7 @@ export function RadarOverview({
       </div>
       <Card
         size="small"
-        title="当日量化精选"
+        title={range ? "区间末日量化精选" : "当日量化精选"}
         extra={<a href="#/dragon/picks">查看报告与日期回放 →</a>}
       >
         <Flex wrap gap={8}>

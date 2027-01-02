@@ -13,6 +13,7 @@ export type Listing = {
   day: string;
   symbol: string;
   name: string | null;
+  concepts?: string[];
   industry: string;
   reasons: string[];
   window: string;
@@ -32,6 +33,7 @@ export type Listing = {
 };
 export type Radar = {
   day: string;
+  days?: string[];
   coverage: Record<string, { days: number; count: number }>;
   rows: Listing[];
   picks: { name?: string | null; symbol: string; score: number | null; edition: string }[];

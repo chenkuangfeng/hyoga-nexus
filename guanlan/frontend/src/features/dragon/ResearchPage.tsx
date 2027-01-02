@@ -9,7 +9,7 @@ import {
   Flex,
   Input,
   Select,
-  Segmented,
+  Space,
   Table,
   Tag,
   Typography,
@@ -18,18 +18,11 @@ import {
 import dayjs from "dayjs";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api";
-import type { WatchlistResponse } from "../../types";
+import { ListingDetail } from "./ListingDetail";
 import { DragonPage } from "../../pages/DragonPage";
 import { PageFrame } from "../shared/PageFrame";
 import { RadarOverview } from "./RadarOverview";
-import {
-  label,
-  money,
-  pct,
-  type Listing,
-  type Radar,
-  type Seat,
-} from "./radar";
+import { label, money, pct, type Listing, type Radar } from "./radar";
 import "./radar.css";
 
 const options = (values: string[]) =>
@@ -101,51 +94,36 @@ function Listings({
   const today = new Intl.DateTimeFormat("sv-SE", {
     timeZone: "Asia/Shanghai",
   }).format(new Date());
-  const [mode, setMode] = useState("最近披露");
-  const [custom, setCustom] = useState("");
-  const day =
-    mode === "今天"
-      ? today
-      : mode === "昨天"
-        ? dayjs(today).subtract(1, "day").format("YYYY-MM-DD")
-        : custom;
-  function chooseDate(value: string, date = "") {
+  const [day, setDay] = useState("");
+  const [start, setStart] = useState("");
+  function chooseDate(end = "", from = "") {
     setPicked([]);
-    setMode(value);
-    setCustom(date);
+    setDay(end);
+    setStart(from);
   }
-  const showQuotes = dashboard && (!day || day === today);
   const [picked, setPicked] = useState<string[]>([]);
   const [market, setMarket] = useState("全部市场"),
     [kind, setKind] = useState("全部"),
     [keyword, setKeyword] = useState(""),
     [selected, setSelected] = useState<Listing>();
   const params = new URLSearchParams();
+  if (dashboard) params.set("overview", "true");
+  if (start) params.set("start", start);
   if (day) params.set("day", day);
   if (market !== "全部市场") params.set("market", market);
   const q = useQuery({
-    queryKey: ["dragon", "radar", market, day],
+    queryKey: ["dragon", "radar", market, day, dashboard, start],
     queryFn: () => request<Radar>("dragon/radar?" + params),
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const quotes = useQuery({
-    queryKey: ["dragon", "quotes"],
-    enabled: showQuotes,
-    queryFn: () => request<WatchlistResponse>("watchlist"),
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const signals = (quotes.data?.items ?? []).filter(
-    (r) =>
-      (market === "全部市场" || r.market === market) &&
-      r.price_source === "snapshot" &&
-      r.latest_day === today &&
-      Math.abs(r.change_pct ?? 0) >= 7,
-  );
   const data = q.data;
+  const days = data?.days ?? [];
+  const current = day || data?.day || "";
+  const previous = days.filter((d) => d < current).at(-1);
+  const next = days.find((d) => d > current);
   const rows = (data?.rows ?? []).filter(
-    (r) => tracking || r.day === data?.day,
+    (r) => tracking || !!start || r.day === data?.day,
   );
   const shown = rows
     .filter(
@@ -194,7 +172,9 @@ function Listings({
         </Button>
       ),
     },
-    ...(tracking ? [{ title: "上榜日期", dataIndex: "day", width: 110 }] : []),
+    ...(tracking || start
+      ? [{ title: "上榜日期", dataIndex: "day", width: 110 }]
+      : []),
     { title: "涨跌幅", width: 84, render: (_, r) => signed(r.change, pct) },
     {
       title: "单日净额",
@@ -251,6 +231,7 @@ function Listings({
       title={dashboard ? "龙虎榜总览" : "龙虎榜跟踪"}
       tabs={tabs}
       tags={
+        tracking &&
         data && (
           <Tag color="blue">
             {day ? "观察日" : rows.length ? "最近披露" : "暂无披露 · 截至"}{" "}
@@ -263,7 +244,6 @@ function Listings({
           loading={q.isFetching}
           onClick={() => {
             void q.refetch();
-            if (showQuotes) void quotes.refetch();
           }}
         >
           刷新
@@ -272,21 +252,40 @@ function Listings({
       filters={
         dashboard ? (
           <>
-            <Segmented
-              aria-label="披露日期"
-              options={["最近披露", "今天", "昨天"]}
-              value={mode}
-              onChange={(value) => chooseDate(String(value))}
-            />
-            <DatePicker
-              aria-label="指定日期"
-              placeholder="指定日期"
-              value={custom ? dayjs(custom) : null}
+            <Space.Compact>
+              <Button disabled={!previous} onClick={() => chooseDate(previous)}>
+                上一个
+              </Button>
+              <DatePicker
+                aria-label="指定日期"
+                allowClear={false}
+                value={!start && current ? dayjs(current) : null}
+                placeholder="选择单日"
+                disabledDate={(d) => d.format("YYYY-MM-DD") > today}
+                onChange={(d) => chooseDate(d?.format("YYYY-MM-DD"))}
+              />
+              <Button disabled={!next} onClick={() => chooseDate(next)}>
+                下一个
+              </Button>
+            </Space.Compact>
+            <DatePicker.RangePicker
+              aria-label="汇总区间"
+              defaultPickerValue={
+                current
+                  ? [dayjs(current), dayjs(current).add(1, "month")]
+                  : undefined
+              }
+              placeholder={["汇总开始日", "汇总结束日"]}
+              value={start ? [dayjs(start), dayjs(day)] : null}
               disabledDate={(d) => d.format("YYYY-MM-DD") > today}
-              onChange={(d) =>
-                chooseDate(d ? "指定日期" : "最近披露", d?.format("YYYY-MM-DD"))
+              onChange={(v) =>
+                chooseDate(
+                  v?.[1]?.format("YYYY-MM-DD"),
+                  v?.[0]?.format("YYYY-MM-DD"),
+                )
               }
             />
+            <Button onClick={() => chooseDate()}>最新交易日</Button>
           </>
         ) : (
           <>
@@ -300,7 +299,7 @@ function Listings({
               placeholder="最新披露"
               value={day ? dayjs(day) : null}
               disabledDate={(d) => d.format("YYYY-MM-DD") > today}
-              onChange={(d) => chooseDate("指定日期", d?.format("YYYY-MM-DD"))}
+              onChange={(d) => chooseDate(d?.format("YYYY-MM-DD"))}
             />
             <Select
               value={kind}
@@ -323,7 +322,7 @@ function Listings({
           ? undefined
           : () => {
               setMarket("全部市场");
-              chooseDate("最近披露");
+              chooseDate();
               setKind("全部");
               setKeyword("");
             }
@@ -331,28 +330,7 @@ function Listings({
     >
       <Flex vertical gap={12} className="dragon-research">
         {q.error && <Alert type="error" message={q.error.message} />}
-        {showQuotes && (
-          <Alert
-            type="info"
-            showIcon
-            message={
-              <Flex wrap align="center" gap={8}>
-                自选异动 · 今日快照涨跌幅绝对值 ≥ 7%（仅观察，未确认上榜）
-                {signals.length
-                  ? signals.map((r) => (
-                      <a key={r.symbol} onClick={() => open(r)}>
-                        {r.name || "名称缺失"} {r.symbol} {r.change_pct}%{" "}
-                        {r.quote_at?.slice(11, 16)}
-                      </a>
-                    ))
-                  : quotes.error
-                    ? "快照读取失败"
-                    : "暂无匹配快照"}
-              </Flex>
-            }
-          />
-        )}
-        {data && (
+        {tracking && data && (
           <Typography.Text type="secondary">
             {Object.entries(data.coverage)
               .map(
@@ -376,13 +354,18 @@ function Listings({
             data={data}
             rows={rows}
             select={setSelected}
-            date={(date) => chooseDate("指定日期", date)}
+            range={!!start}
+            date={chooseDate}
           />
         )}
         <Card
           size="small"
           title={
-            (tracking ? "近 20 个开市日" : "当日上榜") +
+            (tracking
+              ? "近 20 个开市日"
+              : start
+                ? "区间上榜明细"
+                : "当日上榜") +
             " · " +
             shown.length +
             " 条"
@@ -396,7 +379,7 @@ function Listings({
             clear={() => setPicked([])}
           />
           <Table<Listing>
-            key={day + market}
+            key={start + day + market}
             rowSelection={{
               selectedRowKeys: picked,
               onChange: (keys) => setPicked(keys.map(String)),
@@ -416,7 +399,7 @@ function Listings({
         </Card>
       </Flex>
       <Drawer
-        width={720}
+        width={820}
         open={!!selected}
         title={selected && label(selected) + " · " + selected.day}
         onClose={() => setSelected(undefined)}
@@ -425,48 +408,12 @@ function Listings({
         }
       >
         {selected && (
-          <Flex vertical gap={14}>
-            <strong>{selected.reasons.join("、")}</strong>
-            <Flex wrap gap={14}>
-              <Tag>{selected.window}</Tag>买入 {money(selected.buy)}　卖出{" "}
-              {money(selected.sell)}　净额 {signed(selected.net, money)}
-            </Flex>
-            <Table<Seat>
-              size="small"
-              pagination={false}
-              dataSource={selected.seats}
-              rowKey={(s) =>
-                JSON.stringify(s.details) + s.name + s.window + s.code
-              }
-              scroll={{ x: 630 }}
-              columns={[
-                {
-                  title: "席位 / 研究标注",
-                  width: 230,
-                  render: (_, s) => (
-                    <>
-                      {s.name} {s.code} {s.alias && <Tag>{s.alias}</Tag>}
-                    </>
-                  ),
-                },
-                {
-                  title: "排名",
-                  render: (_, s) =>
-                    s.window +
-                    " " +
-                    s.details
-                      .map((d) => (d.side === "buy" ? "买" : "卖") + d.rank)
-                      .join("、"),
-                },
-                { title: "买入", render: (_, s) => money(s.buy) },
-                { title: "卖出", render: (_, s) => money(s.sell) },
-                { title: "净额", render: (_, s) => signed(s.net, money) },
-              ]}
-            />
-            <Typography.Text type="secondary">
-              标注仅供研究。席位重复出现不能证明持仓或交易人身份。未披露的方向不补零。
-            </Typography.Text>
-          </Flex>
+          <ListingDetail
+            listing={selected}
+            select={(row) =>
+              setSelected((active) => (active === selected ? row : active))
+            }
+          />
         )}
       </Drawer>
     </PageFrame>
