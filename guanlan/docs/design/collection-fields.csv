@@ -156,6 +156,12 @@ P0,席位,A,公共,日,东财,"event_id,side,rank",sell,卖出,元,按适用性
 P0,席位,A,公共,日,东财,"event_id,side,rank",net,净额,元,按适用性
 P0,席位,A,公共,日,东财,"event_id,side,rank",buy_share,买占比,小数比,按适用性
 P0,席位,A,公共,日,东财,"event_id,side,rank",sell_share,卖占比,小数比,按适用性
+P0,席位,A,公共,日,东财,"event_id,side,rank",dept_code_old,营业部旧代码,文本,按适用性
+P0,席位,A,公共,日,东财,"event_id,side,rank",trade_id,来源交易记录ID,文本,按适用性
+P0,席位,A,公共,日,东财,"event_id,side,rank",reason_code,上榜原因码,文本,按适用性
+P0,席位,A,公共,日,东财,"event_id,side,rank",accum_volume,累计成交量（来源单位）,十进制,按适用性
+P0,席位,A,公共,日,东财,"event_id,side,rank",rise_probability_3day,来源三日上涨概率,小数比,按适用性
+P0,席位,A,公共,日,东财,"event_id,side,rank",total_buyer_salestimes_3day,来源三日统计次数,整数,按适用性
 P0,历史成分,双,限定组,变动,指数商或分类商,"group_id,security_id,valid_from",group_id,指数或板块,文本,键必填
 P0,历史成分,双,限定组,变动,指数商或分类商,"group_id,security_id,valid_from",security_id,证券,文本,键必填
 P0,历史成分,双,限定组,变动,指数商或分类商,"group_id,security_id,valid_from",valid_from,纳入,日期,键必填

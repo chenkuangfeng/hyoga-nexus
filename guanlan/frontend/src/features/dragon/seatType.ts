@@ -1,11 +1,14 @@
-/** 沿用已有别名格式，类型只取明确标注，普通营业部不推断身份。 */
+/** 仅使用明确标注，陆股通渠道不推断资金国籍。 */
+export const seatTypes = ["机构", "游资", "陆股通", "外资", "量化", "券商自营"];
+const prefix = new RegExp("^(" + seatTypes.join("|") + ")[：:]\\s*(?=\\S)");
+
 export function seatType(label?: string | null, name = "") {
-  if (name.includes("机构专用")) return "机构";
-  const kind = label?.match(/^(机构|游资)[：:]\s*\S/)?.[1];
-  return kind === "游资" && name.includes("股通专用") ? undefined : kind;
+  if (name === "机构" || name.includes("机构专用")) return "机构";
+  if (/^(沪股通|深股通|陆股通)(专用)?$/.test(name)) return "陆股通";
+  return label?.match(prefix)?.[1];
 }
 
 /** 列表和表单将类型与研究别名分开展示。 */
 export function seatAlias(label?: string | null) {
-  return label?.replace(/^(机构|游资)[：:]\s*(?=\S)/, "");
+  return label?.replace(prefix, "");
 }

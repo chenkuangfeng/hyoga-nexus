@@ -72,7 +72,7 @@ export function ProfileTable({
           key: "label",
           fixed: "left",
           width: 166,
-          tooltip: "游资名来自人工标注，营业部不等同于个人。",
+          tooltip: "名称来自公开名录或人工标注，营业部不等同于个人。",
           render: (_, r) => (
             <Button
               type="link"
@@ -82,10 +82,13 @@ export function ProfileTable({
                 fontWeight: 600,
                 maxWidth: 140,
               }}
-              title={r.label ?? r.code}
+              title={r.evidence || r.label || r.code}
               aria-label={seatAlias(r.label) || "待标注 " + r.code}
             >
               {seatAlias(r.label) || "待标注"}
+              {r.automatic && (
+                <Typography.Text type="secondary"> · 自动</Typography.Text>
+              )}
             </Button>
           ),
         },

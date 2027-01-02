@@ -39,6 +39,8 @@ export type InstitutionStock = {
   sell_days: number;
 };
 export type Profile = {
+  automatic?: boolean;
+  evidence?: string;
   recent?: { symbol: string; name: string | null; day: string; net: number | null }[];
   performance?: SeatPerformance[];
   code: string;

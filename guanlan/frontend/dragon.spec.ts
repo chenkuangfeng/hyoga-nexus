@@ -138,6 +138,7 @@ test("席位分析后续净卖不推断清仓", async ({ page }) => {
 test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
   const url = process.env.GUANLAN_PREVIEW_URL;
   test.skip(!url, "需提供本地前端预览服务");
+  let recognized = false;
   const following = new Set<string>();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -166,6 +167,25 @@ test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
       return route.fulfill({
         json: { jobs: [], schedules: [], credentials: [], audit: [] },
       });
+    if (pathname.endsWith("/dragon/recognize")) {
+      expect(req.method()).toBe("POST");
+      expect(req.postDataJSON()).toEqual({
+        market: "SH",
+        day: "2026-12-25",
+        window: 20,
+      });
+      recognized = true;
+      return route.fulfill({
+        json: {
+          total: 2,
+          institutions: 1,
+          source: "在线名录",
+          directory_day: "2026-06-24",
+          counts: { created: 1, protected: 1 },
+          kinds: { 游资: 1 },
+        },
+      });
+    }
     if (pathname.endsWith("/dragon/following")) {
       if (req.method() === "PUT") {
         const { code, enabled } = req.postDataJSON();
@@ -177,7 +197,16 @@ test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
     if (searchParams.get("section") === "profiles")
       return route.fulfill({
         json: {
-          profiles,
+          profiles: profiles.map((p, i) =>
+            i
+              ? {
+                  ...p,
+                  label: recognized ? p.label : null,
+                  automatic: recognized,
+                  evidence: "全称匹配样本",
+                }
+              : p,
+          ),
           days: 20,
           institutions: [
             {
@@ -198,6 +227,10 @@ test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
   });
   await page.goto(url! + "/#/hot-money/profiles");
   await expect(page.getByRole("heading", { name: "席位分析" })).toBeVisible();
+  await expect(page.getByText("样本乙")).toHaveCount(0);
+  await page.getByRole("button", { name: "识别并更新席位" }).click();
+  await expect(page.getByText(/新增 1，更新 0，保留 1/)).toBeVisible();
+  await expect(page.getByText(/在线名录/)).toBeVisible();
   await page.getByRole("tab", { name: "机构席位" }).click();
   await expect(page.getByText("机构样本 SH.600002")).toBeVisible();
   await expect(page.getByText("5 / 20 天")).toBeVisible();
@@ -208,6 +241,7 @@ test("席位分析筛选、关注与席位抽屉", async ({ page }) => {
   await expect(hotRow).not.toContainText("首板偏好");
   await expect(hotRow).not.toContainText("82");
   await hotRow.getByRole("button", { name: "样本乙" }).click();
+  await expect(page.getByRole("dialog")).toContainText("全称匹配样本");
   await expect(page.getByRole("dialog")).toContainText("游资评分 —");
   await expect(page.getByRole("dialog")).toContainText("交易风格 —");
   await page.keyboard.press("Escape");

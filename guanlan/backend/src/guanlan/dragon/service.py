@@ -15,6 +15,7 @@ from ..market.names import security_names
 from ..market.windows import ZONE, cutoff
 from ..review.source import Source
 from .profiles import profile_labels, save_profile
+from .recognition import recognize
 from .study import research, stats
 from .radar import latest_day, snapshot
 
@@ -51,6 +52,14 @@ class Follow(BaseModel, extra="forbid"):
     """工作台关注的公开席位代码，不参与预测与排名。"""
     code: str=Field(min_length=1,max_length=100)
     enabled:bool
+
+
+class RecognitionScope(BaseModel, extra="forbid"):
+    """只接受当前市场、截止日和列表支持的统计窗口。"""
+
+    market: Market
+    day: date
+    window: Literal[5, 20, 60, 120, 250]
 
 
 class Alias(BaseModel):
@@ -164,17 +173,24 @@ def router(authenticated, cfg: Settings) -> APIRouter:
             (market, day),
         ).fetchall()
 
+    @api.post("/recognize")
+    def recognize_seats(scope: RecognitionScope, db: Connection = authenticated):
+        """识别已授权本地席位，返回写入、冲突和跳过计数。"""
+        if scope.day > cutoff(datetime.now(ZONE)):
+            raise HTTPException(422, "invalid_input")
+        return recognize(db, **scope.model_dump())
+
     @api.put("/alias")
     def annotate(data: Alias, db: Connection = authenticated):
-        """相同席位、起始日期可修订。重叠期间由最近起始日优先。"""
-        if data.since > data.until_day or data.code in ("0", "-", "--"):
+        """相同席位和起始日可人工修订，重叠期间优先取有效的人工资料。"""
+        if data.since > data.until_day or data.code in ("0", "-", "--", "99999"):
             raise HTTPException(422, "无效席位或日期")
         save_profile(db, **data.model_dump())
         return data
 
     @api.get("/aliases")
     def aliases(day: date, db: Connection = authenticated):
-        """同一代码若有重叠有效期，取起始日期最近的资料。"""
+        """同一代码的人工资料优先，同类取有效期起始最近的资料。"""
         result = {}
         for row in profile_labels(db, day, day):
             result.setdefault(row["code"], row)

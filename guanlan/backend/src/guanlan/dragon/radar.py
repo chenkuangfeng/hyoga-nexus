@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from math import prod
 
-from ..review.seats import disclosures, is_interval
+from ..review.seats import anonymous_institution, disclosures, is_interval
 from ..review.source import Source
 from .profiles import profile_labels
 
@@ -93,13 +93,15 @@ def market_rows(source, names, watched, following, aliases):
             name = r["name"]
             kinds.add(
                 "机构专用"
-                if "机构专用" in name
+                if anonymous_institution(name) or label.startswith("机构：")
                 else "股通专用"
-                if "股通专用" in name
+                if "股通专用" in name or name in ("沪股通", "深股通") or label.startswith("陆股通：")
+                else "外资" if label.startswith("外资：")
+                else "券商自营" if label.startswith("券商自营：")
                 else "量化标注"
-                if "量化" in label
+                if label.startswith("量化：")
                 else "游资标注"
-                if "游资" in label
+                if label.startswith("游资：")
                 else "营业部"
                 if "营业部" in name
                 else "其他"

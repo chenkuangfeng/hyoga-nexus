@@ -17,6 +17,22 @@ def is_interval(event, reason):
     ))
 
 
+def anonymous_institution(name: str) -> bool:
+    """东财的机构汇总和机构专用均不能跨行归属同一机构。"""
+    return name == "机构" or "机构专用" in name
+
+
+def window_disclosures(source, start):
+    """读取同市场、授权窗口内与上榜事件对应的席位，供看板与识别共用。"""
+    events = source.read("龙虎榜", start=start)
+    keys = {(r["event_id"], r["business_date"], r["security_id"]) for r in events}
+    entries = [
+        r for r in source.read("席位", start=start)
+        if (r["event_id"], r["business_date"], r["symbol"]) in keys
+    ]
+    return events, entries, disclosures(events, entries)
+
+
 def disclosures(events, entries):
     """保留双侧排名和原因。无法确认金额或来源身份的行不参与合计。"""
     lookup = {r["event_id"]: r for r in events}
@@ -31,7 +47,8 @@ def disclosures(events, entries):
         symbol = row["symbol"] or event.get("security_id")
         code = row.get("dept_code")
         name = row.get("dept_name") or "未披露"
-        if code in ("", "-", "0", "--") or "机构专用" in name:
+        # 99999 可同时用于“沪股通”和“机构”，不能作为营业部主键。
+        if code in ("", "-", "0", "--", "99999") or anonymous_institution(name):
             code = None
         identity = ("known", code) if code else ("anonymous", row["identity_key"])
         key = (day, symbol, window, start, end, identity)

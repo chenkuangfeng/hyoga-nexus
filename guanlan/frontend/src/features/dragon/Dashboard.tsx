@@ -1,4 +1,5 @@
-import { seatType } from "./seatType";
+import { useRecognition } from "./Recognition";
+import { seatType, seatTypes } from "./seatType";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "../../api";
 import { Annotation, type Alias } from "./Annotation";
@@ -49,6 +50,10 @@ export function ProfilesPage() {
     profiles = data?.profiles ?? [];
   const stamp = day || data?.day || "";
   const client = useQueryClient();
+  const recognition = useRecognition(
+    { market, day: stamp, window },
+    !data || query.isFetching || query.isError,
+  );
   const following = useQuery({
     queryKey: ["dragon", "following"],
     queryFn: () => request<string[]>("dragon/following"),
@@ -284,6 +289,7 @@ export function ProfilesPage() {
   return (
     <ListPage
       title="席位分析"
+      actions={recognition.button}
       tabs={{
         activeKey: mode,
         onChange: (next) => {
@@ -306,7 +312,9 @@ export function ProfilesPage() {
             allowClear
             aria-label={institutions ? "搜索股票或席位" : "搜索席位"}
             placeholder={
-              institutions ? "搜索股票或机构席位" : "搜索游资名、营业部或席位代码"
+              institutions
+                ? "搜索股票或机构席位"
+                : "搜索游资名、营业部或席位代码"
             }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -330,7 +338,7 @@ export function ProfilesPage() {
               style={{ width: 116 }}
               value={category}
               onChange={setCategory}
-              options={["全部类型", "机构", "游资"].map((value) => ({
+              options={["全部类型", ...seatTypes].map((value) => ({
                 value,
                 label: value,
               }))}
@@ -367,6 +375,7 @@ export function ProfilesPage() {
         changeDay("");
       }}
     >
+      {recognition.feedback}
       {(following.error || follow.error) && (
         <Alert type="error" message="关注操作失败" />
       )}
@@ -394,7 +403,7 @@ export function ProfilesPage() {
         <Alert
           type="info"
           showIcon
-          message="仅列有效期内标注为游资的席位。可在全部席位打开营业部，选择类型并填写游资名、来源和有效期。同名不同代码独立排名，标注不证明交易人身份。"
+          message="游资名来自公开名录或人工标注，仅代表营业部关联。同名不同代码独立排名，不能据此确认交易人身份。"
           action={
             <Button
               size="small"
@@ -480,18 +489,29 @@ export function ProfilesPage() {
                   可核验 {active?.known ?? 0} / {active?.count ?? 0}
                 </Tag>
               </Flex>
+              {active?.automatic && (
+                <Alert
+                  type="info"
+                  showIcon
+                  message="自动识别 · 研究参考"
+                  description={active.evidence}
+                />
+              )}
               {aliases.data && (
                 <details>
                   <summary>
-                    {seatType(active?.label, active?.name) === "机构" ? "机构简称" : "游资名"}与标注依据 · {aliases.data[code]?.label || "添加标注"}
+                    {seatType(active?.label, active?.name) === "机构"
+                      ? "机构简称"
+                      : "游资名"}
+                    与标注依据 · {aliases.data[code]?.label || "添加标注"}
                   </summary>
                   <Annotation
-                    key={code + stamp}
+                    key={code + stamp + (aliases.data[code]?.label ?? "")}
                     day={stamp}
                     code={code}
                     alias={aliases.data[code]}
                     reload={() => {
-                      void aliases.refetch();
+                      void client.invalidateQueries({ queryKey: ["dragon"] });
                       void client.invalidateQueries({
                         queryKey: ["workbench", "overview"],
                       });

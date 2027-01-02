@@ -5,14 +5,14 @@ from datetime import date
 
 from ..dragon.profiles import profile_labels
 from ..market.names import security_names
-from ..review.seats import disclosures, is_interval, performance
+from ..review.seats import anonymous_institution, is_interval, performance, window_disclosures
 
 
 def institution_stocks(seats, names):
     """匿名机构仅统计单日榜出现天数，买卖榜分别去重，不能跨行拼接金额。"""
     grouped = defaultdict(lambda: {"buy": set(), "sell": set()})
     for row in seats:
-        if row["window"] != "单日" or "机构专用" not in row["name"] or row["conflict"]:
+        if row["window"] != "单日" or not anonymous_institution(row["name"]) or row["conflict"]:
             continue
         for detail in row["details"]:
             if detail["side"] in ("buy", "sell"):
@@ -95,17 +95,7 @@ def profiles(records, days):
 
 def snapshot(source, start, requested=None, *, with_performance=False):
     """按代码和日期区间解析人工标注，保留原始证据及缺口。"""
-    events = source.read("龙虎榜", start=start)
-    entries = source.read("席位", start=start)
-    keys = {(r["event_id"], r["business_date"], r["security_id"]) for r in events}
-    seats = disclosures(
-        events,
-        [
-            r
-            for r in entries
-            if (r["event_id"], r["business_date"], r["symbol"]) in keys
-        ],
-    )
+    events, entries, seats = window_disclosures(source, start)
     labels = defaultdict(list)
     for alias in profile_labels(source.db, start, source.day):
         labels[alias["code"]].append(alias)
@@ -192,6 +182,8 @@ def snapshot(source, start, requested=None, *, with_performance=False):
                 {},
             )
             item["label"] = current.get("label")
+            item["automatic"] = current.get("automatic", False)
+            item["evidence"] = current.get("evidence")
             item["performance"] = performance(groups[code], days, bars, positions)
         return {
             "institutions": institution_stocks(seats, names),
@@ -261,7 +253,6 @@ def snapshot(source, start, requested=None, *, with_performance=False):
         }
         for r in entries
         if r["business_date"] == selected
-        and (r["event_id"], selected, r["symbol"]) in keys
         and r["side"] in ("buy", "sell")
         and r["rank"] is not None
         and 1 <= r["rank"] <= 5

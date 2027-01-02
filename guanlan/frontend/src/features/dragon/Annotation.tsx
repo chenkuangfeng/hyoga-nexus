@@ -1,4 +1,4 @@
-import { seatAlias, seatType } from "./seatType";
+import { seatAlias, seatType, seatTypes } from "./seatType";
 import { Form, Select, InputNumber, Input, Button, Tag } from "antd";
 import { useMutation } from "@tanstack/react-query";
 import { request } from "../../api";
@@ -54,7 +54,7 @@ export function Annotation({
           allowClear
           placeholder="未标注"
           style={{ width: 110 }}
-          options={["机构", "游资"].map((value) => ({ value, label: value }))}
+          options={seatTypes.map((value) => ({ value, label: value }))}
         />
       </Form.Item>
       <Form.Item
@@ -65,10 +65,13 @@ export function Annotation({
           { required: true, whitespace: true },
           ({ getFieldValue }) => ({
             validator(_, value) {
-              if (/^(机构|游资)[：:]/.test(value?.trim()))
-                return Promise.reject(new Error("请在类型中选择机构或游资"));
-              if (getFieldValue("kind") && value?.trim().length > 57)
-                return Promise.reject(new Error("带类型的别名最多 57 字"));
+              if (seatType(value?.trim()))
+                return Promise.reject(
+                  new Error("请在类型中选择类别，不要在名称中重复填写"),
+                );
+              const limit = 60 - (getFieldValue("kind")?.length ?? -1) - 1;
+              if (value?.trim().length > limit)
+                return Promise.reject(new Error(`名称最多 ${limit} 字`));
               return Promise.resolve();
             },
           }),

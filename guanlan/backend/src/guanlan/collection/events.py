@@ -170,6 +170,13 @@ def collect(
                     "rank": counters[event],
                     "dept_code": str(row.get("OPERATEDEPT_CODE") or ""),
                     "dept_name": row.get("OPERATEDEPT_NAME"),
+                    "dept_code_old": row.get("OPERATEDEPT_CODE_OLD"),
+                    "trade_id": row.get("TRADE_ID"),
+                    "reason_code": row.get("CHANGE_TYPE"),
+                    "accum_volume": row.get("ACCUM_VOLUME"),
+                    # 三日概率是百分数，买卖占比已经是小数。保留来源统计，不用于历史预测。
+                    "rise_probability_3day": _ratio(row.get("RISE_PROBABILITY_3DAY")),
+                    "total_buyer_salestimes_3day": row.get("TOTAL_BUYER_SALESTIMES_3DAY"),
                     "buy": row.get("BUY"),
                     "sell": row.get("SELL"),
                     "net": row.get("NET"),
