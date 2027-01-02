@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import date
 
+from ..dragon.profiles import profile_labels
 from ..market.names import security_names
 from ..review.seats import disclosures, is_interval, performance
 
@@ -106,11 +107,7 @@ def snapshot(source, start, requested=None, *, with_performance=False):
         ],
     )
     labels = defaultdict(list)
-    for alias in source.db.execute(
-        """SELECT code,since,until_day,label,evidence FROM dragon_alias
-            WHERE since<=%s AND until_day>=%s ORDER BY since DESC""",
-        (source.day, start),
-    ):
+    for alias in profile_labels(source.db, start, source.day):
         labels[alias["code"]].append(alias)
     names = security_names(source.db, list({r["security_id"] for r in events}))
     pool_rows = source.classified_pools(start=start)

@@ -14,6 +14,7 @@ from ..config import Settings
 from ..market.names import security_names
 from ..market.windows import ZONE, cutoff
 from ..review.source import Source
+from .profiles import profile_labels, save_profile
 from .study import research, stats
 from .radar import latest_day, snapshot
 
@@ -168,32 +169,16 @@ def router(authenticated, cfg: Settings) -> APIRouter:
         """相同席位、起始日期可修订。重叠期间由最近起始日优先。"""
         if data.since > data.until_day or data.code in ("0", "-", "--"):
             raise HTTPException(422, "无效席位或日期")
-        db.execute(
-            """INSERT INTO dragon_alias(code,since,until_day,label,evidence,confidence)
-          VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(code,since) DO UPDATE SET
-          until_day=excluded.until_day,label=excluded.label,evidence=excluded.evidence,
-          confidence=excluded.confidence,updated_at=clock_timestamp()""",
-            (
-                data.code,
-                data.since,
-                data.until_day,
-                data.label,
-                data.evidence,
-                data.confidence,
-            ),
-        )
+        save_profile(db, **data.model_dump())
         return data
 
     @api.get("/aliases")
     def aliases(day: date, db: Connection = authenticated):
-        return {
-            r["code"]: r
-            for r in db.execute(
-                """SELECT DISTINCT ON(code) * FROM dragon_alias
-          WHERE %s BETWEEN since AND until_day ORDER BY code,since DESC""",
-                (day,),
-            )
-        }
+        """同一代码若有重叠有效期，取起始日期最近的资料。"""
+        result = {}
+        for row in profile_labels(db, day, day):
+            result.setdefault(row["code"], row)
+        return result
 
     @api.get("")
     def directory(market: Market, db: Connection = authenticated):

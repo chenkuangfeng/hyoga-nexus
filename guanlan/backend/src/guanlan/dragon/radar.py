@@ -6,6 +6,7 @@ from math import prod
 
 from ..review.seats import disclosures, is_interval
 from ..review.source import Source
+from .profiles import profile_labels
 
 
 def summarize(events):
@@ -172,9 +173,7 @@ def snapshot(db, markets, end: date, latest: bool):
     watched = {r["symbol"] for r in db.execute("SELECT symbol FROM watchlist_item")}
     following = {r["code"] for r in db.execute("SELECT code FROM dragon_follow")}
     aliases = defaultdict(list)
-    for r in db.execute(
-        "SELECT code,label,since,until_day FROM dragon_alias ORDER BY since DESC"
-    ):
+    for r in profile_labels(db, date.min, day):
         aliases[r["code"]].append(r)
     rows = []
     coverage = {}
