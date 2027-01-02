@@ -1,4 +1,4 @@
-"""自选板块按证券过滤，最新整板移除优先于旧个股反查。"""
+"""自选板块按证券过滤，逐股变更不影响其他证券。"""
 
 from plan_data import configure
 from datetime import date, datetime, timedelta
@@ -25,14 +25,7 @@ def test_targeted_boards(cfg):
         db.execute("INSERT INTO watchlist_item(symbol,market) VALUES ('SH.600001','SH')")
         _concept(db, "SH.600001", old, "已移除", "308760")
         _concept(db, "SH.600002", day, "未授权反查", "308761")
-        db.execute(
-            """INSERT INTO public_ths_concept_members
-            (market,business_date,provider,identity_key,job_id,subject,stock_code)
-            VALUES ('SH',%s,'ths','a',1,'已移除','600001'),
-                   ('SH',%s,'ths','b',1,'已移除','600002'),
-                   ('SH',%s,'ths','c',1,'保留','600001')""",
-            (old, day, day),
-        )
+        _concept(db,"SH.600001",day,"保留","308762")
 
         def lookup(targets):
             return relations(
@@ -42,6 +35,6 @@ def test_targeted_boards(cfg):
         assert lookup(set()) == []
         assert lookup({"HK.600001"}) == []
         full = lookup(None)
-        assert {r["subject"] for r in full} == {"保留", "已移除"}
+        assert {r["subject"] for r in full} == {"保留", "未授权反查"}
         assert lookup({"SH.600001"}) == [r for r in full if r["symbol"] == "SH.600001"]
         assert list_watchlist(db)["items"][0]["concepts"] == ["保留"]

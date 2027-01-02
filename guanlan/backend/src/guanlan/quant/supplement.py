@@ -92,16 +92,14 @@ def load_extra(db, inputs, keys, *, preview=False):
 
 def members(db, pool, subjects, concept=False):
     """同类成分取并集，不同维度取交集。观测之前不回填成分。"""
-    table = (
-        "public_ths_concept_members"
-        if concept
-        else "public_index_stock_cons_weight_csindex"
-    )
-    rows = db.execute(
-        f"""SELECT subject,business_date,array_agg(lpad(record_id,6,'0')) codes FROM {table}
-    WHERE (%s OR provider='ths') AND subject=ANY(%s) AND business_date<=%s AND record_id ~ '^[0-9]{{1,6}}$' GROUP BY 1,2 ORDER BY business_date DESC""",
-        (not concept, subjects, pool.index[-1]),
-    ).fetchall()
+    if concept:
+        from ..collection.relations import changes
+        rows=changes(db,"concept",pool.index[-1],subjects)
+    else:
+        rows=db.execute("""SELECT subject,business_date,array_agg(lpad(record_id,6,'0')) codes
+            FROM public_index_stock_cons_weight_csindex WHERE subject=ANY(%s) AND business_date<=%s
+            AND record_id ~ '^[0-9]{1,6}$' GROUP BY 1,2 ORDER BY business_date DESC""",
+            (subjects,pool.index[-1])).fetchall()
     if not rows:
         raise Gap("未找到相应成分历史，请检查名称和数据覆盖")
     current = {}

@@ -1,13 +1,13 @@
 """PostgreSQL 队列。由统一计划任务表驱动定时调度。"""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from . import schedules
-from .collection import engine, plans, pools, universe
+from .collection import engine, plans, pools
 from .config import Settings
 
 
@@ -38,9 +38,6 @@ def claim(db: Connection) -> dict | None:
         WHERE id=(SELECT id FROM job q WHERE (state='queued' OR
         (state='running' AND lease_until<=now() AND generation<3))
         AND NOT EXISTS (
-          SELECT 1 FROM job parent WHERE parent.id=(q.payload->>'directory_job')::bigint
-            AND parent.state IN ('queued','running'))
-        AND NOT EXISTS (
           SELECT 1 FROM job prior
           WHERE prior.id <> q.id AND prior.state IN ('queued','running')
             AND (NOT (prior.payload ? 'selected_members' AND q.payload ? 'selected_members')
@@ -60,36 +57,7 @@ def claim(db: Connection) -> dict | None:
         dataset_progress AS resume_progress, CASE WHEN payload ? 'auto_resume' THEN progress END AS resume_floor,
         CASE WHEN payload ? 'plan_code' THEN completed_units END AS saved_unit""").fetchone()
 
-    if (
-        task
-        and task["payload"].get("directory_job")
-        and "member_targets" not in task["payload"]
-    ):
-        _freeze_members(db, task)
     return task
-
-
-def _freeze_members(db: Connection, task: dict) -> None:
-    """在首次领取时固定同批目录结果。租约接管复用原名单，目录失败不回退到示例。"""
-    payload = task["payload"]
-    parent = db.execute(
-        "SELECT state,result,payload FROM job WHERE id=%s AND payload->>'unit_dataset'='同花顺板块目录'",
-        (payload["directory_job"],),
-    ).fetchone()
-
-    def names(ds):
-        directory = "同花顺板块目录"
-        if not parent:
-            return []
-        if directory in parent["payload"]["selection"]["datasets"]:
-            rows = [r for r in parent["result"] or [] if r.get("dataset") == directory]
-            if not rows or parent["state"] not in ("succeeded", "partial") or any(r.get("error") for r in rows):
-                return []
-        return universe.directory(db, {"datasets": [ds]}, end).get(ds, [])
-
-    end = date.fromisoformat(payload["end"])
-    payload["member_targets"] = {ds: names(ds) for ds in universe.full_boards(payload["selection"])}
-    db.execute("UPDATE job SET payload=%s WHERE id=%s", (Jsonb(payload), task["id"]))
 
 
 def publish(

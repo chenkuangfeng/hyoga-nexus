@@ -69,7 +69,7 @@ class Source:
         return rows
 
     def board_rows(self,kind,start=None,at=None):
-        """复用两种采集方向的逐日观测。成员归属与来源行情分开统计。"""
+        """按有效区间还原逐日成员。成员归属与来源行情分开统计。"""
         from ..collection.relations import relations
 
         return relations(self.db,kind,start or self.lower,self.day,at=at)

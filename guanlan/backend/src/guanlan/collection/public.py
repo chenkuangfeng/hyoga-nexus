@@ -84,7 +84,7 @@ def sdk(call: Callable, name: str, params: list[dict], *, directory=None) -> Ite
                 proc.kill()
 
 
-RANGED = {"同花顺行业日线", "同花顺概念日线", "互联互通机构统计", "港股分钟"}
+RANGED = {"行业日线", "概念日线", "互联互通机构统计", "港股分钟"}
 
 
 def observed_days(db, name: str, market: str, symbols: list, start: date, end: date, targets: dict) -> dict:

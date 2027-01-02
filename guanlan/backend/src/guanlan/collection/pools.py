@@ -121,14 +121,13 @@ def events(db, end, lower=None, dragon_days=None, pick_days=None, pending=True):
 
 def board(db, rule, end):
     """用本地最近成员快照与 A 股名录匹配证券，空快照不回落到自选。"""
-    if rule["kind"] not in ("同花顺行业成员", "同花顺概念成员"):
+    if rule["kind"] not in ("行业成员", "概念成员"):
         return set()
     table = table_name(rule["kind"])
     rows = db.facts(
         table,
-        f"""SELECT record_id FROM "{table}" WHERE provider='ths' AND subject=%s AND business_date=(
-        SELECT max(business_date) FROM "{table}" WHERE provider='ths' AND subject=%s AND business_date<=%s)""",
-        [rule["board"], rule["board"], end],
+        f"""SELECT record_id FROM "{table}" WHERE provider='ths' AND subject=%s AND business_date<=%s""",
+        [rule["board"], end],
         lo=date.min,
         hi=end,
     )
@@ -141,11 +140,11 @@ def board(db, rule, end):
     }
 
 
-def _rotation(db, ds, end, excluded, browse, days=None):
-    """仅显式启用时轮换。浏览可查已授权名录，执行仅补 50 只，优先尚未覆盖的证券。"""
+def _member_batch(db, ds, end, browse, days, limit):
+    """全市场逐股授权按统一进度分批，浏览不受单次请求数量限制。"""
     from .catalog import markets
 
-    if ds not in ("同花顺个股行业", "同花顺个股概念"):
+    if ds not in ("行业成员", "概念成员"):
         raise ValueError("invalid_input")
     supported = markets("ths", ds)
     if days is None:
@@ -160,17 +159,14 @@ def _rotation(db, ds, end, excluded, browse, days=None):
     return {
         r["symbol"]
         for r in db.execute(
-            f"""WITH observed AS (
-             SELECT symbol,max(business_date) AS day FROM {table_name(ds)}
-             WHERE provider='ths' GROUP BY symbol)
-            SELECT a.symbol FROM a_share a LEFT JOIN observed o USING(symbol)
+            """SELECT a.symbol FROM a_share a
             LEFT JOIN collection_cursor c ON c.symbol=a.symbol AND c.market=a.market
                 AND c.dataset=%s AND c.provider='ths'
-            WHERE a.market=ANY(%s) AND NOT (a.symbol=ANY(%s::text[]))
+            WHERE a.market=ANY(%s)
             AND (a.list_date IS NULL OR a.list_date<=%s)
-            AND (%s=0 OR greatest(o.day,c.last_refresh_date) IS NULL OR greatest(o.day,c.last_refresh_date)<=%s::date-%s::int)
-            ORDER BY greatest(o.day,c.last_refresh_date) NULLS FIRST, md5(a.symbol || %s), a.symbol LIMIT 50""",
-            (ds, supported, sorted(excluded), end, days, end, days, str(end)),
+            AND (%s=0 OR c.last_refresh_date IS NULL OR c.last_refresh_date<=%s::date-%s::int)
+            ORDER BY c.last_refresh_date NULLS FIRST, md5(a.symbol || %s), a.symbol LIMIT %s""",
+            (ds, supported, end, days, end, days, str(end), limit),
         )
     }
 
@@ -210,6 +206,14 @@ def resolve(db, plan, watch, end, *, browse=False, shared=None, rotation_days=No
         rule = rules.get(ds, {})
         scope = rule.get("scope", "inherit")
         sub = {**plan, "datasets": [ds], "source": rule.get("source") or plan["source"]}
+        if scope == "market" and ds in ("行业成员", "概念成员"):
+            limit = rule.get("batch_limit") or (300 if ds == "行业成员" else 1000)
+            batch = _member_batch(db, ds, end, browse, rotation_days, limit)
+            if shared is not None:
+                shared[ds] = batch
+            if batch:
+                output.extend(resolve_targets({**sub,"symbols": sorted(batch),"markets":[]}, []))
+            continue
         if scope == "market":
             # 名录只在当前解析中共享。按数据集限制市场，执行时使用派发冻结的 resolved。
             for market in available_markets(sub["source"], ds):
@@ -240,10 +244,6 @@ def resolve(db, plan, watch, end, *, browse=False, shared=None, rotation_days=No
             listed, picks = cache[key]
             dynamic = set(listed) | picks
             symbols.update(dynamic)
-        if scope == "mix" and "rotation" in rule.get("pools", []):
-            batch = _rotation(db, ds, end, symbols, browse, rotation_days)
-            symbols.update(batch)
-            dynamic.update(batch)
         if shared is not None and scope in ("stocks", "board"):
             shared[ds] = symbols
         elif shared is not None and dynamic:

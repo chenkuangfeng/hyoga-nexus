@@ -15,7 +15,7 @@ class Dataset(NamedTuple):
 
 
 THS_FLOWS = {
-    f"同花顺{kind}资金首页": Dataset(
+    f"{kind}资金排行": Dataset(
         "SH",
         "public",
         "-",
@@ -43,7 +43,7 @@ THS_FLOWS = {
 
 THS_DATASETS = {
     **THS_FLOWS,
-    "同花顺板块目录": Dataset(
+    "板块目录": Dataset(
         "SH",
         "public",
         "-",
@@ -51,7 +51,7 @@ THS_DATASETS = {
         "ths_directory",
         ("详情代码", "类别", "板块名称"),
     ),
-    "同花顺个股行业": Dataset(
+    "行业成员": Dataset(
         "SH SZ BJ",
         "stock",
         "-",
@@ -59,18 +59,10 @@ THS_DATASETS = {
         "ths_stock_industry",
         ("一级行业", "二级行业", "三级行业"),
     ),
-    "同花顺个股概念": Dataset(
+    "概念成员": Dataset(
         "SH SZ BJ", "stock", "-", "-", "ths_stock_concepts", ("涉及概念",)
     ),
-    "同花顺行业成员": Dataset(
-        "SH",
-        "ths_industry",
-        "-",
-        "代码",
-        "ths_industry_members",
-        ("详情代码", "指数代码", "代码", "名称", "最新价", "涨跌幅"),
-    ),
-    "同花顺行业日线": Dataset(
+    "行业日线": Dataset(
         "SH",
         "ths_industry",
         "日期",
@@ -78,15 +70,7 @@ THS_DATASETS = {
         "ths_industry_daily",
         ("详情代码", "指数代码", "开盘", "最高", "最低", "收盘", "成交量", "成交额"),
     ),
-    "同花顺概念成员": Dataset(
-        "SH",
-        "ths_concept",
-        "-",
-        "代码",
-        "ths_concept_members",
-        ("详情代码", "指数代码", "代码", "名称", "最新价", "涨跌幅"),
-    ),
-    "同花顺概念日线": Dataset(
+    "概念日线": Dataset(
         "SH",
         "ths_concept",
         "日期",

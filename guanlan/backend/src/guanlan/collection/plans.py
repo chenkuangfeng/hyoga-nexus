@@ -124,10 +124,9 @@ def dispatch(
                      AND state IN ('queued','running')""", (list(parts),)).fetchone():
         return None
     ids = []
-    directory_job = None
     status_job = None
     # 依赖先入队，领取阶段仍需检查同批未完成的前置任务。
-    priority = {"同花顺板块目录": 0, "交易状态": 1, "日线": 2, "技术指标": 4, "筹码分布": 4}
+    priority = {"板块目录": 0, "交易状态": 1, "日线": 2, "技术指标": 4, "筹码分布": 4}
     for key, ds in sorted(parts.items(), key=lambda pair: priority.get(pair[1], 3)):
         old = previous_jobs.get(key)
         mode = None if initialize else "history"
@@ -151,7 +150,6 @@ def dispatch(
             original_cutoff=old["payload"]["daily_end"] if old else None,
             revisions={ds: revisions[ds]} if revisions.get(ds) and mode != "force" else {},
             refresh_minutes=timing["refresh_minutes"].get(ds, LOW_FREQUENCY.get(ds, 0) * 1440),
-            directory_job=directory_job if ds.startswith("同花顺") else None,
         )
         if old:
             if not job:
@@ -163,8 +161,6 @@ def dispatch(
             # 仅同一批次的日线可以复用状态任务核实的开休市日。
             db.execute("UPDATE job SET payload=payload || %s WHERE id=%s",
                        (Jsonb({"status_job": status_job}), job))
-        if ds == "同花顺板块目录":
-            directory_job = job
         if job:
             ids.append(job)
     if ids:

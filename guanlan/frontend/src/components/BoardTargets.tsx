@@ -47,7 +47,7 @@ export function BoardTargets(p: Props) {
   return (
     <Flex vertical gap={6} style={{ minWidth: 0 }}>
       <Checkbox
-        aria-label={p.dataset + "全部目录成员"}
+        aria-label={p.dataset + "全部目录板块"}
         checked={p.all}
         disabled={p.disabled || !p.canUseDirectory}
         onChange={(e) => p.onAll(e.target.checked)}

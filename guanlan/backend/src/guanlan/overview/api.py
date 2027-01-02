@@ -41,7 +41,7 @@ def router(authenticated):
         def read(ds, fields, lo=start):
             return source.read(
                 ds,
-                market="SH" if ds.startswith("同花顺") else None,
+                market="SH" if ds in ("行业日线", "概念日线") else None,
                 fields="business_date,provider,business_date AS stamp," + fields,
                 start=lo,
             )
@@ -51,7 +51,7 @@ def router(authenticated):
             data["breadth"] = read(
                 "市场汇总", "universe_id,up,down,amount,limit_up,limit_down"
             )
-            data["boards"] = read("同花顺行业日线", "subject,amount,closing", source.day)
+            data["boards"] = read("行业日线", "subject,amount,closing", source.day)
             data["hot"] = [
                 {**{k:r[k] for k in ("business_date","provider","security_id","pool","industry","streak")},
                  "stamp":r["business_date"], "reason":r["theme"]}

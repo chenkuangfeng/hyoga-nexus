@@ -41,8 +41,8 @@ def test_selection_without_markets_and_symbols():
     assert PRIMARY_PLAN["汇率"] == "other"
     assert PRIMARY_PLAN["日线"] == "close"
 
-    # 103 张独立表映射完整且每张表可生成合法 DDL
-    assert len(DATASET_TABLES) == 103 and len(set(DATASET_TABLES.values())) == 103
+    # 101 张独立表映射完整且每张表可生成合法 DDL
+    assert len(DATASET_TABLES) == 101 and len(set(DATASET_TABLES.values())) == 101
     for ds in DATASET_TABLES:
         if ds != "日线":
             ddl = create_table_ddl(ds)
@@ -54,13 +54,13 @@ def test_selection_without_markets_and_symbols():
         Selection(source="auto", datasets=["盘口档位"], years=3)
 
     # 扩展联网数据集（如股本、席位、研报预测、汇率等）均可直接免市场配置
-    assert Selection(source="auto", datasets=["股本", "同花顺板块目录"], years=3).markets == []
+    assert Selection(source="auto", datasets=["股本", "板块目录"], years=3).markets == []
     assert Selection(source="auto", datasets=["席位", "两融"], years=1).markets == []
     assert Selection(source="auto", datasets=["汇率", "热榜"], years=1).markets == []
     assert Selection(source="auto", datasets=["宏观发布"], years=3).markets == []
     online_count = sum(1 for ds in PRIMARY_PLAN if markets("auto", ds))
     offline_only = sorted(ds for ds in PRIMARY_PLAN if not markets("auto", ds))
-    assert online_count == 93
+    assert online_count == 91
     assert offline_only == [
         "交易时段状态",
         "交易规则",
@@ -639,13 +639,6 @@ def test_stock_heat_latest_membership_and_ranks(cfg):
         db.execute("""
             INSERT INTO job(kind,request_key,payload,state)
             VALUES ('collection','heat','{}','succeeded');
-            INSERT INTO public_ths_concept_members
-                (market,business_date,provider,identity_key,job_id,subject,stock_code,board_code) VALUES
-                ('SH','2026-01-01','ths','a',1,'旧概念','000001','1'),
-                ('SH','2026-01-02','ths','b',1,'旧概念','000002','1'),
-                ('SH','2026-01-01','ths','c',1,'银行科技','000001','2'),
-                ('SH','2026-01-02','ths','d',1,'数字金融','000001','3'),
-                ('SH','2026-01-02','ths','e',1,'无排名','000001','4');
             INSERT INTO public_ths_concept_daily
                 (market,business_date,provider,identity_key,job_id,board_code,subject,closing) VALUES
                 ('SH','2026-01-01','ths','a',1,'4','无排名',1),
@@ -660,6 +653,11 @@ def test_stock_heat_latest_membership_and_ranks(cfg):
                 (market,business_date,provider,identity_key,job_id,record_id,rank)
                 VALUES ('HK','2026-01-01','csv','a',1,'00001',5)
         """)
+        from guanlan.collection.membership import save
+        items=[dict(name=n,code=str(i)) for i,n in enumerate(["银行科技","数字金融","无排名"],2)]
+        save(db,1,"概念成员","ths",[dict(_s="SZ.000001",security_id="SZ.000001",_d="2026-01-02",
+            concepts="银行科技，数字金融，无排名",_extra={"original":{"概念映射":items}})])
+        db.execute("UPDATE board_membership SET created_at='2026-01-02 12:00+08'")
         result = _stock_heat(db, "SZ.000001")
         assert result["popularity"]["rank"] is None
         assert _stock_heat(db, "SZ.000002")["popularity"]["rank"] == 1

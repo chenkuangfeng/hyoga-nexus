@@ -30,7 +30,7 @@ def policy(dataset: str) -> str:
         return "specialized"
     if dataset in DERIVED:
         return "derived"
-    if dataset in ("同花顺行业日线", "同花顺概念日线"):
+    if dataset in ("行业日线", "概念日线"):
         return "board"
     if dataset not in FACT_CHECK and strategy == "range":
         return "interval"

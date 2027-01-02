@@ -26,7 +26,7 @@ def run(cfg, code, key, now=NOW):
 
 
 def test_every_plan_has_incremental_policy():
-    assert len(PLAN_DATASETS) == 6 and len(PRIMARY_PLAN) == 103
+    assert len(PLAN_DATASETS) == 6 and len(PRIMARY_PLAN) == 101
     assert set(INCREMENTAL_STRATEGY) == set(PRIMARY_PLAN)
     for ds, strategy in INCREMENTAL_STRATEGY.items():
         if strategy == "period":
@@ -86,7 +86,7 @@ def test_public_periods_and_targets():
     history = {start, date(2026, 6, 29)}
     params = list(
         public.requests_for(
-            "同花顺行业日线", [], start, end, {"ths_industry": ["甲", "乙"]}, {"甲": history}
+            "行业日线", [], start, end, {"ths_industry": ["甲", "乙"]}, {"甲": history}
         )
     )
     assert [p["start_date"] for _, _, p in params] == ["20260630", "20200101"]
@@ -119,20 +119,21 @@ def test_board_resume(cfg, monkeypatch):
         batches.append(name)
         if len(batches)==2:
             with cfg.db() as db:
-                stop_plan(db, "base")
-        yield public.map_row(ds,name,end,{"名称":"股票","代码":"600004"})
+                stop_plan(db, "close")
+        yield public.map_row(ds,name,end,{"日期":str(end),"收盘":12.3})
     monkeypatch.setattr(ths_boards,"extract",extract)
     with cfg.db() as db:
         db.execute("""INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','fixture','{}','succeeded');
-        INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_code,board_type)
-        SELECT 'SH',current_date-1,'ths',i::text,1,'板块'||i,i::text,'industry' FROM generate_series(1,21) i""")
+        """)
+        from board_data import directory
+        directory(db,21)
         configure(db, collection=Selection(
-                source="auto", years=1, datasets=["同花顺行业成员"], all_boards=["同花顺行业成员"]
+                source="auto", years=1, datasets=["行业日线"], all_boards=["行业日线"]
             ),
         )
     now = datetime.now(ZONE)
-    assert run(cfg, "base/同花顺行业成员", "pause", now)["state"] == "cancelled"
-    resumed = run(cfg, "base/同花顺行业成员", "resume", now)
+    assert run(cfg, "close/行业日线", "pause", now)["state"] == "cancelled"
+    resumed = run(cfg, "close/行业日线", "resume", now)
     assert resumed["state"] == "succeeded", resumed["result"]
     # 第一个板块已提交，第二个板块取消后需要重试。
     assert batches[1] == batches[2] and batches.count(batches[0]) == 1
@@ -179,7 +180,7 @@ def test_new_board_does_not_inherit_existing_window(cfg, monkeypatch):
     monkeypatch.setattr(ths_boards,"extract",extract)
     for n, subjects in enumerate([["能源"], ["能源", "银行"]]):
         with cfg.db() as db:
-            configure(db, collection=Selection(source="auto",datasets=["同花顺行业日线"],years=3,targets={"ths_industry":subjects}))
-        result = run(cfg, "close/同花顺行业日线", "day-" + str(n), NOW + timedelta(days=n))
+            configure(db, collection=Selection(source="auto",datasets=["行业日线"],years=3,targets={"ths_industry":subjects}))
+        result = run(cfg, "close/行业日线", "day-" + str(n), NOW + timedelta(days=n))
         assert result["state"] == "succeeded", result["result"]
     assert requested[-1]==("银行", {2023,2024,2025,2026})

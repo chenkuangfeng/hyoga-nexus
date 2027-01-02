@@ -20,7 +20,7 @@ def test_catalog_sdk_contract():
     """全部入口均可绑定锁定版 SDK，字典与投影名称一一对应。"""
     import akshare
 
-    assert len(DATASETS) == 46
+    assert len(DATASETS) == 44
     for name, spec in DATASETS.items():
         assert name in PRIMARY_PLAN
         assert (name in PUBLIC) == (spec.scope != "stock")
@@ -111,7 +111,7 @@ def test_public_schedule(cfg, monkeypatch):
         path = "plans/close"
         plan = {
             "source": "auto",
-            "datasets": ["同花顺行业日线"],
+            "datasets": ["行业日线"],
             "years": 1,
             "targets": {"ths_industry": ["电池", "银行"]},
         }
@@ -123,15 +123,15 @@ def test_public_schedule(cfg, monkeypatch):
             assert jobs.run_one(cfg)
             log = client.get(path + "/logs").json()[0]
             assert log["state"] == "succeeded", log
-            result = client.get("datasets/同花顺行业日线").json()
+            result = client.get("datasets/行业日线").json()
             assert result["total"] == 2
             assert result["rows"][0]["body"]["closing"] == "12.34"
         plan["targets"]["ths_industry"] = ["银行"]
         assert save_plan(client, path, plan).is_success
-        result = client.get("datasets/同花顺行业日线").json()
+        result = client.get("datasets/行业日线").json()
         assert result["total"] == 1 and result["rows"][0]["body"]["subject"] == "银行"
 
-        coverage = client.get("datasets/同花顺行业日线/coverage").json()
+        coverage = client.get("datasets/行业日线/coverage").json()
         assert coverage["rows"][0]["records"] == 1
         assert client.put(
             "research/options", json={"disabled": ["eastmoney", "ths"]}

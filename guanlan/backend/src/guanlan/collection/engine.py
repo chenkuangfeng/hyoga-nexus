@@ -88,7 +88,6 @@ def enqueue(
     now=None,
     follow=None,
     plan_code=None,
-    directory_job=None,
     operation=None,
     revisions=None,
     refresh_minutes=None,
@@ -265,10 +264,7 @@ def enqueue(
         }
     full = universe.full_boards(selection)
     members = [ds for ds, _, _ in targets if ds in full]
-    if members and directory_job:
-        # 首次同步时本地目录可能为空，由领取事务在前置任务完成后冻结名称。
-        payload["directory_job"] = directory_job
-    elif members:
+    if members:
         # 目录缺失只影响依赖该类别的项目，不能连带跳过同一计划的指数或指定名单。
         payload["member_targets"] = {
             ds: universe.directory(db, {"datasets": [ds]}, now.date()).get(ds, []) for ds in members
@@ -390,7 +386,9 @@ def _stock_plans(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
                 selected &= {
                     ds
                     for ds, _, group in pools.resolve(
-                        db, plan, [symbol], datetime.now(ZONE).date()
+                        db, plan, [symbol], datetime.now(ZONE).date(),
+                        browse=any(name in ("行业成员", "概念成员") and rule.get("scope") == "market"
+                                   for name, rule in plan["rules"].items()),
                     )[0]
                     if symbol in group
                 }
@@ -900,6 +898,12 @@ def store(db, task, ds, market, source, rows, *, changes=None, stats=None):
             db.track_file_rows(ds, source, observations)
         else:
             stock_tracking.record(db, ds, source, observations)
+    if ds in ("板块目录", "行业成员", "概念成员"):
+        from .membership import save
+        return save(db, task["id"], ds, source, payload_rows, stats, changes)
+    if ds == "证券":
+        # 证券以交易所代码标识，首次观测日不随名录刷新滚动。
+        payload_rows = list({r["_s"]: dict(r, _k=r["_s"]) for r in payload_rows}.values())
     if tbl in PARQUET_TABLES:
         return db.merge(
             tbl,
@@ -920,13 +924,10 @@ def store(db, task, ds, market, source, rows, *, changes=None, stats=None):
             replace=source != "csv" and (ds in DERIVED or ds == "交易状态"),
         )
 
-    # 同一日的完整名单可能有删除项。仅在名单或资金首页完整解析后替换。
+    # 资金榜按完整首页替换当日数据。
     if source == "ths" and ds in (
-        "同花顺行业成员",
-        "同花顺概念成员",
-        "同花顺板块目录",
-        "同花顺行业资金首页",
-        "同花顺概念资金首页",
+        "行业资金排行",
+        "概念资金排行",
     ):
         subjects = sorted({r["subject"] for r in payload_rows})
         db.execute(
@@ -973,7 +974,7 @@ def store(db, task, ds, market, source, rows, *, changes=None, stats=None):
     # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
     replace_row = (
         ds in ("指标", "资金分档", "指数", "龙虎榜", "席位", "指数成分权重")
-        or ds.startswith("同花顺")
+        or (source == "ths" and ds in DATASETS)
         or ds in ("行情快照", "日历", "市场汇总", "六类池")
         or (source != "csv" and ds in DERIVED)
     )
@@ -982,6 +983,8 @@ def store(db, task, ds, market, source, rows, *, changes=None, stats=None):
         for c in col_names
     }
     values["extra"] = 'EXCLUDED.extra' if replace_row else f'"{tbl}".extra || EXCLUDED.extra'
+    if ds == "证券":
+        values.pop("valid_from")
     update_assigns = [
         "business_date = EXCLUDED.business_date",
         "provider = EXCLUDED.provider",
@@ -1689,7 +1692,7 @@ def run(cfg, task):
             continue
         provider = plan.get("rules", {}).get(ds, {}).get("source") or plan["source"]
         if ds in universe.THS_KINDS and provider in ("auto", "ths"):
-            # 同花顺按名称独立提交，某个板块分页失败不影响同批其他已确认的板块。
+            # 同花顺按名称独立提交，某个板块日线失败不影响同批其他已确认的板块。
             kind = universe.THS_KINDS[ds]
             names = task["payload"].get("member_targets", {}).get(
                 ds, plan.get("targets", {}).get(kind, DEFAULTS[kind])

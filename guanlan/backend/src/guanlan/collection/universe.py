@@ -207,9 +207,7 @@ def directory(db, selection, end):
             continue
         rows = db.execute(
             """SELECT name FROM public_ths_directory
-               WHERE provider='ths' AND board_type=%s AND business_date=(
-                 SELECT max(business_date) FROM public_ths_directory
-                 WHERE provider='ths' AND business_date<=%s)
+               WHERE provider='ths' AND board_type=%s AND business_date<=%s
                GROUP BY name HAVING count(DISTINCT board_code)=1 ORDER BY name""",
             (scope.removeprefix("ths_"), end),
         )

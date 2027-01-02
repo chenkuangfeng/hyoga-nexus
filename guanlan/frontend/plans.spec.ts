@@ -92,7 +92,7 @@ test("六项采集计划与动态范围预览", async ({ page }) => {
 });
 
 /** 清除演示库在页面上的旧 CSV 选择，仅拦截保存请求验证首次配置。 */
-test("基础数据按目录采集或指定名称，指数显示中文并提交代码", async ({
+test("基础数据逐股采集成员，指数显示中文并提交代码", async ({
   page,
 }) => {
   const url = process.env.GUANLAN_DRAGON_URL;
@@ -125,43 +125,10 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
   await drawer.getByRole("checkbox", { name: "周三" }).check();
   await drawer.getByLabel("执行时间").fill("08:15");
   await expect(drawer.getByText(/预计触发/)).toBeVisible();
-  const all = drawer.getByRole("checkbox", {
-    name: "行业成员全部目录成员",
-  });
-  for (const name of ["行业成员", "概念成员", "行业成员（个股反查）", "概念成员（个股反查）"])
-    await drawer.getByRole("checkbox", { name, exact: true }).check();
-  await expect(drawer.getByText("同花顺（固定）").first()).toBeVisible();
-  await all.check();
-  await expect(
-    drawer.getByRole("checkbox", { name: "板块目录" }),
-  ).toBeChecked();
-  await expect(
-    drawer
-      .getByRole("row")
-      .filter({ hasText: "行业成员" })
-      .getByRole("combobox", { name: "industry对象" }),
-  ).toHaveCount(0);
-  await expect(drawer.getByText(/沪深300 · 000300/).first()).toBeVisible();
-  await all.uncheck();
-  const concepts = drawer.getByRole("checkbox", {
-    name: "概念成员全部目录成员",
-  });
-  await concepts.check();
-  await concepts.uncheck();
-  for (const [label, example] of [
-    ["行业", "银行"],
-    ["概念板块", "人工智能"],
-  ]) {
-    await drawer
-      .getByRole("button", { name: new RegExp("选择" + label + " ·") })
-      .click();
-    const dialog = page.getByRole("dialog", { name: "选择" + label });
-    await dialog.getByLabel("搜索" + label).fill(example);
-    await dialog.getByLabel("搜索" + label).press("Enter");
-    await dialog.getByRole("button", { name: /确定/ }).click();
-    await expect(dialog).toBeHidden();
+  for (const name of ["行业成员","概念成员","板块目录"]) {
+    await drawer.getByRole("checkbox",{name,exact:true}).check();
   }
-  await all.check();
+  await expect(drawer.getByText("按板块采集")).toHaveCount(0);
   await drawer
     .getByRole("row")
     .filter({ hasText: "指数成分权重" })
@@ -184,11 +151,10 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
   const parts = body.datasets;
   expect(parts["指数成分权重"].targets.index).toContain("000852");
   expect(Object.keys(parts)).toEqual(expect.arrayContaining([
-    "同花顺行业成员", "同花顺概念成员", "同花顺个股行业", "同花顺个股概念",
+    "行业成员", "概念成员",
   ]));
-  expect(parts["同花顺行业成员"].all_boards).toEqual(["同花顺行业成员"]);
-  expect(parts["同花顺概念成员"].targets.ths_concept).toContain("人工智能");
-  expect(parts["同花顺板块目录"].datasets).toContain("同花顺板块目录");
+  expect(parts["行业成员"].all_boards).toBeUndefined();
+  expect(parts["板块目录"].datasets).toContain("板块目录");
   await page.unrouteAll({ behavior: "wait" });
 });
 
@@ -258,7 +224,7 @@ test("六个计划的指标逐项唯一，全市场与个股只提交一种范�
     }
     if (code === "close") expect(parts["日线"].datasets).toContain("日线");
     if (code === "finance") expect(parts["利润表"].rules["利润表"].scope).toBe("market");
-    if (code === "base") expect(parts["同花顺个股行业"].rules["同花顺个股行业"].scope).toBe("market");
+    if (code === "base") expect(parts["行业成员"].rules["行业成员"].scope).toBe("market");
     const ds = Object.values(parts).flatMap((p: any) => p.datasets);
     expect(new Set(ds).size).toBe(ds.length);
     await expect(drawer).toHaveCount(0);

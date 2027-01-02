@@ -1,4 +1,4 @@
-"""隔离验证同花顺目录、分页拒绝、独立提交和概念指数身份。"""
+"""隔离验证同花顺目录、逐股关系、独立提交和概念指数身份。"""
 
 from plan_data import configure
 from datetime import date, datetime
@@ -10,18 +10,14 @@ from guanlan.collection.catalog import Selection, candidates
 from guanlan.market.windows import ZONE
 
 
-def page_html(name, quote, kind, items, count=2, pager=""):
+def page_html(name, quote, kind, items):
     links = "".join(
         f'<a href="http://q.10jqka.com.cn/{kind}/detail/code/{code}/">{title}</a>'
         for code, title in items
     )
-    rows = "".join(
-        f"<tr><td>{i}</td><td>{600000 + i}</td><td>股票</td><td>10</td><td>2</td></tr>"
-        for i in range(1, count + 1)
-    )
     return (
         f'<div class="cate_inner">{links}</div><div class="board-hq"><h3>{name}<span>{quote}</span></h3></div>'
-        f'<input id="clid" value="{quote}"><table class="m-pager-table"><tbody>{rows}</tbody></table>{pager}'
+        f'<input id="clid" value="{quote}">'
     ).encode("gb18030")
 
 
@@ -41,12 +37,12 @@ def test_concept_line():
         )
 
     day = date(2026, 1, 6)
-    (row,) = ths_boards.extract(call, "同花顺概念日线", day, day, {})
+    (row,) = ths_boards.extract(call, "概念日线", day, day, {})
     assert row["subject"] == "绿色电力"
     assert row["original"]["收盘"] == "11"
     assert "涨跌幅" not in row["original"]
-    assert candidates("auto", "同花顺概念成员", "SH") == ["ths"]
-    assert candidates("auto", "同花顺板块目录", "SH") == ["ths"]
+    assert candidates("auto", "概念成员", "SH") == ["ths"]
+    assert candidates("auto", "板块目录", "SH") == ["ths"]
 
 
 @pytest.mark.parametrize(
@@ -76,21 +72,6 @@ def test_fixed_eastmoney(ds):
                 datasets=[ds],
                 rules={ds: {"source": source, "years": 1}},
             )
-
-
-def test_bad_page():
-    def call(*args, **kwargs):
-        return httpx.Response(
-            200,
-            content=page_html("半导体", "881121", "thshy", [("881121", "半导体")], 20),
-        )
-
-    with pytest.raises(ValueError, match="incomplete"):
-        list(
-            ths_boards.extract(
-                call, "同花顺行业成员", date.today(), datetime.now(ZONE).date(), {}
-            )
-        )
 
 
 def test_missing_years():
@@ -132,7 +113,7 @@ def test_fund_incomplete():
         with pytest.raises(ValueError):
             first_page(
                 lambda *a, content=content, **kw: httpx.Response(200, content=content),
-                "同花顺概念资金首页",
+                "概念资金排行",
             )
 
 
@@ -147,7 +128,6 @@ def test_ths_pipeline(cfg, monkeypatch):
     from guanlan.collection.plans import dispatch
 
     now = datetime.now(ZONE)
-    count = 2
 
     def request(self, method, url, **kw):
         if "/funds/gnzjl/" in url:
@@ -161,11 +141,11 @@ def test_ths_pipeline(cfg, monkeypatch):
             <li><a class="J_popLink" tag="未收录" cid="300888">未收录</a></li></ul>""".encode()
         elif "/thshy/" in url:
             content = page_html(
-                "半导体", "881121", "thshy", [("881121", "半导体")], count
+                "半导体", "881121", "thshy", [("881121", "半导体")]
             )
         elif "/gn/" in url:
             content = page_html(
-                "绿色电力", "885936", "gn", [("308760", "绿色电力")], count
+                "绿色电力", "885936", "gn", [("308760", "绿色电力")]
             )
         elif "/bk_885936/01/" in url:
             year = int(url.rsplit("/", 1)[1][:4])
@@ -183,17 +163,17 @@ def test_ths_pipeline(cfg, monkeypatch):
     monkeypatch.setattr(engine, "reserve", lambda *_: True)
     with cfg.db() as db:
         configure(db, collection=Selection(
-                source="auto", years=1, datasets=["同花顺概念资金首页"]
+                source="auto", years=1, datasets=["概念资金排行"]
             ),
         )
-        configure(db, collection=Selection(source="auto", years=1, datasets=["同花顺板块目录"]),
+        configure(db, collection=Selection(source="auto", years=1, datasets=["板块目录"]),
         )
         configure(db, collection=Selection(
                 source="auto",
                 years=1,
-                datasets=["同花顺行业成员", "同花顺概念日线", "同花顺个股概念"],
-                all_boards=["同花顺行业成员", "同花顺概念日线"],
-                rules={"同花顺个股概念": {"scope": "stocks", "stocks": ["SH.600519"]}},
+                datasets=["概念日线", "概念成员"],
+                all_boards=["概念日线"],
+                rules={"概念成员": {"scope": "stocks", "stocks": ["SH.600519"]}},
             ),
         )
     for key, plan in [("a", "base"), ("b", "capital"), ("c", "base"), ("d", "close")]:
@@ -207,16 +187,15 @@ def test_ths_pipeline(cfg, monkeypatch):
                     "SELECT state,result FROM job WHERE id=%s", (job,)
                 ).fetchone()
                 assert state["state"] == "succeeded", str(state)
-        count = 1
     with cfg.db() as db:
         assert query.catalog(db)["target_choices"]["ths_concept"] == ["绿色电力"]
         assert (
-            db.execute("SELECT count(*) n FROM public_ths_industry_members").fetchone()[
+            db.execute("SELECT count(*) n FROM board_membership").fetchone()[
                 "n"
             ]
-            == 2  # 同日第二次执行复用首次完整名单。
+            == 2  # 同日重复执行不新增关系。
         )
-        assert "板块目录" not in query.catalog(db)["options"]
+        assert "板块目录" in query.catalog(db)["options"]
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
         client.headers["X-Guanlan"] = "1"
         path = "dragon/boards?symbol=SH.600519&day="
@@ -233,35 +212,6 @@ def test_ths_pipeline(cfg, monkeypatch):
         assert float(rows[0]["amount"]) == 1200
         assert "gain_rank" not in rows[0]
         assert rows[1]["name"] == "未收录" and rows[1]["code"] == "300888"
-        industry = client.get(
-            "dragon/boards?symbol=SH.600001&day=" + str(now.date())
-        ).json()
-        assert [(r["kind"], r["name"]) for r in industry] == [("行业", "半导体")]
-        assert industry[0]["closing"] is None
-
-
-def test_concept_pagination_and_missing_page():
-    """概念每页十条，末页缺失不能输出已读取的头十条。"""
-    first = page_html(
-        "绿色电力",
-        "885936",
-        "gn",
-        [("308760", "绿色电力")],
-        10,
-        '<span class="page_info">1/2</span>',
-    )
-    last = '<table class="m-pager-table"><tbody><tr><td>11</td><td>600011</td><td>测试</td><td>1</td><td>0</td></tr></tbody></table><span class="page_info">2/2</span>'
-    day = datetime.now(ZONE).date()
-
-    def call(url, **kwargs):
-        return httpx.Response(
-            200, content=last.encode("gb18030") if "/page/2/" in url else first
-        )
-
-    assert len(list(ths_boards.extract(call, "同花顺概念成员", day, day, {}))) == 11
-    last = last.replace("2/2", "1/2")
-    with pytest.raises(ValueError, match="incomplete"):
-        next(ths_boards.extract(call, "同花顺概念成员", day, day, {}))
 
 
 def test_observation_date_and_source():
@@ -329,7 +279,7 @@ def test_retire_snapshots(cfg):
 
     command.downgrade(Config("alembic.ini"), "050")
     retired = "同花顺行业快照"
-    kept = ["同花顺个股行业", "同花顺行业日线"]
+    kept = ["行业成员", "行业日线"]
     old = {
         "source": "auto",
         "years": 1,

@@ -168,7 +168,7 @@ def test_dependencies(cfg):
 
 def test_board_prefix(cfg):
     """按已检查范围跳过板块，扩大范围时重新获取。"""
-    ds = "同花顺概念日线"
+    ds = "概念日线"
     start = DAY - timedelta(days=3)
     first = start + timedelta(days=1)
     with cfg.db() as db:

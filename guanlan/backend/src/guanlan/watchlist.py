@@ -376,12 +376,9 @@ def _latest_dataset_rows(
     tbl = table_name(dataset)
     cols = [c for c, _ in table_columns(dataset)]
     col_sql = ", ".join(f'"{c}"' for c in cols)
-    # 公开板块表按板块采集，成员代码保存在 record_id，不能按证券列过滤。
     predicate, key = "symbol = %s", symbol
     order = "business_date DESC, id DESC"
-    if dataset in ("同花顺行业成员", "同花顺概念成员"):
-        predicate, key = "provider='ths' AND record_id = %s", symbol.split(".")[1]
-    elif dataset == "分钟":
+    if dataset == "分钟":
         order = "end_at DESC, id DESC"
     elif dataset == "港股分钟":
         order = "business_date DESC, record_id DESC"
@@ -681,7 +678,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
     if minutes:
         minutes = [r for r in minutes if r["business_date"] == minutes[0]["business_date"]]
     if not sym.startswith("HK."):
-        for dataset in ("同花顺行业成员", "同花顺概念成员"):
+        for dataset in ("行业成员", "概念成员"):
             events[dataset] = _latest_dataset_rows(db, sym, dataset, limit=80)
 
     # 统计每个独立业务表的真实覆盖

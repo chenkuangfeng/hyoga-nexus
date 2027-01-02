@@ -16,12 +16,8 @@ from .supplement import members, supplement
 
 def industries(db, days):
     """仅在成分观测日更新映射，按日共享不变的快照。"""
-    rows = db.execute(
-        """SELECT subject,business_date,array_agg(lpad(record_id,6,'0')) codes
-      FROM public_ths_industry_members WHERE provider='ths' AND business_date<=%s AND record_id ~ '^[0-9]{1,6}$'
-      GROUP BY 1,2 ORDER BY business_date DESC""",
-        (days[-1],),
-    ).fetchall()
+    from ..collection.relations import changes
+    rows = changes(db,"industry",days[-1])
     latest = {}
     mapping = {}
     result = {}

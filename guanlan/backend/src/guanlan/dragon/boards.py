@@ -21,7 +21,7 @@ def board_evidence(db: Connection, symbol: str, day: date) -> list[dict]:
 
     result = []
     for kind in ("行业", "概念"):
-        daily = "同花顺" + kind + "日线"
+        daily = kind + "日线"
         boards = {}
         methods = {}
         dates = {}
@@ -51,7 +51,7 @@ def board_evidence(db: Connection, symbol: str, day: date) -> list[dict]:
                 (day, list(boards), allowed, allowed),
             )
         }
-        funds = "同花顺" + kind + "资金首页"
+        funds = kind + "资金排行"
         flows = {}
         if subjects(funds) != []:
             flows = {

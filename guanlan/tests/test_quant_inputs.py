@@ -133,7 +133,7 @@ def test_historical_members(cfg):
     with cfg.db() as db:
         for concept, table in [
             (False, "public_index_stock_cons_weight_csindex"),
-            (True, "public_ths_concept_members"),
+
         ]:
             db.execute(f"""CREATE TEMP TABLE {table} (subject text,business_date date,record_id text,provider text);
             INSERT INTO {table} VALUES ('成分','2026-01-08','600004','ths'),('成分','2026-01-08','1','ths'),

@@ -217,7 +217,7 @@ export function Overview({ active }: { active: boolean }) {
         {drawer?.board && members.data?.member_coverage === "conflict" && (
           <Alert
             type="warning"
-            message="正查与反查有差异，以下为两种来源的记录。"
+            message="同名板块代码有差异，请按代码核对。"
           />
         )}
         {drawer?.board &&
@@ -230,7 +230,7 @@ export function Overview({ active }: { active: boolean }) {
             <p key={r.record_id + (r.board_code ?? "")}>
               {r.record_id}　{r.name ?? "—"}{"　"}
               {r.business_date}
-              {r.method === "reverse" && <Tag>个股反查</Tag>}
+              {r.method === "reverse" && <Tag>逐股采集</Tag>}
             </p>
           ))}
         {drawer?.rows?.map((r, i) => (

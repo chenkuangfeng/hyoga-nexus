@@ -61,19 +61,19 @@ def factor_ranks(db, symbol, day, factors):
         return {}
     pool = db.execute(
         """WITH sector AS (
-          SELECT subject FROM public_ths_industry_members
-          WHERE provider='ths' AND business_date=%s AND lpad(record_id,6,'0')=%s
+          SELECT subject FROM board_intervals
+          WHERE board_type='industry' AND provider='ths' AND business_date<=%s AND (exit_date IS NULL OR exit_date>%s) AND lpad(record_id,6,'0')=%s
           ORDER BY subject LIMIT 1
         ), peers AS (
-          SELECT lpad(record_id,6,'0') AS code FROM public_ths_industry_members
-          WHERE provider='ths' AND business_date=%s AND subject IN (SELECT subject FROM sector)
+          SELECT lpad(record_id,6,'0') AS code FROM board_intervals
+          WHERE board_type='industry' AND provider='ths' AND business_date<=%s AND (exit_date IS NULL OR exit_date>%s) AND subject IN (SELECT subject FROM sector)
         )
         SELECT DISTINCT ON (symbol) symbol,detail->'raw' AS factors,
           substring(symbol,4) IN (SELECT code FROM peers) AS peer,
           (SELECT subject FROM sector) AS industry
         FROM composite_score WHERE version='v2' AND day=%s AND symbol LIKE %s
         ORDER BY symbol,created_at DESC""",
-        (day, symbol[3:], day, day, symbol[:3] + "%"),
+        (day,day, symbol[3:], day,day, day, symbol[:3] + "%"),
     ).fetchall()
 
     def rank(k, v, peers):

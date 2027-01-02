@@ -29,14 +29,14 @@ test("全市场计划配置与本地选股", async ({ page }) => {
     .click();
   const drawer = page.getByRole("dialog", { name: /基础数据/ });
   await drawer.getByRole("checkbox", { name: "行业成员", exact: true }).check();
-  await drawer.getByRole("checkbox", { name: "行业成员全部目录成员" }).check();
+  await drawer.getByLabel("行业成员每次上限").fill("120");
   const saved = page.waitForResponse(
     (r) => r.url().endsWith("/plans/base") && r.request().method() === "PUT",
   );
   await drawer.getByRole("button", { name: "保存配置" }).click();
   const response = await saved;
   expect(response.ok()).toBeTruthy();
-  expect(response.request().postDataJSON().datasets["同花顺行业成员"].all_boards).toContain("同花顺行业成员");
+  expect(response.request().postDataJSON().datasets["行业成员"].rules["行业成员"].batch_limit).toBe(120);
   await page.goto(url + "/#/screening");
   await page.getByLabel("选股范围").first().click({ force: true });
   await page

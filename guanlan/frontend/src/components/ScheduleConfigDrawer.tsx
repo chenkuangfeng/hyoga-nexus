@@ -160,16 +160,7 @@ export function Configure({
   const rows = groups
     .filter((g) => !extras.includes(g[0]))
     .map((g) => g.find((i) => i.enabled) ?? g.find((i) => !i.wide) ?? g[0]);
-  // 两个方向共享成员名称，独立保留板块范围与股票池授权。
-  const memberName = (r: Draft) => datasetLabel(r.ds).replace("（个股反查）", "");
-  const paired = new Map<string, Draft[]>();
-  for (const r of rows) {
-    const key = memberName(r);
-    paired.set(key, [...(paired.get(key) ?? []), r]);
-  }
-  const visible = [...paired.values()].filter(group =>
-    group.some(r => datasetLabel(r.ds).includes(search))
-  ).flat();
+  const visible = rows.filter(r => datasetLabel(r.ds).includes(search));
   function scopePicker(r: Draft) {
     const group = variants.get(r.ds)!;
     const wide = group.find((i) => i.wide);
@@ -177,15 +168,7 @@ export function Configure({
     if (!stock || (r.legacy && !wide))
       return r.wide ? "全市场" : "保留原指定范围";
     const custom = ["stocks", "board"].includes(r.scope ?? "");
-    const reversible = ["同花顺个股行业", "同花顺个股概念"].includes(r.ds);
-    const options = stock.legacy
-      ? []
-      : reversible
-        ? [
-            ...poolOptions,
-            { value: "rotation", label: "名录轮换（每次另取最多 50 股）" },
-          ]
-        : poolOptions;
+    const options = stock.legacy ? [] : poolOptions;
     const value = r.wide || r.scope === "market"
       ? ["wide"]
       : r.legacy || custom
@@ -263,14 +246,9 @@ export function Configure({
   }
   const base = plan.code === "base";
   const canExpand = (r: Draft) =>
-    r.ds.startsWith("同花顺") && ["auto", "ths"].includes(r.source ?? "auto");
+    ["行业日线","概念日线"].includes(r.ds) && ["auto", "ths"].includes(r.source ?? "auto");
   const expanded = (r: Draft) => full.includes(r.ds) && canExpand(r);
-  const needsDirectory = (i: Draft) =>
-    selectable(i) &&
-    base &&
-    i.ds === "同花顺板块目录" &&
-    items.some((r) => r.enabled && expanded(r));
-  const selected = items.filter((i) => i.enabled || needsDirectory(i));
+  const selected = items.filter((i) => i.enabled);
   const kinds = [
     ...new Set(
       selected
@@ -397,6 +375,7 @@ export function Configure({
       part.rules = {
         [r.ds]: {
             scope: r.scope,
+            batch_limit: r.scope === "market" ? r.batch_limit : undefined,
             ...(r.scope === "mix"
               ? {
                   pools: r.pools,
@@ -709,7 +688,7 @@ export function Configure({
               <Checkbox
                 aria-label={datasetLabel(r.ds)}
                 checked={selected.includes(r)}
-                disabled={needsDirectory(r) || (!r.enabled && !selectable(r))}
+                disabled={(!r.enabled && !selectable(r))}
                 onChange={(e) => change(r, { enabled: e.target.checked })}
               />
             ),
@@ -717,13 +696,9 @@ export function Configure({
           {
             title: "数据集",
             width: 150,
-            onCell: r => {
-              const group = paired.get(memberName(r))!;
-              return { rowSpan: group[0] === r ? group.length : 0 };
-            },
             render: (_, r) => (
               <>
-                {memberName(r)}{" "}
+                {datasetLabel(r.ds)}{" "}
                 {!r.legacy && !catalog.options[r.ds]?.auto?.length && (
                   <Tag>暂不支持联网</Tag>
                 )}
@@ -738,8 +713,7 @@ export function Configure({
               r.wide || r.legacy ? (
                 scopePicker(r)
               ) : catalog.target_kinds?.[r.ds] ? (
-                <>{paired.get(memberName(r))!.length > 1 && <div>按板块采集</div>}
-                {targetPicker(r, catalog.target_kinds[r.ds])}</>
+                targetPicker(r, catalog.target_kinds[r.ds])
               ) : catalog.public.includes(r.ds) ? (
                 base ? (
                   "公共数据 · 全量"
@@ -748,16 +722,16 @@ export function Configure({
                 )
               ) : (
                 <Space direction="vertical" style={{ width: "100%" }}>
-                  {paired.get(memberName(r))!.length > 1 && <span>按个股反查</span>}
+
                   {scopePicker(r)}
-                  {r.enabled && r.pools?.includes("rotation") && (
-                    <Typography.Text type="secondary">
-                      仅在本项轮换，优先补未采集股票。个股反查仅覆盖已观测范围。
-                    </Typography.Text>
+                  {r.scope === "market" && ["行业成员", "概念成员"].includes(r.ds) && (
+                    <Space>每次最多<InputNumber min={1} max={10000} precision={0}
+                      aria-label={r.ds + "每次上限"} disabled={!r.enabled}
+                      value={r.batch_limit ?? (r.ds === "行业成员" ? 300 : 1000)}
+                      onChange={v => change(r, {batch_limit: v ?? undefined})}/>股</Space>
                   )}
                   {(r.scope === "mix" || r.scope === "market") &&
-                    r.enabled &&
-                    !r.pools?.includes("rotation") && (
+                    r.enabled && (
                       <>
                         <Button
                           type="link"
@@ -769,7 +743,6 @@ export function Configure({
                                 item.enabled &&
                                 !item.wide &&
                                 !(r.scope === "market" && variants.get(item.ds)?.some(i => i.wide)) &&
-                                !item.pools?.includes("rotation") &&
                                 !item.legacy &&
                                 !catalog.public.includes(item.ds) &&
                                 !["board", "stocks"].includes(item.scope ?? "")
@@ -790,7 +763,7 @@ export function Configure({
             title: "数据来源",
             width: 180,
             render: (_, r) =>
-              r.ds.startsWith("同花顺") ? (
+              catalog.options[r.ds]?.ths && Object.keys(catalog.options[r.ds]).every(k => k === "auto" || k === "ths") ? (
                 <span>同花顺（固定）</span>
               ) : catalog.eastmoney_routes?.[r.ds] && !r.legacy ? (
                 <Select

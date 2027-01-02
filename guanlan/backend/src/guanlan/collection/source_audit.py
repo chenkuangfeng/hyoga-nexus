@@ -85,6 +85,8 @@ def report(db: Connection) -> list[dict]:
             row["check"] = "缺必填项" if row["invalid"] else "必填齐全"
             if group.get("boundary_mismatch") or group.get("calendar_gaps"):
                 row["progress_issue"] = "实收边界超出本地范围" if group.get("boundary_mismatch") else ""
+                if group.get("missing_members"):
+                    row["progress_issue"] = f"已有采集进度但缺少成员关系的股票 {group['missing_members']} 只"
                 if group.get("calendar_gaps"):
                     row["progress_issue"] += f" 日历缺 {group['calendar_gaps']} 天"
                 row["check"] = "进度异常"

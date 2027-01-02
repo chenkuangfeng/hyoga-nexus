@@ -240,44 +240,6 @@ def test_extended_market_inputs(cfg, monkeypatch):
         ).fetchone()
 
 
-def test_board_directory(cfg, monkeypatch):
-    """全目录成员突破手工 20 项限制，按批次写入，目录为空不能使用示例。"""
-    from guanlan.collection import public, query
-    from guanlan.collection.catalog import Selection
-
-    calls = []
-
-    from guanlan.collection import ths_boards
-    def extract(call, ds, start, end, cache, symbols=()):
-        name = next(iter(cache["targets"].values()))[0]
-        calls.append(ds)
-        yield public.map_row(ds,name,end,{"名称":"样本","代码":"600004"})
-    monkeypatch.setattr(ths_boards,"extract",extract)
-    with cfg.db() as db:
-        seed_market(db)
-        plan = Selection(
-            source="auto", years=1, datasets=["同花顺行业成员", "同花顺概念成员"], all_boards=["同花顺行业成员","同花顺概念成员"]
-        )
-        configure(db, collection=plan)
-        empty = engine.enqueue(db, "base/同花顺行业成员", "empty", "manual")
-    assert jobs.run_one(cfg)
-    assert not calls
-    with cfg.db() as db:
-        result = db.execute("SELECT result FROM job WHERE id=%s", (empty,)).fetchone()["result"]
-        assert result[0]["error"] == "directory_unavailable"
-        db.execute("""INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_code,board_type)
-        SELECT 'SH',current_date-1,'ths',i::text,1,'板块'||i,i::text,CASE WHEN i=22 THEN 'concept' ELSE 'industry' END
-        FROM generate_series(1,22) i""")
-        ids = plans.dispatch(db,"base","all",datetime.now(ZONE),manual=True)
-        assert len(ids)==2
-    for _ in ids:
-        assert jobs.run_one(cfg)
-    assert calls == ["同花顺行业成员"]*21+["同花顺概念成员"]
-    with cfg.db() as db:
-        assert query.records(db, "同花顺行业成员", "", None, None, 1)["total"] == 21
-        assert query.records(db, "同花顺概念成员", "", None, None, 1)["total"] == 1
-
-
 def test_scheduled_gaps(cfg):
     """实收首尾之间存在空洞，未知、停牌和已有日期均不重抓。"""
     with cfg.db() as db:
@@ -475,10 +437,10 @@ def test_single_stock_without_calendar_and_sparse_extension(cfg):
 
 
 def test_board_scope_per_dataset(cfg, monkeypatch):
-    """同花顺行业日线全目录与同花顺概念日线手选共存，来源与日期范围独立核对。"""
+    """行业日线全目录与概念日线手选共存，来源与日期范围独立核对。"""
     from guanlan.collection import public, ths_boards
     from guanlan.collection.catalog import THS_KINDS, Selection, candidates
-    assert set(THS_KINDS) == {"同花顺行业日线", "同花顺概念日线", "同花顺行业成员", "同花顺概念成员"}
+    assert set(THS_KINDS) == {"行业日线", "概念日线"}
     assert all(candidates("auto", ds, "SH") == ["ths"] for ds in THS_KINDS)
     calls = []
     def extract(call, ds, start, end, cache, symbols=()):
@@ -489,13 +451,12 @@ def test_board_scope_per_dataset(cfg, monkeypatch):
     with cfg.db() as db:
         seed_market(db)
         configure(db, collection=Selection(
-            source="auto", years=1, datasets=["同花顺行业日线", "同花顺概念日线"],
-            all_boards=["同花顺行业日线"], targets={"ths_concept": ["人工智能"]},
+            source="auto", years=1, datasets=["行业日线", "概念日线"],
+            all_boards=["行业日线"], targets={"ths_concept": ["人工智能"]},
         ))
-        db.execute("""INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_type,board_code)
-            SELECT 'SH',current_date-1,'ths',i::text,1,'板块'||i,'industry',i::text FROM generate_series(1,11) i""")
-        db.execute("""INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_type,board_code)
-            VALUES ('SH',current_date,'csv','other',1,'不同分类','industry','123456')""")
+        from board_data import directory
+        directory(db,11)
+        directory(db,12,"csv")
         ids = plans.dispatch(db,"close","categories",datetime.now(ZONE),manual=True)
         assert len(ids)==2
     for job in ids:
@@ -503,7 +464,7 @@ def test_board_scope_per_dataset(cfg, monkeypatch):
         with cfg.db() as db:
             row = db.execute("SELECT state,result FROM job WHERE id=%s", (job,)).fetchone()
             assert row["state"] == "succeeded", row["result"]
-    assert calls[-1] == ("同花顺概念日线", "人工智能")
+    assert calls[-1] == ("概念日线", "人工智能")
     assert {name for _,name in calls[:-1]} == {f"板块{i}" for i in range(1,12)}
 
 
@@ -520,10 +481,10 @@ def test_board_plans_keep_independent_directory_scopes(cfg):
         plans.save_datasets(db,code,data.datasets)
 
     with cfg.db() as db:
-        update("base", ["同花顺行业成员", "同花顺概念成员"], ["同花顺行业成员"])
-        update("close", ["同花顺概念日线"], ["同花顺概念日线"])
-        update("close", ["同花顺概念日线"], [])
-        saved = db.execute("SELECT settings FROM collection_dataset WHERE code='base/同花顺行业成员'").fetchone()
+        update("base", ["行业成员", "概念成员"], [])
+        update("close", ["概念日线"], ["概念日线"])
+        update("close", ["概念日线"], [])
+        saved = db.execute("SELECT settings FROM collection_dataset WHERE code='base/行业成员'").fetchone()
         plan = saved["settings"]["collection"]
-        assert universe.full_boards(plan) == {"同花顺行业成员"}
+        assert not universe.full_boards(plan)
         assert plan["targets"]["ths_concept"] == ["人工智能"]

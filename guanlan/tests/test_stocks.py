@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from guanlan import jobs, purge, watchlist
 from guanlan.api import create_app
 from guanlan.collection import engine, universe
-from guanlan.collection.tables import table_name
 from guanlan.market.windows import ZONE
 from test_universe import seed_market
 
@@ -44,12 +43,9 @@ def test_quotes(cfg, monkeypatch):
         assert not universe.quote_targets(db, ["SH"], NOW.replace(hour=12), True)
         assert not universe.quote_targets(db, ["SH"], NOW.replace(day=9), True)
         assert not universe.quote_targets(db, ["SZ"], NOW, True)
-        for ds, subject in (("同花顺行业成员", "零售"), ("同花顺概念成员", "消费")):
-            db.execute(
-                f"""INSERT INTO {table_name(ds)}(market,symbol,business_date,provider,identity_key,job_id,subject,record_id)
-              VALUES ('SH','','2026-01-05','ths','a',1,%s,'600004')""",
-                (subject,),
-            )
+        from board_data import member
+        member(db,"SH.600004","2026-01-05","零售")
+        member(db,"SH.600004","2026-01-05","消费","123456")
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers["X-Guanlan"] = "1"
         assert c.post("stocks/search", json={}).status_code == 401

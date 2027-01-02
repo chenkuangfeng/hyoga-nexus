@@ -92,8 +92,6 @@ def restore(db, job, old):
     payload["scheduled_resume"] = old["trigger_type"] == "scheduled" or payload.get(
         "scheduled_resume", False
     )
-    if fresh.get("directory_job"):
-        payload["directory_job"] = fresh["directory_job"]
     db.execute("UPDATE job SET payload=%s WHERE id=%s", (Jsonb(payload), job))
 
 
@@ -128,7 +126,7 @@ def reusable(dataset):
 def interrupted(db, code, payload):
     """仅继承同一计划数据集最近一次中断的已完成项，授权、日期和冻结顺序必须一致。"""
     if (payload.get("operation") != "history" or payload.get("selection", {}).get("source") == "csv"
-            or any(k in payload for k in ("directory_job", "repair", "repairs", "retry", "snapshot"))):
+            or any(k in payload for k in ("repair", "repairs", "retry", "snapshot"))):
         return None, 0
     old = db.execute(
         """SELECT id,payload,state,error,completed_units,dataset_progress FROM job

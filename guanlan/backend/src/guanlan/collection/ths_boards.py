@@ -15,10 +15,8 @@ ROOT = "https://q.10jqka.com.cn/"
 KINDS = {"industry": ("thshy", "881121"), "concept": ("gn", "308760")}
 
 
-def _html(call, path, referer, *, paging=False):
+def _html(call, path, referer):
     headers = {"User-Agent": "Guanlan/1.0", "Referer": ROOT + referer}
-    if paging:
-        headers["X-Requested-With"] = "XMLHttpRequest"
     response = call(ROOT + path, headers=headers)
     if not response.content:
         raise ValueError("no_data")
@@ -92,54 +90,6 @@ def _detail(call, kind, name, cache):
     return page, code, quote
 
 
-def _members(call, kind, name, cache):
-    """按公开分页核对页码、序号、证券及前后总页数，最后一页完成后才返回。"""
-    first, code, quote = _detail(call, kind, name, cache)
-    path = KINDS[kind][0]
-    info = first.select_one(".page_info")
-    match = re.fullmatch(r"1/(\d+)", info.get_text(strip=True) if info else "1/1")
-    if not match or not 1 <= int(match[1]) <= 500:
-        raise ValueError("incomplete")
-    pages = int(match[1])
-    size = 10 if kind == "concept" else 20
-    records = {}
-    for index in range(1, pages + 1):
-        page = first
-        if index > 1:
-            page = _html(
-                call,
-                f"{path}/detail/field/199112/order/desc/page/{index}/ajax/1/code/{code}",
-                f"{path}/detail/code/{code}/",
-                paging=True,
-            )
-            info = page.select_one(".page_info")
-            if not info or info.get_text(strip=True) != f"{index}/{pages}":
-                raise ValueError("incomplete")
-        rows = page.select(".m-pager-table tbody tr")
-        if (
-            not 1 <= len(rows) <= size
-            or (index < pages and len(rows) != size)
-            or (not info and len(rows) == size)
-        ):
-            raise ValueError("incomplete")
-        for row in rows:
-            fields = [td.get_text(strip=True) for td in row.select("td")]
-            if len(fields) < 5 or fields[0] != str(len(records) + 1):
-                raise ValueError("incomplete")
-            _, symbol, title, price, change = fields[:5]
-            if not re.fullmatch(r"\d{6}", symbol) or symbol in records or not title:
-                raise ValueError("identity")
-            records[symbol] = {
-                "代码": symbol,
-                "名称": title,
-                "最新价": price,
-                "涨跌幅": change,
-                "详情代码": code,
-                "指数代码": quote,
-            }
-    return records.values()
-
-
 def missing_years(start, end, observed, calendar):
     """年度接口仅展开未确认的首尾年份。"""
     first, last = min(observed, default=end), max(observed, default=start)
@@ -209,18 +159,18 @@ def extract(call, ds, start, end, cache, symbols=()):
         for row in first_page(call, ds):
             yield public.map_row(ds, "即时首页", end, row)
         return
-    if ds == "同花顺板块目录":
+    if ds == "板块目录":
         for kind in KINDS:
             for name, code in _directory(call, kind, cache).items():
                 yield public.map_row(
                     ds, kind, end, {"详情代码": code, "类别": kind, "板块名称": name}
                 )
         return
-    if ds == "同花顺个股行业":
+    if ds == "行业成员":
         for symbol in symbols:
             yield public.map_row(ds, symbol, end, ths_observations.stock_industry(call, symbol))
         return
-    if ds == "同花顺个股概念":
+    if ds == "概念成员":
         # 概念页自带详情代码，不依赖远端板块目录。
         for symbol in symbols:
             row = ths_observations.stock_concepts(call, symbol)
@@ -230,9 +180,6 @@ def extract(call, ds, start, end, cache, symbols=()):
     scope = spec.scope
     kind = scope.removeprefix("ths_")
     for name in cache.get("targets", {}).get(scope, DEFAULTS[scope]):
-        if ds.endswith("成员"):
-            rows = _members(call, kind, name, cache)
-        else:
-            rows = _history(call, kind, name, start, end, cache)
+        rows = _history(call, kind, name, start, end, cache)
         for row in rows:
             yield public.map_row(ds, name, end, row)

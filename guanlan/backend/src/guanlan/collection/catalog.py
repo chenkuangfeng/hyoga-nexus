@@ -19,10 +19,10 @@ EASTMONEY_ROUTES = dict.fromkeys(("六类池", "龙虎榜", "席位"), "eastmone
 THS_KINDS = {n: d.scope for n, d in THS_DATASETS.items() if d.scope.startswith("ths_")}
 # 目录直接声明业务计划归属。同名附加项仅允许在收盘行情按交易所采集。
 PLAN_DATASETS = {
-    "base": "证券 日历 股本 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格 同花顺板块目录 北交所两融标的 同花顺个股行业 同花顺个股概念 同花顺行业成员 同花顺概念成员 指数成分权重 中证调样公告".split(),
+    "base": "证券 日历 股本 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格 板块目录 北交所两融标的 行业成员 概念成员 指数成分权重 中证调样公告".split(),
     "live": "行情快照 分钟 热榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价 港股人气榜 盘口快照 分时成交明细 盘前分钟 港股分钟".split(),
-    "close": "日线 复权因子 交易状态 估值 股本 指标 资金分档 指数 技术指标 筹码分布 指数估值 同花顺行业日线 同花顺概念日线 中证指数估值 指数PB".split(),
-    "capital": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易 同花顺行业资金首页 同花顺概念资金首页 北交所两融汇总 北交所两融明细 全市场资金流 北向历史汇总 个股投票 机构参与度".split(),
+    "close": "日线 复权因子 交易状态 估值 股本 指标 资金分档 指数 技术指标 筹码分布 指数估值 行业日线 概念日线 中证指数估值 指数PB".split(),
+    "capital": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易 行业资金排行 概念资金排行 北交所两融汇总 北交所两融明细 全市场资金流 北向历史汇总 个股投票 机构参与度".split(),
     "finance": "财报头 财报原项 利润表 资产负债表 现金流量表 指标 预告快报 分部经营 商誉减值专题 商誉减值预期专题 港股盈利预测 公司行动 事件索引 回购 股东机构 研报预测 调研 文件 股东户数 股份解禁 股份质押 股东增减持 风险事件 IPO审核进度 深市互动问答 沪市互动问答 个股新闻".split(),
     "other": "利率曲线 宏观发布 汇率 社融 M2同比 PPI同比 出口同比 工业增加值同比 非制造业PMI AH配对比价 转债正股比价 转债价值序列 沪市ETF份额 深市ETF份额 基金股票组合 基金行业配置 互联互通机构统计".split(),
  }
@@ -155,14 +155,15 @@ class Rule(BaseModel, extra="forbid"):
     scope: Literal[
         "inherit", "watch", "dragon", "union", "picks", "stocks", "board", "mix", "market"
     ] = "inherit"
-    pools: list[Literal["watch", "dragon", "picks", "pending", "rotation"]] = Field(
+    pools: list[Literal["watch", "dragon", "picks", "pending"]] = Field(
         default_factory=list, max_length=5
     )
+    batch_limit: int | None = Field(default=None, strict=True, ge=1, le=10000)
     dragon_days: int = Field(default=5, strict=True, ge=1, le=2147483647)
     pick_days: int = Field(default=5, strict=True, ge=1, exclude=True)
     years: int | None = Field(default=None, strict=True, ge=1, le=10)
     source: str | None = None
-    kind: Literal["同花顺行业成员", "同花顺概念成员"] = "同花顺行业成员"
+    kind: Literal["行业成员", "概念成员"] = "行业成员"
     board: str = Field(default="", max_length=32)
     stocks: list[str] = Field(default_factory=list, max_length=500)
 
@@ -207,7 +208,7 @@ class Selection(TaskScope, extra="forbid"):
                 or provider not in SOURCES
                 or not available_markets(provider, ds)
                 or (ds in PUBLIC and rule.scope != "inherit")
-                or ("rotation" in rule.pools and ds not in ("同花顺个股行业","同花顺个股概念"))
+                or (rule.batch_limit is not None and (ds not in ("行业成员","概念成员") or rule.scope!="market"))
                 or (rule.scope == "market" and (rule.stocks or rule.board))
                 or ((rule.scope == "mix") != bool(rule.pools))
                 or len(set(rule.pools)) != len(rule.pools)

@@ -1,20 +1,17 @@
-"""隔离数据库验证同花顺反查、正查与分批轮换，不访问外部站点。"""
+"""隔离数据库验证同花顺逐股关系与分批刷新，不访问外部站点。"""
 
+from board_data import member as _concept
 from plan_data import configure
 from datetime import date, datetime, timedelta
 
 import pytest
-from fastapi.testclient import TestClient
-from guanlan.api import create_app
 from guanlan.collection import pools
 from guanlan.collection.catalog import Selection, candidates
 from guanlan.collection.relations import member_snapshot, relations
 from guanlan.market.windows import ZONE
-from guanlan.screening.engine import board_members
-from psycopg.types.json import Jsonb
 
-CONCEPT = "同花顺个股概念"
-INDUSTRY = "同花顺个股行业"
+CONCEPT = "概念成员"
+INDUSTRY = "行业成员"
 
 
 def _setup(db, day):
@@ -28,101 +25,61 @@ def _setup(db, day):
     )
 
 
-def _concept(db, symbol, day, name, code):
-    raw = Jsonb({"original": {"概念映射": [{"name": name, "code": code}]}})
-    db.execute(
-        """INSERT INTO public_ths_stock_concepts
-        (market,symbol,business_date,provider,identity_key,job_id,extra)
-        VALUES('SH',%s,%s,'ths',%s,1,%s)
-        ON CONFLICT (market,identity_key) DO UPDATE SET extra=excluded.extra""",
-        (symbol, day, symbol + str(day), raw),
-    )
+def test_exit_history(cfg):
+    """退出保留原观测，再加入重新计时，异常结果不修改关系。"""
+    from guanlan.collection.membership import save
 
-
-def test_bidirectional(cfg):
     day = datetime.now(ZONE).date()
     old = day - timedelta(days=1)
     with cfg.db() as db:
         _setup(db, old)
-        configure(db, collection=Selection(
+        configure(
+            db,
+            collection=Selection(
                 source="auto",
-                datasets=[CONCEPT, INDUSTRY, "同花顺概念成员"],
                 years=1,
-                all_boards=["同花顺概念成员"],
-                rules={
-                    ds: {"scope": "stocks", "stocks": ["SH.600001", "SH.600002"]}
-                    for ds in (CONCEPT, INDUSTRY)
-                },
+                datasets=[CONCEPT],
+                rules={CONCEPT: {"scope": "stocks", "stocks": ["SH.600001"]}},
             ),
         )
-        for s in ("SH.600001", "SH.600002", "SH.600003"):
-            _concept(db, s, old, "绿色电力", "308760")
-        assert len(member_snapshot(db, "概念", "绿色电力", old)["members"]) == 2
-        _concept(db, "SH.600001", day, "其他", None)
-        recent = member_snapshot(db, "概念", "绿色电力", day)
-        from guanlan.dragon.boards import board_evidence
-
-        (evidence,) = board_evidence(db, "SH.600002", day)
-        assert evidence["member_day"] == old
-        assert evidence["closing"] is None
-        assert "gain_rank" not in evidence
-        assert recent["coverage"] == "partial"
-        assert [(r["symbol"], r["business_date"]) for r in recent["members"]] == [
-            ("SH.600002", old)
-        ]
-        assert board_members(db, day)["概念成员 · 绿色电力"] == {"SH.600002"}
-        assert board_members(db, old)["概念成员 · 绿色电力"] == {
-            "SH.600001",
-            "SH.600002",
-        }
-        db.execute(
-            """INSERT INTO public_ths_concept_members
-            (market,business_date,provider,identity_key,job_id,subject,stock_code,board_code)
-            VALUES('SH',%s,'ths','x',1,'绿色电力','600002','308760')""",
-            (day,),
-        )
-        _concept(db, "SH.600002", day, "绿色电力", "308760")
-        snapshot = member_snapshot(db, "概念", "绿色电力", day)
-        assert snapshot["coverage"] == "complete"
-        assert [r["method"] for r in snapshot["members"]] == ["both"]
-        _concept(db, "SH.600002", day, "绿色电力", "300000")
-        assert member_snapshot(db, "概念", "绿色电力", day)["coverage"] == "conflict"
+        s = "SH.600001"
+        assert _concept(db, s, old, "A", "1") == 1
+        assert _concept(db, s, old, "A", "1") == 0
+        _concept(db, "SH.600002", old, "A", "1")
+        assert len(member_snapshot(db, "概念", "A", old)["members"]) == 1
+        with pytest.raises(ValueError), db.transaction():
+            save(db, 1, CONCEPT, "ths", [dict(_s=s, security_id=s, _extra={})])
+        with pytest.raises(RuntimeError), db.transaction():
+            _concept(db, s, day, "B", "2")
+            raise RuntimeError()
         assert (
-            len(member_snapshot(db, "概念", "绿色电力", day, "308760")["members"]) == 1
+            db.execute("SELECT count(*) n FROM board_membership_history").fetchone()[
+                "n"
+            ]
+            == 0
         )
-        assert not relations(
-            db, "概念", day, day, at=datetime.now(ZONE) - timedelta(days=3)
-        )
-        db.execute(
-            """INSERT INTO public_ths_stock_industry
-          (market,business_date,provider,identity_key,job_id,symbol,sector_l2)
-          VALUES ('SH',%s,'ths','industry',1,'SH.600001','白酒Ⅱ')""",
-            (day,),
-        )
-        assert member_snapshot(db, "行业", "白酒", day)["coverage"] == "empty"
-        assert not db.execute("SELECT 1 FROM public_ths_industry_members").fetchone()
-    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
-        client.headers["X-Guanlan"] = "1"
-        path = f"dragon/board-members?kind=行业&subject=白酒Ⅱ&day={day}"
-        assert client.get(path).status_code == 401
-        assert client.post("login", json={"password": "test-password"}).is_success
-        result = client.get(path).json()
-        assert result["coverage"] == "partial"
-        assert [(r["symbol"], r["name"]) for r in result["members"]] == [
-            ("SH.600001", "样本600001")
-        ]
-        assert client.get(path + "&code=123456").json()["members"] == []
-        with cfg.db() as db:
-            # 替换整个计划，撤销行业授权。configure 只会合并已有选择。
-            from guanlan.collection.plans import save_datasets
+        assert _concept(db, s, day, "B", "2") == 2
+        assert not member_snapshot(db, "概念", "A", day)["members"]
+        from guanlan.collection.relations import changes
 
-            save_datasets(db, "base", {CONCEPT: Selection(source="auto", years=1, datasets=[CONCEPT])})
-        assert client.get(path).json()["members"] == []
+        assert changes(db, "concept", day, ["A"])[0]["codes"] == ["600002"]
+        assert member_snapshot(db, "概念", "A", old)["coverage"] == "partial"
+        assert _concept(db, s, day, "A", "1") == 2
+        assert _concept(db, s, day, "B", "2") == 2
+        assert (
+            db.execute("SELECT count(*) n FROM board_membership_history").fetchone()[
+                "n"
+            ]
+            == 3
+        )
+        assert (
+            db.execute("SELECT count(*) n FROM board_membership").fetchone()["n"] == 2
+        )
 
 
 def test_rotation(cfg):
     day = datetime.now(ZONE).date()
-    rule = {"scope": "mix", "pools": ["watch", "rotation"]}
+    rule = {"scope": "market", "batch_limit": 50}
     with pytest.raises(ValueError):
         Selection(source="auto", years=1, datasets=["日线"], rules={"日线": rule})
     assert candidates("auto", INDUSTRY, "BJ") == ["ths"]
@@ -139,13 +96,111 @@ def test_rotation(cfg):
             )
 
         first = selected()
-        assert len(first) == 51 and "SH.600001" in first and first == selected()
+        assert len(first) == 50 and first == selected()
         assert len(selected(True)) == 60
         for symbol in first:
             _concept(db, symbol, day, "绿色电力", "308760")
-        assert len(selected()) == 10 and selected() & first == {"SH.600001"}
-        for offset, count in ((6, 10), (7, 51)):
-            batch = pools.resolve(db, plan, ["SH.600001"], day + timedelta(days=offset))[0]
+        from guanlan.collection import cursors
+
+        cursors.refreshed(
+            db,
+            CONCEPT,
+            "SH",
+            sorted(first),
+            "ths",
+            day,
+            day,
+            [{"d": day, "s": s, "b": {"subject": s}} for s in first],
+        )
+        assert len(selected()) == 10 and not selected() & first
+        for offset, count in ((6, 10), (7, 50)):
+            batch = pools.resolve(
+                db, plan, ["SH.600001"], day + timedelta(days=offset)
+            )[0]
             assert len(batch[0][2]) == count
         assert len(selected(True)) == 60
         assert not relations(db, "概念", date.min, day, latest=True)
+
+
+def test_upgrade_plans(cfg):
+    """旧整板授权不扩展为逐股采集，逐股授权和间隔按新名称保留。"""
+    from alembic import command
+    from alembic.config import Config
+    from psycopg.types.json import Jsonb
+
+    config = Config("alembic.ini")
+    command.downgrade(config, "061")
+    with cfg.db() as db:
+        for name in ("同花顺概念成员", "同花顺个股概念", "同花顺行业成员"):
+            plan = dict(source="auto", years=1, datasets=[name])
+            if "个股" in name:
+                plan["rules"] = {name: {"scope": "stocks", "stocks": ["SH.600001"]}}
+            else:
+                plan["all_boards"] = [name]
+            db.execute(
+                """INSERT INTO collection_dataset(plan_code,dataset,settings)
+                VALUES ('base',%s,%s)""",
+                (name, Jsonb({"collection": plan})),
+            )
+        db.execute(
+            """UPDATE collection_plan SET refresh_minutes='{"同花顺个股概念":4320}' WHERE code='base'"""
+        )
+        _setup(db, datetime.now(ZONE).date())
+        db.execute("""INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id)
+            VALUES('SH',current_date,'ths','old',1)""")
+    command.upgrade(config, "head")
+    with cfg.db() as db:
+        (row,) = db.execute("SELECT code,settings FROM collection_dataset").fetchall()
+        assert row["code"] == "base/概念成员"
+        assert Selection(**row["settings"]["collection"]).rules[CONCEPT].stocks == [
+            "SH.600001"
+        ]
+        assert db.execute(
+            "SELECT refresh_minutes FROM collection_plan WHERE code='base'"
+        ).fetchone()["refresh_minutes"] == {CONCEPT: 4320}
+        assert (
+            db.execute("SELECT count(*) n FROM legacy_ths_directory").fetchone()["n"]
+            == 1
+        )
+
+
+def test_current_coverage(cfg):
+    """同一板块的每只证券都有独立浏览行，未变化时质量检查以关系存在为准。"""
+    from guanlan.collection import cursors, query, source_snapshot
+
+    day = datetime.now(ZONE).date()
+    old = day - timedelta(days=2)
+    symbols = ["SH.600001", "SH.600002"]
+    with cfg.db() as db:
+        _setup(db, old)
+        configure(
+            db,
+            collection=Selection(
+                source="auto",
+                years=1,
+                datasets=[INDUSTRY],
+                rules={INDUSTRY: {"scope": "stocks", "stocks": symbols}},
+            ),
+        )
+        for symbol in symbols:
+            _concept(db, symbol, old, "银行")
+        rows = query.records(db, INDUSTRY, "", None, None, 1)["rows"]
+        assert len({r["id"] for r in rows}) == 2
+        cursors.refreshed(
+            db,
+            INDUSTRY,
+            "SH",
+            symbols,
+            "ths",
+            day,
+            day,
+            [{"d": day, "s": s, "b": {"subject": s}} for s in symbols],
+        )
+        metrics = {
+            INDUSTRY: db.execute(source_snapshot._statement(INDUSTRY)).fetchall()
+        }
+        source_snapshot._check_progress(db, metrics)
+        assert not metrics[INDUSTRY][0].get("boundary_mismatch")
+        db.execute("DELETE FROM board_membership WHERE symbol=%s", (symbols[0],))
+        source_snapshot._check_progress(db, metrics)
+        assert metrics[INDUSTRY][0]["missing_members"] == 1

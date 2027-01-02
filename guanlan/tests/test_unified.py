@@ -13,10 +13,8 @@ from guanlan.market.windows import ZONE
 
 def test_directory():
     assert set(PLAN_DATASETS["base"]) >= {
-        "同花顺行业成员",
-        "同花顺概念成员",
-        "同花顺个股行业",
-        "同花顺个股概念",
+        "行业成员",
+        "概念成员",
     }
     assert not any(
         "同花顺" in ds and ds.endswith("快照")
@@ -24,7 +22,7 @@ def test_directory():
         for ds in group
     )
     assert set(PLAN_DATASETS) == set(NAMES)
-    assert len(set().union(*PLAN_DATASETS.values())) == 103
+    assert len(set().union(*PLAN_DATASETS.values())) == 101
 
 
 def test_plan_api(cfg):
@@ -85,7 +83,7 @@ def test_plan_api(cfg):
             ).status_code
             == 422
         )
-        assert save("base", {"同花顺行业成员": part("同花顺行业成员")}, False).is_success
+        assert save("base", {"行业成员": part("行业成员")}, False).is_success
         current = c.get("plans").json()
         assert [x["code"] for x in current if x["enabled"]] == ["capital"]
         result = c.post("plans/capital/run", headers={"Idempotency-Key": "test-run"})
@@ -103,7 +101,7 @@ def test_plan_api(cfg):
                 ["六类池"],
                 ["个股投票"],
             ]
-            assert "同花顺行业成员" not in payloads[-1]["selection"]["datasets"]
+            assert "行业成员" not in payloads[-1]["selection"]["datasets"]
         logs = c.get("plans/capital/logs").json()
         assert [r["id"] for r in logs] == sorted(result.json()["ids"], reverse=True)
         assert all(r["plan_codes"] == ["capital"] for r in logs)
@@ -267,45 +265,11 @@ def test_watchlist_plan_selection(cfg):
             assert task["payload"]["stock_policies"]["日线"]["years"] == 4
 
 
-def test_directory_precedes_members(cfg):
-    """同批目录未完成不能领取成员；失败时不能用旧目录或样例。"""
-    from guanlan.collection import engine
+def test_members_have_no_directory_dependency():
+    import pytest
     from guanlan.collection.catalog import Selection
-    from guanlan.collection.plans import dispatch
-
-    with cfg.db() as db:
-        configure(db, Selection(source="auto", years=1, datasets=["同花顺板块目录","同花顺行业成员"],
-                                all_boards=["同花顺行业成员"]))
-        now = datetime.now(ZONE)
-        ids = dispatch(db, "base", "initial", now, manual=True)
-        assert len(ids) == 2
-        parent = jobs.claim(db)
-        assert parent["dataset_key"] == "base/同花顺板块目录"
-        assert jobs.claim(db) is None
-        db.execute(
-            """INSERT INTO public_ths_directory(market,business_date,provider,identity_key,job_id,name,board_type,board_code)
-            VALUES('SH',%s,'ths','board',%s,'银行','industry','881155')""",
-            (now.date(), parent["id"]),
-        )
-        from guanlan.collection import query
-
-        assert "银行" in query.catalog(db)["target_choices"]["ths_industry"]
-        assert jobs.publish(db, parent, 100, [{"dataset": "同花顺板块目录", "written": 1}])
-        child = jobs.claim(db)
-        assert child["payload"]["member_targets"] == {"同花顺行业成员": ["银行"]}
-        assert jobs.publish(db, child, 100, [])
-        dispatch(db, "base", "failed", now, manual=True)
-        parent = jobs.claim(db)
-        assert jobs.publish(db, parent, 100, error="network_error")
-        failed = jobs.claim(db)
-        assert failed["payload"]["member_targets"] == {"同花顺行业成员": []}
-    engine.run(cfg, failed)
-    with cfg.db() as db:
-        row = db.execute(
-            "SELECT state,result FROM job WHERE id=%s", (failed["id"],)
-        ).fetchone()
-        assert row["state"] == "failed"
-        assert row["result"][0]["error"] == "directory_unavailable"
+    with pytest.raises(ValueError):
+        Selection(source="auto",years=1,datasets=["行业成员"],all_boards=["行业成员"])
 
 
 def test_remove_research_plans(cfg):

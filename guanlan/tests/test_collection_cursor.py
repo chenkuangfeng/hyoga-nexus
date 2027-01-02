@@ -71,7 +71,7 @@ def test_daily_master(cfg, monkeypatch):
     assert first["updated"] == 0
     assert run("repeat")["skipped"] == 2 and calls == ["SH", "SZ"]
     assert run("force", operation="force")["written"] == 0
-    assert run("tomorrow", NOW + timedelta(days=1))["written"] == 2
+    assert run("tomorrow", NOW + timedelta(days=1))["written"] == 0
     assert calls == ["SH", "SZ"] * 3
 
 
@@ -183,11 +183,11 @@ def test_low_frequency(cfg, monkeypatch):
                 q.dataset,
                 symbol,
                 q.end,
-                {"涉及概念": "示例", "一级行业": "制造", "二级行业": "机械"},
+                {"涉及概念": "示例","概念映射":[{"name":"示例","code":"300001"}], "一级行业": "制造", "二级行业": "机械"},
             )
 
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
-    for ds, days in (("股本", 7), ("同花顺个股行业", 30), ("同花顺个股概念", 7)):
+    for ds, days in (("股本", 7), ("行业成员", 30), ("概念成员", 7)):
 
         def run(n, symbols):
             calls.clear()
@@ -282,8 +282,8 @@ def test_stock_refresh_config(cfg):
         clock = next(
             row for row in browser.get("plans").json() if row["code"] == "base"
         )
-        assert clock["default_days"]["同花顺个股行业"] == 30
-        assert clock["default_days"]["同花顺个股概念"] == clock["default_days"][ds] == 7
+        assert clock["default_days"]["行业成员"] == 30
+        assert clock["default_days"]["概念成员"] == clock["default_days"][ds] == 7
         assert clock["default_revisions"][ds] == 30
         data = {k: clock[k] for k in ("revision", "enabled", "config", "schedule_type")}
         for invalid in (0, 15, 1441, 367 * 1440):

@@ -18,12 +18,8 @@ def replay(db, panel, rules):
     """按行业成分观测日重建入选范围，禁止使用当天之后的行业与价格。"""
     f, raw, eligible = panel
     days = list(eligible.index)
-    members = db.execute(
-        """SELECT subject,business_date,array_agg(lpad(record_id,6,'0')) codes
-      FROM public_ths_industry_members WHERE provider='ths' AND business_date<=%s AND record_id ~ '^[0-9]{1,6}$'
-      GROUP BY 1,2 ORDER BY business_date DESC""",
-        (days[-1],),
-    ).fetchall()
+    from ..collection.relations import changes
+    members = changes(db,"industry",days[-1])
     by_sector = {}
     names = {}
     close = f["close"]

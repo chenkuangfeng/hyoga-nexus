@@ -58,11 +58,25 @@ def _check_progress(db, results):
         if ds not in results or POLICY[ds] == "live":
             continue
         venues = [r for r in results[ds] if r["venue"] == market]
-        mismatch = (
-            not venues
-            or min(r["first_day"] for r in venues) > str(row["first"])
-            or (max(r["last_day"] for r in venues) < str(row["last"]))
-        )
+        # 当前表日期表示加入或最后变更。刷新未产生改动时，日期早于水位是正常的。
+        if ds in ("行业成员", "概念成员"):
+            table = DATASET_TABLES[ds]
+            missing = db.execute(
+                f"""SELECT count(*) n FROM collection_cursor c
+                WHERE c.dataset=%s AND c.market=%s AND c.provider=%s AND c.row_count>0
+                AND NOT EXISTS(SELECT FROM "{table}" m WHERE m.symbol=c.symbol
+                    AND m.provider=c.provider)""",
+                (ds, market, provider),
+            ).fetchone()["n"]
+            mismatch = bool(missing)
+        elif ds in ("板块目录", "证券"):
+            mismatch = not venues
+        else:
+            mismatch = (
+                not venues
+                or min(r["first_day"] for r in venues) > str(row["first"])
+                or (max(r["last_day"] for r in venues) < str(row["last"]))
+            )
         gaps = calendar_gaps.get(market, 0) if ds == "日历" else 0
         if not mismatch and not gaps:
             continue
@@ -77,6 +91,8 @@ def _check_progress(db, results):
                 "last_day": None,
             }
             results[ds].append(record)
+        if ds in ("行业成员", "概念成员"):
+            record["missing_members"] = missing
         record.update(boundary_mismatch=mismatch, calendar_gaps=gaps)
 
 

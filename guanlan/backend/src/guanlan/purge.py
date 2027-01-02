@@ -130,7 +130,15 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
         protected.update({"adjust_factor", "security_status", "technical_daily"})
         extra.extend(["复权因子", "复权因子:back_close_ratio", "复权因子:tushare_adj_factor", "交易状态", "交易状态:baostock"])
     # 业务表的删除触发器也写研究修订，必须最后清理修订，不能先删后留副本。
+    # 关系视图不可写。仅清除未共享的该证券关系和对应退出历史。
+    for dataset,kind in (("行业成员","industry"),("概念成员","concept")):
+        if dataset not in extra:
+            for relation in ("board_membership","board_membership_history"):
+                db.execute(f"""DELETE FROM {relation} m USING board_master b
+                    WHERE m.board_id=b.id AND b.board_type=%s AND m.symbol=%s""",(kind,symbol))
     for table in (*DATASET_TABLES.values(), "collection_cursor", "research_hit", "technical_score", "score_progress"):
+        if table in ("public_ths_stock_industry","public_ths_stock_concepts","public_ths_directory"):
+            continue
         if table in protected or ("日线" in extra and table in ("technical_score", "score_progress")):
             continue
         if extra and table == "collection_cursor":

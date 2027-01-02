@@ -35,8 +35,8 @@ def _code(cell, prefix):
 def first_page(call, ds):
     """读取即时页的 50 行原值，拒绝错页、断行、重复板块和表头变化。"""
     path, kind = {
-        "同花顺行业资金首页": ("hyzjl", "thshy"),
-        "同花顺概念资金首页": ("gnzjl", "gn"),
+        "行业资金排行": ("hyzjl", "thshy"),
+        "概念资金排行": ("gnzjl", "gn"),
     }[ds]
     response = call(
         f"https://data.10jqka.com.cn/funds/{path}/",

@@ -169,13 +169,13 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   if (logsOnly) {
     jobs[0].batch_id = 101;
     jobs.push(
-      { ...jobs[0], id: 100, dataset_key: "close/同花顺行业日线", result: [{dataset: "同花顺行业日线",symbol: "SH"}] },
+      { ...jobs[0], id: 100, dataset_key: "close/行业日线", result: [{dataset: "行业日线",symbol: "SH"}] },
       { ...jobs[0], id: 98, batch_id: 98, result: [{dataset: "指数",symbol: "SH"}] },
     );
   }
   const plans = [
     { code:"base", name:"基础数据", datasets:["证券","日历","历史成分"] },
-    { code:"close", name:"收盘行情", datasets:["日线","指数","同花顺行业日线"] },
+    { code:"close", name:"收盘行情", datasets:["日线","指数","行业日线"] },
     { code:"capital", name:"资金流向与市场情绪", datasets:["六类池"] },
     { code:"live", name:"实时行情", datasets:["行情快照","盘口档位"] },
   ].map(p => ({
@@ -457,12 +457,12 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
           auto_routes: {
             日线: { HK: ["tencent"] },
             行情快照: { HK: ["tencent"] },
-            同花顺行业日线: { SH: ["ths"] },
+            行业日线: { SH: ["ths"] },
             证券: { SH: ["cninfo", "baostock"], SZ: ["cninfo", "baostock"] },
           },
           target_defaults: { ths_industry: ["半导体"] },
-          target_kinds: { 同花顺行业日线: "ths_industry" },
-          public: ["同花顺行业日线", "日历", "证券", "历史成分", "六类池", "龙虎榜"],
+          target_kinds: { 行业日线: "ths_industry" },
+          public: ["行业日线", "日历", "证券", "历史成分", "六类池", "龙虎榜"],
           names: {
             ifind: "同花顺 iFinD", tushare_pro: "Tushare Pro",
             akshare: "AKShare 公开数据",
@@ -484,7 +484,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
             证券: "master_upsert",
           },
           options: {
-            同花顺行业日线: { auto: ["SH"], ths: ["SH"] },
+            行业日线: { auto: ["SH"], ths: ["SH"] },
             日历: { auto: ["HK"], csv: ["HK"] },
             日线: { ifind: ["SH", "SZ"], tushare_pro: ["SH", "SZ"], auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
             指数: { auto: ["SH", "SZ", "HK"], eastmoney: ["SH", "SZ", "HK"] },
@@ -1148,7 +1148,7 @@ async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) 
   await page.getByLabel("搜索行业").press("Enter");
   await page.getByRole("button",{name:"确定（2/20）"}).click();
   await page.getByRole("button",{name:/保存配置/}).click();
-  await expect.poll(()=>plans[1].configured["同花顺行业日线"].collection.targets).toEqual({ths_industry:["半导体","银行"]});
+  await expect.poll(()=>plans[1].configured["行业日线"].collection.targets).toEqual({ths_industry:["半导体","银行"]});
   const publicRow=page.locator('tr[data-row-key="base"]');
   await publicRow.getByRole("button",{name:/配\s*置/}).click();
   await expect(page.getByText("公共数据 · 全量",{exact:true}).first()).toBeVisible();

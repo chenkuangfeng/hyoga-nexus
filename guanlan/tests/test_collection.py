@@ -111,7 +111,7 @@ def test_protocols():
         row = next(func(lambda *a, data=data, **k: response(data), "利润表", *args))
         assert row["revenue"] == 100 and row["report_id"] == "SH.600519/2025-12-31"
 
-    assert len(PRIMARY_PLAN) == 103
+    assert len(PRIMARY_PLAN) == 101
     for ds in PRIMARY_PLAN:
         assert set(SCHEMA[ds]["keys"]) <= set(SCHEMA[ds]["fields"]) | {"adjust"}
 
@@ -326,7 +326,8 @@ def test_all_dictionary_keys(cfg, browser, tmp_path):
         if ds == "分钟":
             row.update(open=1, close=1, low=1, high=1)
         assert normalize(ds, market, row)[1] == str(DAY)
-        if ds.startswith("同花顺"):
+        from guanlan.collection.public_catalog import THS_DATASETS
+        if ds in THS_DATASETS:
             continue
         groups.setdefault((PRIMARY_PLAN[ds], market), []).append(ds)
         with (tmp_path / f"{ds}-{market}.csv").open(
@@ -808,7 +809,7 @@ def test_adjust_factor_catalog_and_prices():
     choices = query.catalog()
     online = {ds for ds, opts in choices["options"].items() if opts.get("auto")}
     assert {"日历","复权因子"} <= online
-    assert len(online) == 93
+    assert len(online) == 91
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
@@ -2030,7 +2031,7 @@ def test_auto_routes_follow_execution(monkeypatch):
     routes = query.catalog()["auto_routes"]
     assert routes["日线"]["SH"] == ["eastmoney", "baostock", "tencent", "sina"]
     assert routes["日线"]["BJ"] == ["tencent"]
-    assert routes["同花顺行业日线"]["SH"] == ["ths"]
+    assert routes["行业日线"]["SH"] == ["ths"]
     assert routes["技术指标"]["SH"] == ["local"]
     monkeypatch.setattr(catalog, "HAS_BAOSTOCK", False)
     assert query.catalog()["auto_routes"]["日线"]["SH"] == ["eastmoney", "tencent", "sina"]

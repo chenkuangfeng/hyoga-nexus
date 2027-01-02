@@ -60,9 +60,7 @@ def clean(selection):
 
 def upgrade():
     """失效的授权不继续执行。计划下次保存须基于新修订号。"""
-    from guanlan.collection.tables import create_table_ddl
-
-    op.execute(create_table_ddl("同花顺个股行业"))
+    # 048 已固定旧版反查表结构。
     db = op.get_bind()
     changed = False
     for code, config in db.execute(

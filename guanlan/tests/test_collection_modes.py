@@ -183,8 +183,8 @@ def test_public_intervals():
     from guanlan.collection.public import requests_for
     from guanlan.collection.public_catalog import DATASETS
 
-    target = {DATASETS["同花顺行业日线"].scope: ["行业A"]}
-    args = ("同花顺行业日线", [], DAY - timedelta(days=30), DAY, target, {"行业A": {DAY}})
+    target = {DATASETS["行业日线"].scope: ["行业A"]}
+    args = ("行业日线", [], DAY - timedelta(days=30), DAY, target, {"行业A": {DAY}})
     assert not list(requests_for(*args, mode="incremental"))
     assert (
         next(requests_for(*args, mode="incremental", revision=1))[2]["start_date"]

@@ -26,7 +26,7 @@ SOURCES = {
         "披露后首个交易日起沿用至下一份有效报告",
     ),
     "FLOW": ("资金流向", "capital_flow", "同股同日的主力资金"),
-    "sector": ("行业成分", "public_ths_industry_members", "截至当日最近的行业快照"),
+    "sector": ("行业成分", "public_ths_stock_industry", "截至当日最近的行业快照"),
     "limit": ("交易状态", "security_status", "同股同日涨停判断"),
     "index": ("指数行情", "index_daily_bar", "沪深300同日开盘与收盘"),
     "daily": ("日线行情", "daily_bar", "同股同日的可用行情"),
@@ -139,7 +139,7 @@ def acquisition(db, data):
     def members(scope):
         if scope in ("industry", "concept"):
             required[
-                "同花顺" + ("行业" if scope == "industry" else "概念") + "成员"
+                ("行业" if scope == "industry" else "概念") + "成员"
             ] = {"trade_date", "subject", "record_id"}
         elif scope == "dragon":
             required["龙虎榜"] = {"trade_date", "security_id"}

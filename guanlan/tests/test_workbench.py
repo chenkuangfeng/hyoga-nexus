@@ -176,11 +176,10 @@ def test_seats(cfg):
         with cfg.db() as db:
             from guanlan.collection.catalog import Selection
             configure(db, collection=Selection(
-                source="ths", datasets=["同花顺行业成员"], years=1, targets={"ths_industry":["银行"]}
+                source="ths", datasets=["行业成员"], years=1, rules={"行业成员":{"scope":"stocks","stocks":["SH.600001"]}}
             ))
-            db.execute("""INSERT INTO public_ths_industry_members
-                (market,business_date,provider,identity_key,job_id,stock_code,subject)
-                SELECT 'SH',%s,'ths','industry',min(id),'600001','银行' FROM job""",(day,))
+            from board_data import member
+            member(db,"SH.600001",day,"银行")
         assert c.get("overview?section=seats&window=20").json()["stocks"][0]["industry"] == "银行"
         assert data["profiles"][0]["score"] == 73
         assert data["profiles"][0]["direction"] == "偏净买"

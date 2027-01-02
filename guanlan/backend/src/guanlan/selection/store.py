@@ -79,12 +79,10 @@ def snapshot(db, days, rules):
     sectors = {
         r["code"]: r["sector"]
         for r in db.execute(
-            """WITH current_members AS (
-        SELECT subject,record_id,business_date,max(business_date) OVER(PARTITION BY subject) latest
-        FROM public_ths_industry_members WHERE provider='ths' AND business_date<=%s)
-        SELECT lpad(record_id,6,'0') code,min(subject) sector FROM current_members
-        WHERE business_date=latest AND record_id ~ '^[0-9]{1,6}$' GROUP BY 1""",
-            (day,),
+            """SELECT record_id code,min(subject) sector FROM board_intervals
+            WHERE provider='ths' AND board_type='industry' AND business_date<=%s
+            AND (exit_date IS NULL OR exit_date>%s) GROUP BY 1""",
+            (day,day),
         )
     }
     status = {}

@@ -300,14 +300,9 @@ def sectors(db, codes):
         if row["board"]:
             result["板块 · " + row["board"]].add(row["symbol"])
     for row in db.execute(
-        """WITH periods AS (
-        SELECT subject,max(business_date) AS day FROM public_ths_industry_members
-        WHERE provider='ths' AND business_date<=%s GROUP BY subject)
-        SELECT DISTINCT p.subject,a.symbol FROM periods p
-        JOIN public_ths_industry_members m ON m.provider='ths' AND m.subject=p.subject AND m.business_date=p.day
-        JOIN a_share a ON split_part(a.symbol,'.',2)=lpad(m.record_id,6,'0')
-        WHERE a.symbol=ANY(%s) AND m.record_id ~ '^[0-9]{1,6}$'""",
-        (datetime.now(ZONE).date(), list(codes)),
+        """SELECT DISTINCT subject,symbol FROM board_intervals WHERE board_type='industry'
+            AND provider='ths' AND deleted_at IS NULL AND symbol=ANY(%s)""",
+        (list(codes),),
     ):
         result["行业 · " + row["subject"]].add(row["symbol"])
     return result

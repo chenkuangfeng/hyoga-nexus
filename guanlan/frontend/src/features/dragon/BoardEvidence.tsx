@@ -48,7 +48,7 @@ export function BoardEvidence({
   return (
     <Card
       size="small"
-      title="同花顺板块"
+      title="板块归属"
       extra={<Typography.Text type="secondary">{day} 披露</Typography.Text>}
       loading={query.isLoading}
     >

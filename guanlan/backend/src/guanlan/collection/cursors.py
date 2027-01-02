@@ -10,12 +10,12 @@ from .public_catalog import DATASETS, DEFAULTS
 GROUPS = {
     "master": "证券 历史成分 代码沿革 交易规则 交易费用 互联互通资格",
     "calendar": "日历",
-    "range": "日线 复权因子 交易状态 估值 资金分档 指数 指数估值 成分变更 同花顺行业日线 同花顺概念日线 龙虎榜 席位 两融 南向汇总 南向持股 沽空 大宗交易 互联互通机构统计 事件索引 回购 研报预测 调研 文件 股份解禁 股东增减持 风险事件 利率曲线",
+    "range": "日线 复权因子 交易状态 估值 资金分档 指数 指数估值 成分变更 行业日线 概念日线 龙虎榜 席位 两融 南向汇总 南向持股 沽空 大宗交易 互联互通机构统计 事件索引 回购 研报预测 调研 文件 股份解禁 股东增减持 风险事件 利率曲线",
     "intraday": "分钟 港股分钟 逐笔成交",
     "period": "股本 指标 财报头 财报原项 利润表 资产负债表 现金流量表 预告快报 分部经营 股东机构 股东户数 股份质押 公司行动 宏观发布",
     "cycle": "商誉减值专题 商誉减值预期专题 基金股票组合 基金行业配置",
     "live": "行情快照 热榜 市场汇总 交易时段状态 盘口档位 集合竞价 港股人气榜 盘口快照 分时成交明细 六类池 汇率",
-    "whole": "盘前分钟 北交所两融标的 北交所两融汇总 北交所两融明细 全市场资金流 北向历史汇总 同花顺板块目录 同花顺行业资金首页 同花顺概念资金首页 同花顺个股行业 同花顺个股概念 同花顺行业成员 同花顺概念成员 中证指数估值 指数成分权重 中证调样公告 指数PB 社融 M2同比 PPI同比 出口同比 工业增加值同比 非制造业PMI IPO审核进度 深市互动问答 沪市互动问答 个股新闻 机构参与度 个股投票 港股盈利预测 AH配对比价 转债正股比价 转债价值序列 沪市ETF份额 深市ETF份额",
+    "whole": "盘前分钟 北交所两融标的 北交所两融汇总 北交所两融明细 全市场资金流 北向历史汇总 板块目录 行业资金排行 概念资金排行 行业成员 概念成员 中证指数估值 指数成分权重 中证调样公告 指数PB 社融 M2同比 PPI同比 出口同比 工业增加值同比 非制造业PMI IPO审核进度 深市互动问答 沪市互动问答 个股新闻 机构参与度 个股投票 港股盈利预测 AH配对比价 转债正股比价 转债价值序列 沪市ETF份额 深市ETF份额",
     "derived": "技术指标 筹码分布",
 }
 POLICY = {ds: kind for kind, names in GROUPS.items() for ds in names.split()}
@@ -27,7 +27,7 @@ if set(POLICY) != set(PRIMARY_PLAN) or sum(
 
 # 计划按整天控制低频逐股刷新，底层沿用原有分钟字段。
 LOW_FREQUENCY = {ds: 7 for ds, kind in POLICY.items() if kind == "period" and ds != "宏观发布"}
-LOW_FREQUENCY.update({"同花顺个股行业": 30, "同花顺个股概念": 7})
+LOW_FREQUENCY.update({"行业成员": 30, "概念成员": 7})
 DEFAULT_REVISIONS = {ds: 30 for ds in LOW_FREQUENCY if POLICY[ds] == "period"}
 
 
@@ -42,6 +42,8 @@ def scope(dataset: str, provider: str) -> str:
 
 def objects(ds, symbols, targets):
     """按实际请求对象隔离刷新状态，新增基金、指数、板块不继承旧名单进度。"""
+    if ds == "板块目录":
+        return ["industry", "concept"]
     if symbols:
         return sorted(set(symbols))
     if ds in DATASETS:

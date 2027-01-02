@@ -155,7 +155,7 @@ def test_namespace_and_fallback(monkeypatch):
     from guanlan.collection.catalog import candidates
 
     plan = {"source": "auto", "targets": {"ths_industry": ["半导体"]}}
-    for ds in ("同花顺行业日线","同花顺行业成员"):
+    for ds in ("行业日线",):
         assert boards.subjects(ds, plan) == ["半导体"]
         assert candidates("auto",ds,"SH")==["ths"]
     assert candidates("auto", "行情快照", "SH") == ["tencent", "sina"]

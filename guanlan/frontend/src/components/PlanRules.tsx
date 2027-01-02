@@ -3,10 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { request } from "../api";
 import { datasetLabel, type Selection } from "../collection";
 
-export type Pool = "watch" | "dragon" | "picks" | "pending" | "rotation";
+export type Pool = "watch" | "dragon" | "picks" | "pending";
 export type Rule = {
   pools?: Pool[];
   dragon_days?: number;
+  batch_limit?: number;
   scope?: string;
   years?: number;
   source?: string;

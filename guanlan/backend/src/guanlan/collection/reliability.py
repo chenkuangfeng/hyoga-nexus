@@ -82,8 +82,6 @@ def compact(db, days):
                     SELECT FROM job n WHERE n.dataset_key=j.dataset_key AND n.id>j.id)))
            AND state IN ('succeeded','partial','failed','cancelled')
            AND finished_at < now() - make_interval(days=>%s)
-           AND NOT EXISTS (SELECT FROM job child WHERE child.state IN ('queued','running')
-                           AND child.payload->>'directory_job'=j.id::text)
            ORDER BY id LIMIT 10 FOR UPDATE SKIP LOCKED)
            UPDATE job j SET result=NULL, dataset_progress=NULL, error=NULL,
            payload=CASE WHEN state IN ('partial','failed') AND dataset_key IS NOT NULL

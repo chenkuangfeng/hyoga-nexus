@@ -7,17 +7,16 @@ type Member = {
   stock_code: string;
   name: string | null;
   board_code: string | null;
-  method: "direct" | "reverse" | "both";
+  method: "reverse";
 };
-const labels = { direct: "整板正查", reverse: "个股反查", both: "双向确认" };
+const labels = { reverse: "逐股采集" };
 const messages = {
   partial: "只覆盖截至该日已采集的股票，无法确定完整板块名单。",
-  conflict: "正反查结果或板块代码存在差异，按来源列出，未确认完整性。",
-  complete: "截至该日有整板正查名单。",
+  conflict: "板块代码存在差异，按来源列出，未确认完整性。",
   empty: "授权范围内暂无成员。",
 };
 
-/** 只读截至该日的同花顺观测。区分个股反查与完整名单。 */
+/** 只读截至该日的同花顺观测。逐股采集仅代表已覆盖范围。 */
 export function BoardMembers({
   board,
   day,
