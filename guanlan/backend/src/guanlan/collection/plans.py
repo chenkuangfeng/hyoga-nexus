@@ -461,7 +461,9 @@ class PoolWindows(BaseModel, extra="forbid"):
 def register(app, authenticated, days=7):
     """计划统一保存、执行与停止。底层执行明细沿用任务中心。"""
 
-    from . import diagnostics
+    from . import diagnostics, quality_plan
+
+    quality_plan.register(app, authenticated)
 
     diagnostics.register(app, authenticated)
 
@@ -531,6 +533,8 @@ def register(app, authenticated, days=7):
 
     @app.put("/api/v1/plans/{code}")
     def save(code: str, data: Change, db=authenticated):
+        if code not in NAMES:
+            raise HTTPException(404, "not_found")
         row = db.execute(
             "SELECT * FROM collection_plan WHERE code=%s FOR UPDATE", (code,)
         ).fetchone()
@@ -606,6 +610,8 @@ def register(app, authenticated, days=7):
         idempotency_key: str = Header(min_length=1, max_length=100),
         db=authenticated,
     ):
+        if code not in NAMES:
+            raise HTTPException(404, "not_found")
         if not db.execute(
             "SELECT 1 FROM collection_plan WHERE code=%s FOR UPDATE", (code,)
         ).fetchone():

@@ -1,3 +1,4 @@
+import { QualityPlan } from "../components/QualityPlan";
 import { PageFrame, FilterBar } from "../features/shared/PageFrame";
 import { TaskSummary } from "../features/shared/TaskSummary";
 import { useQuery } from "@tanstack/react-query";
@@ -78,6 +79,7 @@ export function JobsPage({
         logsOnly
           ? undefined
           : [
+              <QualityPlan key="quality" />,
               <Button key="sources" onClick={() => setSourcesOpen(true)}>
                 来源管理
               </Button>,

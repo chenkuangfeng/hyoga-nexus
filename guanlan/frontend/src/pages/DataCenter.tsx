@@ -81,13 +81,6 @@ export function MonitorPage({
     refetchInterval: (q) => (q.state.data?.running ? 3000 : 30000),
   });
   const q = snapshot.data;
-  const check = useMutation({
-    mutationFn: () => request("monitor/check", "POST"),
-    onSuccess: () => {
-      snapshot.refetch();
-      setTimeout(() => snapshot.refetch(), 1300);
-    },
-  });
   const jump = (issue = "", symbol = "", day = "") => {
     setTarget((t) => ({ issue, symbol, day, id: t.id + 1 }));
     change("个股完整度");
@@ -125,17 +118,6 @@ export function MonitorPage({
         <Button key="jobs" onClick={() => navigate("/jobs")}>
           计划与重新同步
         </Button>,
-        <Button
-          key="refresh"
-          type="primary"
-          loading={check.isPending || q?.running}
-          onClick={() => {
-            if (tab === "数据集状态") stats.refetch();
-            check.mutate();
-          }}
-        >
-          检查本地数据
-        </Button>,
       ]}
       tabs={{
         activeKey: tab,
@@ -149,7 +131,6 @@ export function MonitorPage({
       {snapshot.error && (
         <Alert type="error" message={snapshot.error.message} />
       )}
-      {check.error && <Alert type="error" message={check.error.message} />}
       {tab === "数据集状态" && (market || watch || sector) && (
         <Alert
           type="info"

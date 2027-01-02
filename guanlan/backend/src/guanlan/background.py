@@ -27,9 +27,11 @@ def _tick(cfg: Settings, role: str) -> float:
         tick(cfg)
         return 60
     if role == "quality":
-        from .collection.quality import scan
+        from .collection.quality_plan import tick
 
-        scan(cfg)
+        tick(cfg)
+        return 60
+    if role == "review":
         from .review.automatic import after_close
 
         after_close(cfg)
@@ -79,6 +81,7 @@ async def background(cfg: Settings, enabled: bool) -> AsyncIterator[dict]:
     async with asyncio.TaskGroup() as group:
         if enabled:
             if cfg.scheduler_enabled:
+                group.create_task(_poll(cfg, "review", stop, {}), name="review")
                 group.create_task(_poll(cfg, "quality", stop, {}), name="quality")
                 group.create_task(_poll(cfg, "selection", stop, {}), name="selection")
             if cfg.worker_enabled:

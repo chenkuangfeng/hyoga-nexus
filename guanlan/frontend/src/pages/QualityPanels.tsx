@@ -210,7 +210,7 @@ export function Overview({
           message={
             q.running
               ? "正在分批核对本地数据，以下结果可能尚未更新完毕。"
-              : "部分证券尚未检查，请点击「检查本地数据」。"
+              : "部分证券尚未检查，请前往「计划任务 → 数据质量检查」执行检查。"
           }
         />
       ) : null}
@@ -704,7 +704,7 @@ export function StockQuality({
             refresh.data.job_id
               ? "任务 #" +
                 refresh.data.job_id +
-                " 已提交，完成后重新检查本地数据。"
+                " 已提交，完成后可到计划任务重新检查。"
               : "当前没有可刷新的自选股"
           }
         />

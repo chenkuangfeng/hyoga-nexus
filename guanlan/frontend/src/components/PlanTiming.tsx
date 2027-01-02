@@ -16,6 +16,7 @@ const weekdays = Array.from("一二三四五六日", (d, i) => ({
   value: (i + 1) % 7,
 }));
 const presets: Record<string, string> = {
+  quality: "02:00",
   base: "07:00",
   close: "16:00",
   capital: "17:00",
@@ -27,7 +28,7 @@ const market = (step: number) => "*/" + step + " 9-11,13-15 * * 1-5";
 const pad = (n: string) => n.padStart(2, "0");
 
 /** 只识别可无损还原的星期和盘中规则，其他表达式保留在高级模式。 */
-function decode(plan: Clock) {
+function decode(plan: Pick<Clock, "code" | "schedule_type" | "config">) {
   const c = plan.config,
     expr = c.expression ?? "";
   const week = expr.match(
@@ -76,7 +77,7 @@ export function PlanTiming({
   plan,
   onChange,
 }: {
-  plan: Clock;
+  plan: Pick<Clock, "code" | "schedule_type" | "config">;
   onChange: (kind: string, c: Clock["config"]) => void;
 }) {
   const [draft, set] = useState(() => ({

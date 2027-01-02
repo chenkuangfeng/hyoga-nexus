@@ -51,7 +51,7 @@ def main() -> None:
 
         from .background import quality_loop
 
-        for role in (("quality","selection") if cmd=="scheduler" else ("quant",)):
+        for role in (("quality","review","selection") if cmd=="scheduler" else ("quant",)):
             Thread(target=quality_loop, args=(cfg,role), daemon=True).start()
         if cmd == "worker":
             for _ in range(cfg.worker_concurrency - 1):
