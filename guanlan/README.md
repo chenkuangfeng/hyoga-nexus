@@ -52,6 +52,26 @@ uv run python -m guanlan init
 
 仅新库执行 init。迁移原有数据时先按[备份与恢复](#备份与恢复)恢复到空库，沿用原主密钥，再升级表结构，使用原网页登录密码。
 
+### Bootstrap 初始化与误删恢复
+
+升级代码后先按上文执行 Alembic 迁移。启动 `serve`、纯 API、独立 `worker` 或 `scheduler` 时，观澜在接收请求和启动后台线程前自动检查并补齐内置记录。正常启动无需额外命令。Bootstrap 不执行数据库迁移，也不会调用采集、质量检查或训练。
+
+**误删了 `collection_plan` 表中的记录**时，更新到包含 Bootstrap 的版本，确认 `.env` 指向目标库，在 `guanlan` 目录运行以下命令。可以直接重启服务完成补齐。
+
+```sh
+uv run python -m guanlan bootstrap --check
+uv run python -m guanlan bootstrap
+uv run python -m guanlan bootstrap --check
+```
+
+Docker Compose 已运行时使用 `docker compose exec api python -m guanlan bootstrap`，只读检查追加 `--check`。独立容器使用 `docker exec guanlan-app python -m guanlan bootstrap`。
+
+- `--check` 使用只读事务。退出码 0 表示完整，1 表示发现缺项并列出标识，2 表示版本、表结构、配置或数据库检查失败。发现缺项后单独运行修复命令。修复成功返回 0，复查应显示「缺失 0 项」。
+- **采集计划**管理时间和启用状态。**采集执行器**按业务分组管理数据集、来源、证券范围及回溯年限。一个计划可调用多个执行器，Worker 负责执行派发的任务。
+- 补齐范围包括 6 个采集计划、独立质量检查计划、13 个采集执行器，以及数据源设置、全局精选窗口和智能选股设置。新补的计划和执行器默认关闭，执行器不带采集授权。质量检查计划默认时间为北京时间 02:00，开启后才按时执行。
+- 事务锁和主键保证多个进程同时启动也不会重复插入。已有配置、用户账号、凭证、业务数据、任务历史和采集水位保持不变。版本或必要表列异常时停止启动，先核对数据库连接和迁移版本。补齐失败整批回滚。
+- **仅恢复默认值**。原有自定义配置需从备份恢复或重新设置。仅删除计划时，执行器的授权仍保留。若来源设置也被删除，默认停用清单为空。恢复后刷新「采集管理 → 计划任务」，核对来源、采集范围和时间，再按需启用。
+
 ### 日常启动
 
 启动 PostgreSQL，关闭旧版独立 Worker 和 Scheduler。在 **guanlan 目录** 打开两个终端。

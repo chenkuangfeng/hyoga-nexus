@@ -8,8 +8,11 @@ from pathlib import Path
 import uvicorn
 from cryptography.fernet import Fernet
 from pwdlib import PasswordHash
+from pydantic import ValidationError
 
 from . import jobs, service
+from .bootstrap import BootstrapError, bootstrap
+from .bootstrap.runner import startup
 from .config import Settings
 
 
@@ -19,6 +22,8 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("init", "token", "quant-token", "revoke", "worker", "scheduler", "key", "vacuum-parquet"):
         commands.add_parser(name)
+    boot = commands.add_parser("bootstrap", help="检查并补齐系统内置记录")
+    boot.add_argument("--check", action="store_true", help="只读检查，缺项时退出码为 1")
     serve = commands.add_parser("serve", help="合并启动 API、任务执行和调度")
     serve.add_argument("--reload", action="store_true", help="监视后端源码")
     serve.add_argument("--host", default="127.0.0.1")
@@ -38,6 +43,17 @@ def main() -> None:
     if cmd == "key":
         print(Fernet.generate_key().decode())
         return
+    if cmd == "bootstrap":
+        try:
+            report = bootstrap(Settings(), check=args.check)
+        except ValidationError:
+            parser.exit(2, "[Bootstrap] 请检查观澜 .env 和数据库连接配置\n")
+        except BootstrapError as exc:
+            parser.exit(2, f"[Bootstrap] {exc}\n")
+        print(report)
+        if args.check and report.items:
+            raise SystemExit(1)
+        return
     cfg = Settings()
     if cmd == "vacuum-parquet":
         from .warehouse import vacuum
@@ -51,6 +67,7 @@ def main() -> None:
 
         from .background import quality_loop
 
+        startup(cfg)
         for role in (("quality","review","selection") if cmd=="scheduler" else ("quant",)):
             Thread(target=quality_loop, args=(cfg,role), daemon=True).start()
         if cmd == "worker":

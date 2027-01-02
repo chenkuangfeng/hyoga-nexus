@@ -27,6 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, purge, schedules, service, stocks, watchlist
 from .background import background
+from .bootstrap.runner import startup
 from .collection import (
     coverage,
     engine,
@@ -123,6 +124,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     @asynccontextmanager
     async def lifespan(_):
+        await run_in_threadpool(startup, cfg)
         async with (
             mcp.session_manager.run(),
             research_mcp.session_manager.run(),
