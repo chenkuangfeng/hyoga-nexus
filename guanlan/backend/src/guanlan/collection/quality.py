@@ -5,8 +5,6 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 
-from psycopg.types.json import Jsonb
-
 from ..market.windows import ZONE, cutoff
 from . import query
 from .input_checks import DAILY, FIELDS, FIN_LABELS, checks, reports, statuses
@@ -36,7 +34,7 @@ def scope_for(db, lower=None, upper=None, page=1):
         scope["limits"][ds] = limits
     # 日期区间、配置或名录变化后不复用旧摘要。
     key = [
-        "quant-inputs-v1",
+        "quant-inputs-v2",
         scope["lo"],
         scope["hi"],
         sorted(scope["symbols"]),
@@ -177,8 +175,12 @@ def inspect(db, scope, codes, detail=False):
                         value = "缺日线"
                     elif n < {"MA20": 20, "MACD": 34}.get(label, 0):
                         value = "预热中"
+                    elif label == "主力分档一致性" and (not flags or flags[j] is None):
+                        value = "待核实"
                     elif flags and flags[j]:
                         value = "齐全"
+                    elif label == "主力分档一致性":
+                        value = "不一致"
                     elif ds == "估值" and flags and label not in ("总市值", "流通市值"):
                         value = "待核实"
                     else:
@@ -192,7 +194,7 @@ def inspect(db, scope, codes, detail=False):
         metrics = {
             label: [
                 c["齐全"],
-                c["齐全"] + c["缺失"] + c["缺日线"],
+                c["齐全"] + c["缺失"] + c["缺日线"] + c["不一致"],
                 c["待核实"],
                 c["预热中"],
             ]
@@ -277,59 +279,11 @@ def cached(db, scope):
     ).fetchall()
 
 
-def scan(cfg):
-    """按批发布检查结果。会话锁防重复运行，批次间释放事务和文件视图。"""
-    from . import source_snapshot
-    from .monitor import report
+def scan(cfg, incremental=False):
+    """唯一执行入口。定时默认为全量，增量只由用户明确选择。"""
+    from .quality_runs import execute
 
-    with cfg.db() as guard:
-        if not guard.execute("SELECT pg_try_advisory_lock(7323,25) AS ok").fetchone()[
-            "ok"
-        ]:
-            return
-        guard.commit()
-        source_snapshot.scan(cfg)
-        scope = scope_for(guard)
-        if not scope:
-            guard.execute("DELETE FROM security_quality_summary")
-            return
-        key = scope["key"]
-        codes = scope["symbols"]
-        start = guard.execute("SELECT clock_timestamp() AS t").fetchone()["t"]
-        dirty = sorted(codes)
-        guard.commit()
-        for offset in range(0, len(dirty), 32):
-            with cfg.db() as db:
-                batch = dirty[offset : offset + 32]
-                if (scope_for(db) or {}).get("key") != key:
-                    return
-                data = inspect(db, scope, batch)
-                with db.cursor() as cur:
-                    cur.executemany(
-                        """INSERT INTO security_quality_summary VALUES (%s,%s,%s,%s)
-                        ON CONFLICT (symbol) DO UPDATE SET scope=excluded.scope,
-                        checked_at=excluded.checked_at,metrics=excluded.metrics""",
-                        [
-                            (code, key, start, Jsonb(compact(row)))
-                            for code, row in data.items()
-                        ],
-                    )
-        with cfg.db() as db:
-            current = scope_for(db)
-            if not current or current["key"] != key:
-                return
-            db.execute("DELETE FROM security_quality_summary WHERE scope<>%s", (key,))
-            summary = aggregate(cached(db, scope))
-            if summary["checked"] != len(codes):
-                return
-            summary.pop("timeline")
-            stats = report(db)
-            summary["sizes"] = {r["dataset"]: r["bytes"] for r in stats}
-            db.execute(
-                """INSERT INTO dataset_quality_summary VALUES (%s,%s,%s,%s)
-                ON CONFLICT(day) DO UPDATE SET scope=excluded.scope,checked_at=excluded.checked_at,metrics=excluded.metrics""",
-                (start.astimezone(ZONE).date(), key, start, Jsonb(summary)),
-            )
+    return execute(cfg, incremental)
 
 
 def sectors(db, codes):

@@ -20,6 +20,9 @@ type Row = {
   key: string;
   flags: string[];
   quantiles?: number[];
+  processed: number;
+  filled: number;
+  first_gap: string | null;
   coverage: number;
   maximum?: number;
   peer?: string;
@@ -30,6 +33,7 @@ export type Diagnosis = {
   preview_summary?: {
     stocks: number;
     days: number;
+    joint: number;
     labels: number;
     coverage: number;
     flagged: number;
@@ -186,7 +190,9 @@ export function DiagnosticReport({
           }
           description={
             target(stats) +
-            " · 训练段有效标签 " +
+            " · 训练段 " +
+            stats.joint +
+            " 条特征与标签均可用 · 有效标签 " +
             stats.labels +
             " 条 · T+" +
             stats.horizon +
@@ -233,11 +239,17 @@ export function DiagnosticReport({
         columns={[
           { title: "特征", render: (_, r) => shortName(r.key) },
           {
-            title: "覆盖率",
+            title: "原始覆盖率",
             render: (_, r) => (100 * r.coverage).toFixed(1) + "%",
           },
           {
-            title: "缺失率",
+            title: "处理后覆盖率",
+            render: (_, r) => (100 * r.processed).toFixed(1) + "%",
+          },
+          { title: "填充数", dataIndex: "filled" },
+          { title: "处理后首处缺失", render: (_, r) => r.first_gap ?? "—" },
+          {
+            title: "原始缺失率",
             render: (_, r) => (100 - 100 * r.coverage).toFixed(1) + "%",
           },
           {

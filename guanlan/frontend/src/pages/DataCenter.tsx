@@ -1,3 +1,4 @@
+import { QualityRuns } from "../features/quality/QualityRuns";
 import { SourceAudit } from "../features/quality/SourceAudit";
 import { PageFrame, FilterBar } from "../features/shared/PageFrame";
 import { useState } from "react";
@@ -123,10 +124,12 @@ export function MonitorPage({
       tabs={{
         activeKey: tab,
         onChange: (k) => (k === "个股完整度" ? jump() : change(k)),
-        items: ["概览", "个股完整度", "来源检查", "数据集状态"].map((k) => ({
-          key: k,
-          label: k === "概览" ? "监控概览" : k,
-        })),
+        items: ["概览", "个股完整度", "来源检查", "检查报告", "数据集状态"].map(
+          (k) => ({
+            key: k,
+            label: k === "概览" ? "监控概览" : k,
+          }),
+        ),
       }}
     >
       {snapshot.error && (
@@ -150,7 +153,8 @@ export function MonitorPage({
         />
       )}
       {tab === "来源检查" && <SourceAudit />}
-      {tab !== "来源检查" && tab !== "数据集状态" && (
+      {tab === "检查报告" && <QualityRuns jump={jump} />}
+      {(tab === "概览" || tab === "个股完整度") && (
         <FilterBar
           label="监控范围"
           onReset={() => {
@@ -620,6 +624,7 @@ function Stocks({
                   "主力净额",
                   "主力占比",
                   "资金五档",
+                  "主力分档一致性",
                   "可比价依据",
                   "交易状态",
                   "可见财报",

@@ -10,6 +10,7 @@ import pandas as pd
 from ..selection.store import Gap
 from .factors import compute
 from .signals import generate
+from .snapshots import verified_history
 from .supplement import members, supplement
 
 
@@ -79,9 +80,12 @@ def prediction(db, inputs, version, live):
             frame.columns
         )
     else:
-        for row in db.execute(
-            "SELECT symbol,samples FROM quant_oos WHERE model_id=%s", (version,)
-        ):
+        model = db.execute(
+            "SELECT * FROM quant_model WHERE id=%s AND parent IS NULL", (version,)
+        ).fetchone()
+        if not model:
+            raise Gap("找不到通用模型")
+        for row in verified_history(db, model):
             if row["symbol"] not in frame:
                 continue
             values = {

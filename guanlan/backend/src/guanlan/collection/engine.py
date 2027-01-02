@@ -35,6 +35,7 @@ from . import (
     pools,
     preflight,
     query,
+    receipts,
     recovery,
     reliability,
     status_history,
@@ -850,6 +851,7 @@ def store_daily(db, task, market, source, rows, *, changes=None):
         )
     if not records:
         return 0
+    receipts.record(db, task["id"], "日线", market, source, rows)
     written = db.merge(
         "daily_bar", [{**r, "provider": source, "job_id": task["id"]} for r in records], changes=changes
     )
@@ -869,7 +871,7 @@ def store_daily(db, task, market, source, rows, *, changes=None):
 
 
 def store(db, task, ds, market, source, rows, *, changes=None):
-    """无版本直接 UPSERT 写入对应独立强类型业务表，主键不含 provider，内容未变不写盘。"""
+    """按业务键写入独立强类型表，关键关系由数据库触发器保留版本。"""
     tbl = table_name(ds)
     cols = table_columns(ds)
     col_names = [c for c, _ in cols]
@@ -895,6 +897,7 @@ def store(db, task, ds, market, source, rows, *, changes=None):
     if not payload_rows:
         return 0
 
+    receipts.record(db, task["id"], ds, market, source, rows)
     if ds != "指数":
         observations = ((r["_s"], r["_d"]) for r in payload_rows)
         if tbl in PARQUET_TABLES:
@@ -972,8 +975,11 @@ def store(db, task, ds, market, source, rows, *, changes=None):
         ]
     )
     # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
-    replace_row = ds.startswith("同花顺") or ds in ("行情快照", "日历", "市场汇总", "六类池") or (
-        source != "csv" and ds in DERIVED
+    replace_row = (
+        ds in ("指标", "资金分档", "指数", "龙虎榜", "席位", "指数成分权重")
+        or ds.startswith("同花顺")
+        or ds in ("行情快照", "日历", "市场汇总", "六类池")
+        or (source != "csv" and ds in DERIVED)
     )
     values = {
         c: f'EXCLUDED."{c}"' if replace_row else f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")'

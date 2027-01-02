@@ -185,6 +185,8 @@ def test_direction_workflow(cfg, monkeypatch):
         assert tick(cfg)
         report = c.get(f"quant/runs/{job}").json()["result"]
         assert report["evaluation"]["multi_brier"] >= 0
+        assert c.post(f"quant/models/{job}/replay").json()["verified"]
+        assert 0 < stats["joint"] <= stats["labels"]
         assert (
             c.get("quant/definitions").json()["runs"][0]["preference"]["rubric"][2][0]
             == "三分类预测"

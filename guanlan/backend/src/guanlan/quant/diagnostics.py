@@ -58,11 +58,29 @@ def diagnose(inputs, spec, db=None, preview=False):
 
     seen = {}
     last = np.argwhere(mask)[-3:]
-    for key in spec.features:
-        values = compute(key, history).iloc[idx].to_numpy(dtype=float)[mask]
+    from .training import feature_columns
+
+    processed = feature_columns(
+        history, spec.features, spec, eligible.iloc[: idx[-1] + 1], db
+    )
+    usable_mask = np.ones(size, dtype=bool)
+    for key, column in zip(spec.features, processed, strict=True):
+        after = np.isfinite(column[idx][mask])
+        usable_mask &= after
+        series = compute(key, history).to_numpy(dtype=float)
+        # 逐股首个有效值前的空档可能来自预热或缺数，不能全算作预热。
+        leading = int(
+            (~np.logical_or.accumulate(np.isfinite(series), axis=0)[idx] & mask).sum()
+        )
+        values = series[idx][mask]
         cols[key] = values[sample]
         valid = values[np.isfinite(values)]
         ratio = len(valid) / size
+        missing = np.flatnonzero(~after)
+        gap = None
+        if missing.size:
+            i, j = np.unravel_index(np.flatnonzero(mask)[missing[0]], mask.shape)
+            gap = f"{pool.index[i]} {pool.columns[j]}"
         digest = hashlib.sha256(values.tobytes()).digest()
         flags = [WARNINGS[key]] if key in WARNINGS else []
         if ALIASES.get(key) in spec.features:
@@ -82,6 +100,10 @@ def diagnose(inputs, spec, db=None, preview=False):
             {
                 "key": key,
                 "coverage": ratio,
+                "processed": float(after.mean()),
+                "filled": int((after & ~np.isfinite(values)).sum()),
+                "first_gap": gap,
+                "leading_missing": leading,
                 "flags": flags,
                 **({"quantiles": stats} if preview else {}),
                 "preview": [number(v) for v in values[-3:]],
@@ -99,6 +121,7 @@ def diagnose(inputs, spec, db=None, preview=False):
         from .targets import options, outcomes
 
         labels = outcomes(db, fields, eligible, spec)[2].iloc[idx].to_numpy()[mask]
+        joint = int((usable_mask & np.isfinite(labels)).sum())
         labels = labels[np.isfinite(labels)]
         if spec.target in {"adverse", "volatility"}:
             labels = -labels
@@ -110,6 +133,7 @@ def diagnose(inputs, spec, db=None, preview=False):
                 **options(spec),
                 "horizon": spec.horizon,
                 "labels": len(labels),
+                "joint": joint,
                 "distribution": [number(v) for v in np.percentile(labels, [5, 50, 95])]
                 if len(labels)
                 else [],

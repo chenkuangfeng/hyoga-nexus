@@ -3,7 +3,13 @@
 import numpy as np
 import pandas as pd
 
-from ..market.inputs import FINANCIAL, FLOW, VALUATIONS, financial_updates
+from ..market.inputs import (
+    FINANCIAL,
+    FLOW,
+    VALUATIONS,
+    financial_rows,
+    financial_updates,
+)
 from ..selection.store import Gap
 
 EXTRA = {
@@ -43,10 +49,7 @@ def load_extra(db, inputs, keys, *, preview=False):
         if not names:
             continue
         if prefix == "FIN":
-            records = db.execute(
-                "SELECT symbol,report_period,extra,roe,roa,gross_margin,net_margin,profit_yoy,revenue_yoy FROM financial_indicator WHERE report_period<=%s AND symbol=ANY(%s) ORDER BY symbol,report_period,updated_at,id",
-                (days[-1], list(eligible.columns)),
-            )
+            records = financial_rows(db, eligible.columns, days[-1])
         elif prefix == "VAL":
             records = db.stream_facts(
                 "valuation_daily",
@@ -79,8 +82,9 @@ def load_extra(db, inputs, keys, *, preview=False):
                     )
             elif row["business_date"] in days:
                 for name, key in names.items():
-                    if row[name] is not None:
-                        f[key].at[row["business_date"], s] = float(row[name])
+                    f[key].at[row["business_date"], s] = (
+                        float(row[name]) if row[name] is not None else np.nan
+                    )
     for key in wanted:
         if not preview and not f[key].notna().any().any():
             raise Gap(f"{key} 缺少同期数据或有效披露日期")

@@ -106,3 +106,147 @@ def measure(spec, fields, pool, db):
             ],
         }
     return result
+
+
+def acquisition(db, data):
+    """从实际依赖生成采集清单。来源凭据、实收边界和训练可用性分别判断。"""
+    from datetime import datetime
+
+    from ..collection import plans
+    from ..collection.source_audit import report
+    from ..collection.tables import DATASET_TABLES, SCHEMA
+    from ..market.windows import ZONE, cutoff, start_date
+    from ..selection.store import Gap, calendar
+
+    required = {
+        "日历": {"is_open", "calendar_date"},
+        "证券": {"list_date", "delist_date", "name"},
+        "交易状态": {"suspended", "risk_tag"},
+        "日线": {
+            "open",
+            "high",
+            "low",
+            "close",
+            "amount",
+            "volume",
+            "previous_close",
+            "change_pct",
+            "reference_price",
+        },
+    }
+    pool = data.pool
+
+    def members(scope):
+        if scope in ("industry", "concept"):
+            required[
+                "同花顺" + ("行业" if scope == "industry" else "概念") + "成员"
+            ] = {"trade_date", "subject", "record_id"}
+        elif scope == "dragon":
+            required["龙虎榜"] = {"trade_date", "security_id"}
+        elif scope == "index":
+            required["指数成分权重"] = {"trade_date", "subject", "record_id"}
+
+    members(pool.scope)
+    if data.learning.target == "industry_excess":
+        members("industry")
+    names = {t: d for d, t in DATASET_TABLES.items()}
+    for row in dependencies(data.learning):
+        field = row["key"]
+        if field == "sector":
+            members("industry")
+        elif field == "index":
+            required["指数"] = {"index_id", "open", "close"}
+        elif field == "limit":
+            required["交易状态"].add("limit_up")
+        elif field in EXTRA:
+            required.setdefault(names[row["table"]], set()).add(field.split(".")[1])
+    if "指标" in required:
+        required["指标"].update(["report_period", "published_at"])
+    end = data.end or cutoff(datetime.now(ZONE))
+    start = error = None
+    try:
+        start = calendar(db, end, data.rules.include_bj, data.days)[0]
+    except Gap as exc:
+        error = str(exc)
+    # 只读计划，不推断供应商授权或扩大自选范围。
+    choices = {ds: [] for ds in required}
+    today = cutoff(datetime.now(ZONE))
+    for task in db.execute(
+        "SELECT code,schedule_config->'collection' AS cfg FROM schedule_task"
+    ):
+        owner = task["code"]
+        cfg = task["cfg"] or {}
+        if owner not in plans.DEFAULT:
+            continue
+        for ds in required.keys() & set(cfg.get("datasets", [])):
+            rule = cfg.get("rules", {}).get(ds, {})
+            years = rule.get("years") or cfg.get("years")
+            choices[ds].append(
+                {
+                    "plan": plans.NAMES[plans.category(owner, ds)],
+                    "source": rule.get("source") or cfg.get("source"),
+                    "markets": cfg.get("exchanges") or cfg.get("markets") or [],
+                    "since": start_date(today, years) if years else None,
+                }
+            )
+    receipts = {
+        (r["dataset"], r["market"], r["provider"]): r
+        for r in db.execute("""
+        SELECT DISTINCT ON(dataset,market,provider) dataset,market,provider,first_day,last_day,fields,records,observed_at
+        FROM input_receipt ORDER BY dataset,market,provider,id DESC""")
+    }
+    rows = []
+    for route in report(db):
+        ds, market, provider = (route[k] for k in ("dataset", "market", "provider"))
+        if (
+            ds not in required
+            or market == "HK"
+            or (market == "BJ" and not data.rules.include_bj)
+        ):
+            continue
+        if ds == "指数" and market != "SH":
+            continue
+        state = route["configuration"]
+        if (
+            provider == "tushare_pro"
+            and ds == "资金分档"
+            and "net_ratio" in required[ds]
+        ):
+            state = "不提供主力占比"
+        last = receipts.get((ds, market, provider))
+        observed = set(last["fields"]) if last else set()
+        if observed.intersection(
+            {"filing_date", "disclosure_date", "announce_date", "ann_date"}
+        ):
+            observed.add("published_at")
+        selections = [
+            c for c in choices[ds] if not c["markets"] or market in c["markets"]
+        ]
+        rows.append(
+            {
+                "plans": sorted({c["plan"] + " · " + c["source"] for c in selections}),
+                "short": bool(
+                    start
+                    and selections
+                    and all(c["since"] and start < c["since"] for c in selections)
+                ),
+                "dataset": ds,
+                "market": market,
+                "provider": provider,
+                "state": state,
+                "last": last,
+                "absent": sorted(required[ds] - observed) if last else [],
+                "units": {
+                    k: SCHEMA[ds]["fields"].get(k, ["", "日期"])[1]
+                    for k in sorted(required[ds])
+                },
+            }
+        )
+    return {
+        "start": start,
+        "end": end,
+        "days": data.days,
+        "error": error,
+        "rows": rows,
+        "warning": "自选样本存在选择偏差" if pool.scope == "watch" else None,
+    }

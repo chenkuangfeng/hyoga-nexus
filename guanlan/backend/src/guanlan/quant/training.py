@@ -192,16 +192,34 @@ def market(db, inputs, rules, spec=None):
         "features": spec.features,
         "importance": dict(zip(spec.features, map(float, importance), strict=True)),
     }
+    from .snapshots import freeze
+
+    artifact = freeze(
+        artifact, result, x, y, eligible, predictions, usable=usable, good=good
+    )
     return result, artifact, history
 
 
 def install(db, job, scope, through, artifact, history, parent=None):
     """保存安全文本和数值，不使用反序列化可执行对象。不同证券的样本独立读取。"""
+    if "manifest" in artifact:
+        from .snapshots import prediction_digest
+
+        artifact["manifest"].update(
+            through=str(through),
+            history={s: prediction_digest(rows) for s, rows in history.items()},
+        )
     db.execute(
         """INSERT INTO quant_model(id,scope,parent,through,artifact,digest)
         VALUES(%s,%s,%s,%s,%s,%s)""",
         (job, scope, parent, through, Jsonb(artifact), digest(artifact)),
     )
+    if getattr(artifact, "blocks", None):
+        with db.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO quant_input_block VALUES(%s,%s,%s)",
+                ((job, i, b) for i, b in enumerate(artifact.blocks)),
+            )
     if history:
         with db.cursor() as cur:
             cur.executemany(
@@ -215,4 +233,15 @@ def read_model(row):
     artifact = row["artifact"]
     if digest(artifact) != row["digest"]:
         raise Gap("模型指纹不一致")
+    if "manifest" in artifact and not (
+        artifact["manifest"]["features"]
+        == artifact["features"]
+        == artifact["learning"]["features"]
+    ):
+        raise Gap("模型特征顺序不一致")
+    if (
+        "manifest" in artifact
+        and str(row["through"]) != artifact["manifest"]["through"]
+    ):
+        raise Gap("模型截止日与训练清单不一致")
     return artifact

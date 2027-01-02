@@ -101,7 +101,7 @@ const sections = {
   ],
   估值: ["PE", "PB", "PS", "总市值", "流通市值", "股息率"],
   财务: ["可见财报", "ROE", "ROA", "毛利率", "净利率", "利润同比", "营收同比"],
-  资金: ["主力净额", "主力占比", "资金五档"],
+  资金: ["主力净额", "主力占比", "资金五档", "主力分档一致性"],
   技术: ["MA20", "MACD"],
 };
 export const core = Object.values(sections).flat();
@@ -580,7 +580,7 @@ export function StockQuality({
     (r) =>
       r.status === "日历未知" ||
       Object.values(r.fields ?? {}).some((v) =>
-        ["缺失", "缺日线", "待核实"].includes(v),
+        ["缺失", "不一致", "缺日线", "待核实"].includes(v),
       ),
   );
   const options = [
@@ -670,7 +670,7 @@ export function StockQuality({
                     color={
                       v === "齐全"
                         ? "cyan"
-                        : v === "缺失"
+                        : v === "缺失" || v === "不一致"
                           ? "red"
                           : v === "缺日线"
                             ? "orange"
@@ -688,8 +688,8 @@ export function StockQuality({
       />
       <small>
         不在计划范围的项目显示 —。估值倍数或股息率
-        为空时需核实适用性。财务从披露后的首个交易日起使用。资金五档核对各档净额，主力占比单独检查。MA20
-        和 MACD 分别从第 20、34 根日线开始检查。
+        为空时需核实适用性。财务从披露后的首个交易日起使用。资金五档核对各档净额，同源同口径的主力净额与大单、超大单之和相差不超过
+        1 元为合格。MA20 和 MACD 分别从第 20、34 根日线开始检查。
       </small>
       <Space wrap>
         {watched &&

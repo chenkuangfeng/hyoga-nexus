@@ -1,14 +1,10 @@
 """在独立质量计划内核对全部已入库的来源。每次只查询一个逻辑表。"""
 
-import logging
-
 from psycopg.types.json import Jsonb
 
-from ..config import Settings
 from .catalog import SCHEMA
 from .tables import DATASET_TABLES
 
-logger = logging.getLogger(__name__)
 BAR = {
     "security_id": "symbol",
     "trade_date": "day",
@@ -38,20 +34,20 @@ def _statement(dataset: str) -> str:
         FROM "{DATASET_TABLES[dataset]}" GROUP BY 1,2"""
 
 
-def scan(cfg: Settings) -> None:
-    """逐表释放读事务。失败独立标记，全部处理后在一个事务发布，不把错误当空表。"""
+def scan(db, heartbeat):
+    """在质量批次的一致性快照内聚合全部表，任一失败使整批回滚。"""
     results = {}
-    for dataset, table in DATASET_TABLES.items():
+    for index, (dataset, table) in enumerate(DATASET_TABLES.items()):
+        if index % 10 == 0:
+            heartbeat()
         try:
-            with cfg.db() as db:
-                results[dataset] = list(db.facts(table, _statement(dataset)))
-        except Exception as exc:  # noqa: BLE001 -- 隔离坏文件及单表查询失败，不输出业务内容
-            logger.warning("来源检查失败 %s (%s)", dataset, type(exc).__name__)
-            results[dataset] = None
-    with cfg.db() as db:
-        db.execute(
-            """INSERT INTO source_quality_snapshot(metrics) VALUES(%s)
-            ON CONFLICT(singleton) DO UPDATE SET metrics=excluded.metrics,
-            checked_at=excluded.checked_at""",
-            (Jsonb(results),),
-        )
+            results[dataset] = list(db.facts(table, _statement(dataset)))
+        except Exception as exc:
+            raise RuntimeError(f"来源核查失败 · {dataset}") from exc
+    db.execute(
+        """INSERT INTO source_quality_snapshot(metrics) VALUES(%s)
+        ON CONFLICT(singleton) DO UPDATE SET metrics=excluded.metrics,
+        checked_at=excluded.checked_at""",
+        (Jsonb(results),),
+    )
+    return results

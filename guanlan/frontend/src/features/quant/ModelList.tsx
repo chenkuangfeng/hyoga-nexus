@@ -212,6 +212,17 @@ export function ModelList({
   async function action(url: string, training = false) {
     setBusy(true);
     try {
+      if (url.endsWith("/replay")) {
+        const checked = await request<{
+          verified: boolean;
+          predictions: number;
+        }>("quant/" + url, "POST");
+        if (!checked?.verified) throw new Error("未返回回放结果");
+        message.success(
+          "冻结输入回放一致 · " + checked.predictions + " 条样本外预测",
+        );
+        return;
+      }
       await request("quant/" + url, "POST");
       await refresh();
       if (training) setView("训练记录");
@@ -274,6 +285,14 @@ export function ModelList({
           render: (_, r) => (
             <Space>
               <Button onClick={() => show(r.id)}>详情</Button>
+              {r.state === "done" && r.passed && (
+                <Button
+                  disabled={busy}
+                  onClick={() => action("models/" + r.id + "/replay")}
+                >
+                  回放验证
+                </Button>
+              )}
               {r.can_delete && (
                 <DeleteFailedRun id={r.id} label={name(r) + " 训练记录"} />
               )}

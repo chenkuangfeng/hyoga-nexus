@@ -505,6 +505,9 @@ class WarehouseConnection(Connection):
                 value = new if replace else "supplement(o.extra,n.extra)"
             elif replace or k in (stamp, "job_id", "provider"):
                 value = new
+            # 跨来源不能把旧来源的可选字段归给新来源，避免形成虚假的完整记录。
+            if not score and table in ("daily_bar", "valuation_daily", "security_status"):
+                value = f"CASE WHEN n.provider IS DISTINCT FROM o.provider THEN {new} ELSE {value} END"
             updates[k] = value
             if k not in (stamp, "job_id", "provider") or (replace and k == "provider"):
                 comparisons.append(f"({value}) IS DISTINCT FROM {old}")

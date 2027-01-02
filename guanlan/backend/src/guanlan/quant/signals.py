@@ -7,6 +7,7 @@ import numpy as np
 from ..selection.store import Gap
 from .configuration import Learning
 from .learner import predict
+from .snapshots import verified_history
 from .targets import RISK, options
 from .training import features, read_model
 
@@ -56,6 +57,10 @@ def generate(db, inputs, version):
     if not row:
         raise Gap("模型已停用，请重新选择")
     artifact = read_model(row)
+    from .snapshots import code_version
+
+    if artifact.get("manifest", {}).get("code") != code_version():
+        raise Gap("量化代码版本已变化，请重新训练并审核")
     fields, _, eligible = inputs
     day = eligible.index[-1]
     max_age = artifact["learning"]["max_age"]
@@ -116,11 +121,8 @@ def simulate(db, inputs, version, limit, request):
     from ..backtesting.dropout import backtest
 
     row = db.execute("SELECT * FROM quant_model WHERE id=%s", (version,)).fetchone()
-    read_model(row)
     daily = {}
-    for rec in db.execute(
-        "SELECT symbol,samples FROM quant_oos WHERE model_id=%s", (version,)
-    ):
+    for rec in verified_history(db, row):
         for sample in rec["samples"]:
             if sample[2] is not None:
                 daily.setdefault(date.fromisoformat(sample[1]), []).append(

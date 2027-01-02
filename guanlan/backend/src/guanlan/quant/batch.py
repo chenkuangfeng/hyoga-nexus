@@ -12,6 +12,7 @@ from .evaluation import diagnose
 from .evaluation_portfolio import evaluate_portfolio
 from .learner import export_model, fit, predict
 from .segments import splits
+from .snapshots import verified_history
 from .supplement import members
 from .targets import BINARY, MULTI, RISK, options, outcomes
 from .training import features, read_model
@@ -203,9 +204,7 @@ def train(db, inputs, spec, request, progress):
             models = previous["groups"]
             version = previous["version"]
             details = {g["key"]: g for g in row["result"]["groups"]}
-            for r in db.execute(
-                "SELECT symbol,samples FROM quant_oos WHERE model_id=%s", (row["id"],)
-            ):
+            for r in verified_history(db, row):
                 j = base.columns.get_loc(r["symbol"])
                 for sample in r["samples"]:
                     predictions[sample[0], j] = sample[2]
@@ -342,4 +341,7 @@ def train(db, inputs, spec, request, progress):
         "learning": spec.model_dump(mode="json"),
         "universe": {k: request["rules"][k] for k in ("amount", "include_bj")},
     }
+    from .snapshots import freeze
+
+    artifact = freeze(artifact, result, x, y, base, predictions, groups=groups)
     return result, artifact, history

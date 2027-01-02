@@ -25,7 +25,25 @@ type Match = {
   valid: number;
   samples: { symbol: string; date: string; value: string | null }[];
 };
+type Need = {
+  plans: string[];
+  short: boolean;
+  dataset: string;
+  market: string;
+  provider: string;
+  state: string;
+  units: Record<string, string>;
+  absent: string[];
+  last: null | { first_day: string; last_day: string; records: number };
+};
 type Report = {
+  plan: {
+    start: string | null;
+    end: string;
+    error: string | null;
+    warning: string | null;
+    rows: Need[];
+  };
   sources: (Source & { users: string[] })[];
   latest: null | {
     id: number;
@@ -77,6 +95,7 @@ function Details({ item, refresh }: { item: Dataset; refresh: () => void }) {
         ? 2500
         : false,
   });
+  const plan = query.data?.plan;
   const job = query.data?.latest;
   const busy = ["queued", "running"].includes(job?.state ?? "");
   async function check() {
@@ -104,6 +123,71 @@ function Details({ item, refresh }: { item: Dataset; refresh: () => void }) {
   }[pool?.scope ?? "all"];
   return (
     <>
+      {plan && (
+        <details>
+          <summary>
+            采集需求 · {plan.start ?? "起点待核实"} 至 {plan.end} ·{" "}
+            {plan.rows.length} 个来源与市场组合
+          </summary>
+          {plan.error && <Alert type="warning" message={plan.error} />}
+          {plan.warning && <Alert type="warning" message={plan.warning} />}
+          <Typography.Paragraph type="secondary">
+            计划列显示数据集的配置来源，实际证券范围和供应商权限需在采集管理核实。实收为最近一批的范围，不能证明历史连续。日线参考价、昨收和涨跌幅可互相替代，披露日期按可见时间核对。
+          </Typography.Paragraph>
+          <Table<Need>
+            size="small"
+            rowKey={(r) => [r.dataset, r.market, r.provider].join("/")}
+            dataSource={plan.rows}
+            scroll={{ x: 880 }}
+            pagination={{ pageSize: 6, showSizeChanger: false }}
+            columns={[
+              {
+                title: "数据集",
+                dataIndex: "dataset",
+                filters: Array.from(
+                  new Set(plan.rows.map((r) => r.dataset)),
+                  (v) => ({ text: v, value: v }),
+                ),
+                onFilter: (v, r) => r.dataset === v,
+              },
+              { title: "市场", dataIndex: "market" },
+              { title: "来源", dataIndex: "provider" },
+              { title: "配置", dataIndex: "state" },
+              {
+                title: "对应市场的采集计划",
+                render: (_, r) =>
+                  r.plans.length
+                    ? r.plans.join("、") + (r.short ? "（回溯不足）" : "")
+                    : "未勾选",
+              },
+              {
+                title: "所需字段与单位",
+                width: 300,
+                render: (_, r) =>
+                  Object.entries(r.units)
+                    .map(([k, u]) => k + " (" + u + ")")
+                    .join("、"),
+              },
+              {
+                title: "最近实收",
+                render: (_, r) =>
+                  r.last
+                    ? r.last.first_day +
+                      " 至 " +
+                      r.last.last_day +
+                      " · " +
+                      r.last.records +
+                      " 行"
+                    : "暂无批次",
+              },
+              {
+                title: "本批未见字段",
+                render: (_, r) => r.absent.join("、") || "—",
+              },
+            ]}
+          />
+        </details>
+      )}
       <Flex align="center" justify="space-between" gap={8} wrap>
         <Typography.Text>
           股票池 · {poolLabel(pool)} {extra}　基础依赖 ·

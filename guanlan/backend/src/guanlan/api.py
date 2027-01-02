@@ -640,12 +640,19 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """质量快照与任务执行状态，读取不会触发联网。"""
         return quality.overview(db, market, watch, sector)
 
+    from .collection import quality_runs
+
+    quality_runs.register(app, authenticated)
+
     @app.post("/api/v1/monitor/check", status_code=202)
     def check_quality(
-        background_tasks: BackgroundTasks, db: Connection = authenticated
+        background_tasks: BackgroundTasks, incremental: bool = False, db: Connection = authenticated
     ):
         """仅在后台核对本地数据。已有检查时由数据库会话锁合并。"""
-        background_tasks.add_task(quality.scan, cfg)
+        if incremental:
+            background_tasks.add_task(quality.scan, cfg, incremental=True)
+        else:
+            background_tasks.add_task(quality.scan, cfg)
         return {"accepted": True}
 
     @app.post("/api/v1/monitor/repair/run", status_code=202)

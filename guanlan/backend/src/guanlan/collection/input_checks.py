@@ -6,6 +6,7 @@ from ..market.inputs import (
     BASE_SQL,
     FINANCIAL,
     VALUATIONS,
+    financial_rows,
     financial_updates,
     trading_state,
 )
@@ -28,7 +29,7 @@ FIELDS = {
     "估值": ("PE", "PB", "PS", "总市值", "流通市值", "股息率"),
     "技术指标": ("MA20", "MACD"),
     "复权因子": ("复权因子",),
-    "资金分档": ("主力净额", "主力占比", "资金五档"),
+    "资金分档": ("主力净额", "主力占比", "资金五档", "主力分档一致性"),
 }
 COLUMNS = {
     "日线": ("opening", "high", "low", "closing", "volume", "amount", "turnover"),
@@ -44,7 +45,13 @@ def checks(ds: str) -> str:
         return """bool_or(bucket='主力' AND net IS NOT NULL) AS f0,
         bool_or(bucket='主力' AND net_ratio IS NOT NULL) AS f1,
         count(DISTINCT bucket) FILTER (WHERE net IS NOT NULL AND
-        bucket IN ('主力','小单','中单','大单','超大单'))=5 AS f2"""
+        bucket IN ('主力','小单','中单','大单','超大单'))=5 AS f2,
+        CASE WHEN count(*) FILTER(WHERE bucket IN ('主力','大单','超大单') AND net IS NOT NULL)=3
+          AND count(DISTINCT bucket) FILTER(WHERE bucket IN ('主力','大单','超大单') AND net IS NOT NULL)=3
+          AND count(DISTINCT provider) FILTER(WHERE bucket IN ('主力','大单','超大单'))=1
+          AND count(DISTINCT coalesce(rule,'')) FILTER(WHERE bucket IN ('主力','大单','超大单'))=1
+        THEN abs(sum(CASE WHEN bucket='主力' THEN net ELSE -net END)
+          FILTER(WHERE bucket IN ('主力','大单','超大单')))<=1 END AS f3"""
     if ds == "复权因子":
         return "bool_or(factor>0) AS f0"
     values = []
@@ -89,12 +96,7 @@ def reports(db, codes, hi):
     """按披露日排列六个指标的有效性，窗口开始前的有效报告可继续沿用。"""
     result = defaultdict(list)
     if codes:
-        rows = db.execute(
-            """SELECT symbol,report_period,extra,roe,roa,gross_margin,net_margin,profit_yoy,revenue_yoy
-            FROM financial_indicator WHERE symbol=ANY(%s) AND report_period<=%s
-            ORDER BY symbol,report_period,updated_at,id""",
-            (codes, hi),
-        )
+        rows = financial_rows(db, codes, hi)
         for released, row in financial_updates(rows):
             result[row["symbol"]].append(
                 (

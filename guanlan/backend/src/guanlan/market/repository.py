@@ -24,6 +24,30 @@ def save(
     db: Connection, job_id: int, symbol: str, start: date | None, page: Page
 ) -> int:
     """腾讯与批量采集共用 DuckDB 日线字段组更新规则。"""
+    from ..collection.receipts import record
+
+    record(
+        db,
+        job_id,
+        "日线",
+        symbol.split(".")[0],
+        page.provider,
+        [
+            {
+                "s": symbol,
+                "d": r["day"],
+                "b": {
+                    **r,
+                    "security_id": symbol,
+                    "trade_date": r["day"],
+                    "open": r["opening"],
+                    "close": r["closing"],
+                    "adjust": "none",
+                },
+            }
+            for r in page.rows
+        ],
+    )
     count = db.merge(
         "daily_bar",
         [

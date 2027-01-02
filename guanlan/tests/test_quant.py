@@ -116,6 +116,9 @@ def test_quant(cfg):
         assert tick(cfg)
         coverage = c.get(path + "/coverage").json()
         assert {r["key"] for r in coverage["sources"]} == {"FIN.roa", "VAL.ps", "bars"}
+        assert {"指标", "估值", "日历", "交易状态", "证券", "日线"} <= {
+            r["dataset"] for r in coverage["plan"]["rows"]
+        }
         latest = coverage["latest"]
         assert latest["state"] == "done", latest["error"]
         assert latest["inputs"]["bars"]["valid"] == latest["total"] > 0
@@ -249,6 +252,20 @@ def test_market(cfg):
             "INSERT INTO quant_experiment(request,state,result) VALUES('{}','done','{\"passed\":true}')"
         )
         install(db, 1, "market", inputs[0]["close"].index[-1], artifact, history)
+        from guanlan.quant.snapshots import replay
+        from guanlan.selection.store import Gap
+
+        model_row = db.execute("SELECT * FROM quant_model WHERE id=1").fetchone()
+        assert replay(db, model_row)["predictions"] > 0
+        db.execute(
+            "UPDATE quant_input_block SET payload=decode('00','hex') WHERE model_id=1 AND ordinal=0"
+        )
+        with pytest.raises(Gap, match="训练快照损坏"):
+            replay(db, model_row)
+        db.execute(
+            "UPDATE quant_input_block SET payload=%s WHERE model_id=1 AND ordinal=0",
+            (artifact.blocks[0],),
+        )
         from guanlan.quant.ranking import rank_panel
         from guanlan.quant.strategy import Recipe
 
@@ -272,6 +289,10 @@ def test_market(cfg):
         scores = rank_panel(db, inputs, spec)[0]
         assert str(scores.first_valid_index()) == result["folds"][0]["start"]
         assert scores.iloc[-1].isna().all()
+        with db.transaction(force_rollback=True):
+            db.execute("DELETE FROM quant_oos WHERE model_id=1")
+            with pytest.raises(Gap, match="样本外预测不完整"):
+                rank_panel(db, inputs, spec)
         assert (
             read_model(db.execute("SELECT * FROM quant_model").fetchone()) == artifact
         )
@@ -433,6 +454,7 @@ def test_independent_workflow(cfg, monkeypatch):
             assert c.post(f"quant/models/{rec['id']}/release?enabled=true").is_success
         assert sum(m["active"] for m in c.get("quant").json()["models"]) == 2
         version = rec["id"]
+        assert c.post(f"quant/models/{version}/replay").json()["verified"]
         assert c.post(f"quant/scenes?name=test&version={version}&topk=4").is_success
         run({"kind": "signal", "version": version, "end": "2023-08-29"})
         assert len(c.get("quant/scenes?name=test").json()["result"]["values"]) == 4

@@ -70,8 +70,6 @@ def windows(
     db, dataset, symbol, start, end, *, single=False, incremental=False, calendar=None
 ):
     """按已检查日期扩展前后边界，开市日内的空洞只交给定向修复。"""
-    from datetime import timedelta
-
     from .collection.modes import windows as expand
     from .collection.status import suspensions
 
@@ -109,15 +107,22 @@ def windows(
                 )
                 continue
             opened -= halted
-        first = min(opened)
-        while first <= max(opened):
-            last = (
-                max(opened)
-                if dataset == "日线"
-                else min(max(opened), first + timedelta(days=599))
-            )
-            result.append((first, max(d for d in opened if d <= last)))
-            first = min(
-                (d for d in opened if d > last), default=max(opened) + timedelta(days=1)
-            )
+        # 仅跨越日历明确休市的日期，避免请求跨越未知日历或已排除的停牌。
+        first = previous = None
+        for day in sorted(days):
+            if (
+                previous is None
+                or (day - previous).days != 1
+                or days[day] is None
+                or (days[day] and day not in opened)
+            ):
+                first = None
+            previous = day
+            if day not in opened:
+                continue
+            if first is None or (dataset != "日线" and (day - first).days >= 600):
+                first = day
+                result.append((day, day))
+            else:
+                result[-1] = (first, day)
     return result

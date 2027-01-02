@@ -63,7 +63,11 @@ function Editor({ close }: { close: () => void }) {
     },
   });
   const run = useMutation({
-    mutationFn: () => request("monitor/check", "POST"),
+    mutationFn: (incremental: boolean) =>
+      request(
+        "monitor/check" + (incremental ? "?incremental=true" : ""),
+        "POST",
+      ),
     onSuccess: () => {
       message.success("已提交检查，请在数据监控查看结果");
       close();
@@ -82,9 +86,12 @@ function Editor({ close }: { close: () => void }) {
           <Button
             loading={run.isPending}
             disabled={busy}
-            onClick={() => run.mutate()}
+            onClick={() => run.mutate(false)}
           >
             立即检查一次
+          </Button>
+          <Button disabled={busy} onClick={() => run.mutate(true)}>
+            增量检查
           </Button>
           <Button disabled={busy} onClick={close}>
             取消

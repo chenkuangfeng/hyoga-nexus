@@ -1788,7 +1788,9 @@ def test_daily_metadata_revision(cfg, browser, monkeypatch, source):
         if change:
             with cfg.db() as db:
                 revise(db, "UPDATE daily_bar SET " + change)
-        assert browser.post("schedules/prices/run", headers={"Idempotency-Key": str(i)}).is_success
+        # 元数据修订显式重取已覆盖日期，常规查缺只请求空白区间。
+        assert browser.post("plans/close/run", headers={"Idempotency-Key": str(i)},
+                            json={"mode":"force","datasets":["日线"]}).is_success
         assert jobs.run_one(cfg)
         with cfg.db() as db:
             rows = db.facts(
@@ -1837,9 +1839,11 @@ def test_daily_group_replacement(cfg, browser):
         page = Page("样本", [row], datetime.now(UTC), "tencent", "CNY")
         assert save(db, task["id"], SYMBOL, None, page) == 1
         assert save(db, task["id"], SYMBOL, None, page) == 0
-        check(12, "lot_100", 1200, 0, None)
+        # 换源后不能继承 CSV 的换手率。
+        check(12, "lot_100", 1200, None, None)
+        assert db.execute("SELECT count(*) n FROM input_receipt WHERE provider='tencent'").fetchone()["n"] == 1
         assert write(volume=1200) == 1
-        check(None, None, 1200, 0, None)
+        check(None, None, 1200, None, None)
 
 
 def test_daily_cursor_isolation(cfg, browser, monkeypatch):

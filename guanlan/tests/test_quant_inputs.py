@@ -109,6 +109,9 @@ def test_input_quality(cfg):
         data = inspect()
         assert data["主力净额"] == data["资金五档"] == data["主力占比"] == "齐全"
         assert data["可见财报"] == data["ROE"] == "齐全" and data["ROA"] == "缺失"
+        assert data["主力分档一致性"] == "齐全"
+        db.execute("UPDATE capital_flow SET net=100 WHERE bucket='超大单'")
+        assert inspect()["主力分档一致性"] == "不一致"
 
 
 def test_delayed_revision():
@@ -159,3 +162,92 @@ def test_industry_members():
         pool, {0: {"600001": "银行", "600002": "银行"}, 1: {"600002": "银行"}}, ["银行"]
     )
     assert pool.values.tolist() == [[True, False], [False, True]]
+
+
+def test_quality_publication(cfg, monkeypatch):
+    """增量保留未变股票，取消和失败都不消费下次需要的标记。"""
+    from guanlan import schedules
+    from guanlan.collection import source_snapshot
+
+    with cfg.db() as db:
+        seed_market(db)
+        schedules.update_task(
+            db,
+            "universe",
+            collection=catalog.Selection(
+                source="auto", datasets=["日线", "指标"], years=5, exchanges=["SH"]
+            ),
+        )
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
+        client.headers["X-Guanlan"] = "1"
+        assert client.get("monitor/runs").status_code == 401
+        assert client.post("login", json={"password": "test-password"}).is_success
+
+        def run(mode):
+            assert client.post("monitor/check?incremental=" + mode).status_code == 202
+            return client.get("monitor/runs").json()[0]
+
+        first = run("false")
+        assert first["state"] == "done"
+        assert (
+            client.get(f"monitor/runs/{first['id']}/issues?field=日线").json()["total"]
+            == 1
+        )
+        assert run("true")["report"]["reused"] == 2
+        with cfg.db() as db:
+            db.execute("""INSERT INTO financial_indicator(market,symbol,business_date,provider,identity_key,job_id,report_period,extra,roe)
+            VALUES ('SH','SH.600004','2025-12-31','csv','a',1,'2025-12-31','{"filing_date":"2026-01-07"}',0)""")
+        previous = client.get("monitor/quality").json()["fields"]
+
+        def interrupt(db, progress):
+            rid = client.get("monitor/runs").json()[0]["id"]
+            assert client.post(f"monitor/runs/{rid}/cancel").is_success
+            progress()
+
+        def fail(db, progress):
+            raise RuntimeError("injected")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(source_snapshot, "scan", interrupt)
+            assert run("true")["state"] == "cancelled"
+            patch.setattr(source_snapshot, "scan", fail)
+            assert run("true")["state"] == "failed"
+        assert client.get("monitor/quality").json()["fields"] == previous
+        changed = run("true")
+        assert changed["processed"] == changed["report"]["reused"] == 1
+        data = client.get("monitor/quality").json()["fields"]
+        assert data != previous
+        full = run("false")
+        assert full["report"]["added"] == full["report"]["resolved"] == 0
+        assert client.get("monitor/quality").json()["fields"] == data
+
+
+def test_revision_visibility_and_receipt(cfg):
+    from guanlan.collection.receipts import record
+    from guanlan.market.inputs import financial_rows
+
+    with cfg.db() as db:
+        seed_market(db)
+        db.execute("""INSERT INTO financial_indicator(market,symbol,business_date,provider,identity_key,job_id,report_period,extra,roe)
+            VALUES ('SH','SH.600004','2025-12-31','csv','a',1,'2025-12-31','{"filing_date":"2026-01-07"}',1);
+            UPDATE financial_indicator SET roe=2;
+            UPDATE financial_indicator SET roe=2;
+            UPDATE input_version SET observed_at='2026-02-01 00:00Z' WHERE relation='financial_indicator'""")
+        history = list(financial_updates(financial_rows(db, ["SH.600004"], DAY)))
+        assert [(str(d), r["roe"]) for d, r in history] == [
+            ("2026-01-07", 1),
+            ("2026-02-01", 2),
+        ]
+        for code in ["SH.600004", "SH.600004", "SH.600005"]:
+            record(
+                db,
+                1,
+                "指标",
+                "SH",
+                "csv",
+                [{"s": code, "d": DAY, "b": {"roe": 1, "secret": "hidden"}}],
+            )
+        rows = db.execute(
+            "SELECT fields FROM input_receipt WHERE dataset='指标'"
+        ).fetchall()
+        assert len(rows) == 2 and all(r["fields"] == ["roe"] for r in rows)

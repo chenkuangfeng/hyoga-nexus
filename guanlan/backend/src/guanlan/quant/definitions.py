@@ -161,10 +161,26 @@ def register(api, authenticated):
         audit(db, "quant.train")
         return enqueue(db, plan, cutoff(datetime.now(ZONE)))
 
+    @api.post("/models/{model_id}/replay")
+    def verify(model_id: int, db: Connection = authenticated):
+        """用户按需验证冻结输入，不启动新的检查或发布任务。"""
+        from ..selection.store import Gap
+        from .snapshots import replay
+
+        row = db.execute(
+            "SELECT * FROM quant_model WHERE id=%s", (model_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "quant_missing")
+        try:
+            return replay(db, row)
+        except Gap as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @api.get("/datasets/{version}/coverage")
     def coverage(version: int, db: Connection = authenticated):
         """即使预览失败也可查看依赖。仅提取本版本最近预览的输入统计。"""
-        from .coverage import dependencies
+        from .coverage import acquisition, dependencies
 
         data = dataset(db, version)
         latest = db.execute(
@@ -173,7 +189,11 @@ def register(api, authenticated):
                FROM quant_experiment WHERE request->>'dataset'=%s ORDER BY id DESC LIMIT 1""",
             (str(version),),
         ).fetchone()
-        return {"sources": dependencies(data.learning), "latest": latest}
+        return {
+            "sources": dependencies(data.learning),
+            "latest": latest,
+            "plan": acquisition(db, data),
+        }
 
     @api.post("/datasets/{version}/preview", status_code=202)
     def preview(version: int, db: Connection = authenticated):

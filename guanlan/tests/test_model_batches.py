@@ -55,6 +55,7 @@ def test_batch(cfg, monkeypatch, mode):
         assert tick(cfg)
         row = c.get(f"quant/runs/{job}").json()
         assert row["state"] == "done", row["error"]
+        assert c.post(f"quant/models/{job}/replay").json()["verified"]
         result = row["result"]
         assert result["completed"] == {"stock": 4, "industry": 2, "unified": 1}[mode], (
             result
@@ -260,3 +261,147 @@ def test_universe_options(cfg):
                 ).status_code
                 == 422
             )
+
+
+def test_local_input_chain(cfg):
+    """使用合成响应经过采集归一化、真实仓库和任务队列，不替换交易面板。"""
+    from datetime import date, timedelta
+
+    from guanlan.collection.engine import normalize, store, store_daily
+
+    dates = [date(2025, 1, 1) + timedelta(days=i) for i in range(210)]
+    opened = [str(d) for d in dates if d.weekday() < 5]
+    with cfg.db() as db:
+        task = db.execute("""INSERT INTO job(kind,request_key,payload,state)
+            VALUES ('collection','local-inputs','{}','succeeded') RETURNING id""").fetchone()
+
+        def write(dataset, market, rows):
+            batch = []
+            for row in rows:
+                key, day, symbol, values = normalize(dataset, market, row)
+                batch.append({"k": key, "d": day, "s": symbol, "b": values})
+            if dataset == "日线":
+                store_daily(db, task, market, "csv", batch)
+            else:
+                store(db, task, dataset, market, "csv", batch)
+
+        for m, sym in enumerate(("SH.600001", "SZ.000001")):
+            market = sym[:2]
+            write(
+                "日历",
+                market,
+                [
+                    {
+                        "exchange": market,
+                        "calendar_date": str(d),
+                        "is_open": d.weekday() < 5,
+                    }
+                    for d in dates
+                ],
+            )
+            write(
+                "证券",
+                market,
+                [
+                    {
+                        "security_id": sym,
+                        "name": "样本",
+                        "valid_from": opened[0],
+                        "list_date": opened[0],
+                    }
+                ],
+            )
+            write(
+                "交易状态",
+                market,
+                [
+                    {
+                        "security_id": sym,
+                        "trade_date": d,
+                        "suspended": False,
+                        "risk_tag": "正常",
+                    }
+                    for d in opened
+                ],
+            )
+            bars = []
+            last = 10
+            for i, d in enumerate(opened):
+                price = round(10 + i * 0.01 + ((i + m) % 7) * 0.03, 2)
+                bars.append(
+                    {
+                        "security_id": sym,
+                        "trade_date": d,
+                        "adjust": "none",
+                        "previous_close": last,
+                        "open": price,
+                        "high": price + 0.1,
+                        "low": price - 0.1,
+                        "close": price,
+                        "volume": 20000000,
+                        "amount": price * 20000000,
+                    }
+                )
+                last = price
+            write("日线", market, bars)
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+
+        def execute(path, body=None):
+            response = c.post("quant/" + path, json=body)
+            assert response.is_success, response.text
+            job = response.json()["id"]
+            assert tick(cfg)
+            row = c.get(f"quant/runs/{job}").json()
+            assert row["state"] == "done", row["error"]
+            return job, row["result"]
+
+        dataset = c.post(
+            "quant/datasets",
+            json={
+                "name": "本地链路",
+                "rules": {},
+                "days": 140,
+                "end": opened[-2],
+                "learning": {"features": ["ROC5", "MA20"], "target": "return"},
+            },
+        ).json()["id"]
+        assert c.patch(
+            "schedules/prices",
+            json={
+                "collection": {
+                    "source": "eastmoney",
+                    "datasets": ["日线"],
+                    "symbols": ["SH.600001"],
+                    "years": 5,
+                }
+            },
+        ).is_success
+        plan = c.get(f"quant/datasets/{dataset}/coverage").json()["plan"]
+        assert plan["start"] == opened[-141]
+        assert any(
+            "收盘行情 · eastmoney" in row["plans"]
+            for row in plan["rows"]
+            if row["dataset"] == "日线"
+        )
+        assert sum(bool(r["last"]) for r in plan["rows"]) == 8
+        _, preview = execute(f"datasets/{dataset}/preview")
+        assert preview["preview_summary"]["joint"] > 0
+        job, result = execute(
+            "definitions?train=true",
+            {
+                "name": "样本模型",
+                "algorithm": "Ridge",
+                "batch": {"dataset_id": dataset},
+            },
+        )
+        assert result["snapshot"]["shape"] == [140, 2, 2]
+        assert c.post(f"quant/models/{job}/replay").json()["verified"]
+        execute(
+            "runs",
+            {"kind": "portfolio", "version": job, "rules": {"limit": 2}, "n_drop": 1},
+        )
+        assert c.post(f"quant/models/{job}/release?enabled=true").is_success
+        execute("runs", {"kind": "signal", "version": job, "end": opened[-1]})
+        assert c.get("monitor/runs").json() == []

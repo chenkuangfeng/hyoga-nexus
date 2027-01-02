@@ -77,3 +77,46 @@ def financial_updates(records):
             if row["report_period"] >= latest:
                 latest = row["report_period"]
                 yield released, row
+
+
+def financial_rows(db, symbols, through):
+    """读取报告版本。相同披露日期的数值修订最早于本地观测后使用，禁止覆盖过去。"""
+    rows = db.execute(
+        """SELECT symbol, (body->>'report_period')::date AS report_period,body->'extra' AS extra,
+            (body->>'roe')::numeric roe,(body->>'roa')::numeric roa,
+            (body->>'gross_margin')::numeric gross_margin,(body->>'net_margin')::numeric net_margin,
+            (body->>'profit_yoy')::numeric profit_yoy,(body->>'revenue_yoy')::numeric revenue_yoy,
+            identity_key,operation,
+            (body-'extra'-'updated_at'-'job_id') IS DISTINCT FROM
+              lag(body-'extra'-'updated_at'-'job_id') OVER (PARTITION BY market,identity_key ORDER BY id)
+              AS changed_values,(observed_at AT TIME ZONE 'Asia/Shanghai')::date observed
+        FROM input_version WHERE relation='financial_indicator' AND symbol=ANY(%s)
+        AND business_date<=%s ORDER BY symbol,business_date,id""",
+        (list(symbols), through),
+    )
+    previous = {}
+    for row in rows:
+        # 直接计算用的离线适配器也可提供已按披露去重的行。
+        if "operation" not in row:
+            yield row
+            continue
+        identity = (row["symbol"], row["identity_key"])
+        published = visibility(row["extra"] or {})
+        old = previous.get(identity)
+        if (
+            old
+            and published == old
+            and not row["changed_values"]
+            and row["operation"] == "UPDATE"
+        ):
+            continue
+        previous[identity] = max(old, published) if old and published else published
+        if row["operation"] == "DELETE":
+            row["extra"] = {"published_at": str(row["observed"])}
+            row.update(dict.fromkeys(FINANCIAL))
+        elif old and published and published <= old and row.get("changed_values"):
+            row["extra"] = {
+                **row["extra"],
+                "published_at": str(max(row["observed"], published)),
+            }
+        yield row
